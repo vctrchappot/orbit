@@ -59,9 +59,9 @@ journalctl --user -u compute-hub-agent -f
 
 Uninstall: `./install-agent-linux.sh --uninstall`.
 
-## 4. Make Wake-on-LAN work (you change these, Compute Hub doesn't)
+## 4. Make Wake-on-LAN work (you change these, Orbit doesn't)
 
-Compute Hub sends real magic packets but only reports a device as awake when its agent reconnects. Each enrolled Windows/Linux device starts with WoL `unknown` (desktops) or `limited` (laptops) until you prove it works.
+Orbit sends real magic packets but only reports a device as awake when its agent reconnects. Each enrolled Windows/Linux device starts with WoL `unknown` (desktops) or `limited` (laptops) until you prove it works.
 
 **Desktops (7600X, 5700X3D), wired Ethernet:**
 1. BIOS/UEFI: enable *Wake on LAN* / *Power On By PCI-E*, and disable *ErP Ready* / deep-sleep (they cut NIC standby power).

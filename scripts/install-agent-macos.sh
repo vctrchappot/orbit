@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Installs Compute Hub agent as a least-privilege per-user macOS LaunchAgent.
+# Installs Orbit agent as a least-privilege per-user macOS LaunchAgent.
 # Never modifies FileVault, SIP, Gatekeeper, or system firewall settings.
 
 SERVER=""

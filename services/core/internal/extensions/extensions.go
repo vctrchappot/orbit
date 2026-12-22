@@ -49,12 +49,12 @@ type WorkflowEngine interface {
 	Trigger(ctx context.Context, workflowID, actorID string) (runID string, err error)
 }
 
-// MCPBridge exposes scoped Compute Hub operations to the future services/mcp server.
+// MCPBridge exposes scoped Orbit operations to the future services/mcp server.
 type MCPBridge interface {
 	Descriptor() ModuleStatus
 }
 
-// Modules returns the honest implementation state of every Compute Hub subsystem.
+// Modules returns the honest implementation state of every Orbit subsystem.
 func Modules() []ModuleStatus {
 	return []ModuleStatus{
 		{

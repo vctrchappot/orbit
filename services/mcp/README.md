@@ -1,6 +1,6 @@
-# Compute Hub MCP Server (`services/mcp`)
+# Orbit MCP Server (`services/mcp`)
 
-Stdio Model Context Protocol (JSON-RPC 2.0) server exposing Compute Hub to AI assistants on your MacBook or workstation.
+Stdio Model Context Protocol (JSON-RPC 2.0) server exposing Orbit to AI assistants on your MacBook or workstation.
 
 ## Security Model
 

@@ -2,7 +2,7 @@
 
 ## Interactive SSH Sessions
 
-Compute Hub's control plane brokers short-lived SSH PTY sessions (`/api/v1/devices/{id}/sessions` → `/api/v1/sessions/{id}/ws`) without adding any unrestricted shell execution API to the node agent.
+Orbit's control plane brokers short-lived SSH PTY sessions (`/api/v1/devices/{id}/sessions` → `/api/v1/sessions/{id}/ws`) without adding any unrestricted shell execution API to the node agent.
 
 ### Security Controls
 - **Private & Tailscale targets only**: The broker validates that the target IP is RFC1918 LAN, Tailscale CGNAT (`100.64.0.0/10`), link-local, or loopback. Public internet IPs are rejected.

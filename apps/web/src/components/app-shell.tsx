@@ -176,9 +176,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const sidebar = (onNavigate?: () => void, mini = false) => (
     <div className="flex h-full flex-col">
       <div className={cn("flex h-12 shrink-0 items-center border-b border-border", mini ? "justify-center" : "justify-between px-4")}>
-        <Link href="/" onClick={onNavigate} className="flex items-center gap-2.5 rounded-md" aria-label="Compute Hub home">
+        <Link href="/" onClick={onNavigate} className="flex items-center gap-2.5 rounded-md" aria-label="Orbit home">
           <Logo className="h-5 w-5" />
-          {!mini && <span className="text-[13px] font-semibold tracking-tight text-foreground">Compute Hub</span>}
+          {!mini && <span className="text-[13px] font-semibold tracking-tight text-foreground">Orbit</span>}
         </Link>
         {onNavigate && (
           <Button variant="ghost" size="icon-sm" onClick={onNavigate} aria-label="Close navigation">
@@ -302,7 +302,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </Button>
               <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-2 text-[13px]">
                 <Link href="/" className="hidden shrink-0 text-muted-foreground hover:text-foreground sm:block">
-                  Compute Hub
+                  Orbit
                 </Link>
                 {current && (
                   <>

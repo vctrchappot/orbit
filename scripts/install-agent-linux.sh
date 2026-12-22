@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Installs the Compute Hub agent as a least-privilege systemd *user* service.
+# Installs the Orbit agent as a least-privilege systemd *user* service.
 # No root, no sudo, no system unit. Power actions go through systemd-logind and
 # polkit decides whether this user may suspend/reboot; nothing is reconfigured.
 
@@ -95,7 +95,7 @@ chmod 600 "${CONFIG_PATH}"
 
 cat > "${UNIT_PATH}" <<UNIT
 [Unit]
-Description=Compute Hub node agent (per-user, least privilege)
+Description=Orbit node agent (per-user, least privilege)
 After=network-online.target
 Wants=network-online.target
 
@@ -129,4 +129,4 @@ for nic in /sys/class/net/*; do
   wol="$(ethtool "${n}" 2>/dev/null | awk -F': ' '/^\s*Wake-on:/{print $2; exit}')"
   echo "  ${n}  ${mac}  Wake-on: ${wol:-unknown (ethtool missing or needs root)}  ('g' = magic packet)"
 done
-echo "  Compute Hub marks WoL as verified only after a real wake brings this agent back online."
+echo "  Orbit marks WoL as verified only after a real wake brings this agent back online."

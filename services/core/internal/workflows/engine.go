@@ -221,7 +221,7 @@ func Templates(devices []model.Device) []Template {
 			Badge:       "Mac · Quick",
 			Steps: []model.WorkflowStep{
 				{Type: "device_action", Label: "Lock MacBook screen", DeviceID: macID, ActionType: "lock_screen"},
-				{Type: "notify", Label: "Confirm locked", Message: "MacBook Pro display locked via Compute Hub."},
+				{Type: "notify", Label: "Confirm locked", Message: "MacBook Pro display locked via Orbit."},
 			},
 		},
 		{
@@ -500,7 +500,7 @@ func (r *Runner) runStep(ctx context.Context, jobID string, stepIdx int, step mo
 
 	case "notify":
 		payload := map[string]any{
-			"title":     "Compute Hub Workflow",
+			"title":     "Orbit Workflow",
 			"message":   step.Message,
 			"job_id":    jobID,
 			"timestamp": time.Now().UTC(),

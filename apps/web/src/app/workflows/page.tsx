@@ -302,7 +302,7 @@ export default function WorkflowsPage() {
     <div className="space-y-6">
       <SectionHeader
         title="Workflows"
-        description="Declarative multi-step automation composed strictly from allowlisted Compute Hub operations."
+        description="Declarative multi-step automation composed strictly from allowlisted Orbit operations."
         actions={
           <>
             {notifPerm === "default" && (

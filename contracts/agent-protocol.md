@@ -1,4 +1,4 @@
-# Compute Hub Agent WebSocket Protocol (v1)
+# Orbit Agent WebSocket Protocol (v1)
 
 ## Overview
 

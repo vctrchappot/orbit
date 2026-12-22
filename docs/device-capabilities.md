@@ -1,6 +1,6 @@
 # Device Capabilities Matrix
 
-Compute Hub reports capabilities honestly per device and never simulates unsupported hardware operations.
+Orbit reports capabilities honestly per device and never simulates unsupported hardware operations.
 
 | Device | Platform | Role | Agent (v0.3) | Live Metrics | GPU telemetry (v0.3) | Wake-on-LAN | Safe Actions | Services (v0.3) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -17,14 +17,14 @@ Service control (Ollama start/stop/restart and model unload, Docker container st
 ### Wake-on-LAN on MacBook Pro M4 Pro (Apple Silicon)
 - True cold-boot (`shutdown`) Wake-on-LAN is **not** reliably supported over Wi-Fi on modern Apple Silicon MacBooks.
 - Wake-from-sleep can work when connected via Ethernet (USB-C/Thunderbolt dock with WoL support) or with Apple Power Nap / "Wake for network access" enabled, **and** when the device is sleeping rather than fully powered off.
-- Sending a magic packet only confirms the UDP packet left the control plane (`status: sent`). Compute Hub **never** reports the MacBook as "awake" until the node agent actually reconnects over WebSocket (`status: reconnected`).
+- Sending a magic packet only confirms the UDP packet left the control plane (`status: sent`). Orbit **never** reports the MacBook as "awake" until the node agent actually reconnects over WebSocket (`status: reconnected`).
 
 ### FileVault on macOS
-- Compute Hub **never** disables FileVault or enables automatic login.
+- Orbit **never** disables FileVault or enables automatic login.
 - After a full reboot (`restart`) or power-on from `shutdown`, macOS waits at the pre-boot FileVault unlock screen; user-space agents (LaunchAgents) and Tailscale will not start until the disk is unlocked locally (or via a separately managed MDM/authenticated restart mechanism performed by the owner).
 
 ### Windows specifics
-- The agent runs as a **per-user Scheduled Task at sign-in**, not a service. After a cold boot or `restart`, the agent reconnects only once you sign in (BitLocker PIN, if configured, also comes first). Compute Hub never enables auto-logon or weakens BitLocker to shorten this.
+- The agent runs as a **per-user Scheduled Task at sign-in**, not a service. After a cold boot or `restart`, the agent reconnects only once you sign in (BitLocker PIN, if configured, also comes first). Orbit never enables auto-logon or weakens BitLocker to shorten this.
 - `lock_screen` uses `LockWorkStation` and works only in the interactive session (which is where the task runs).
 - `sleep` is offered only when the firmware reports S3. Modern Standby (S0ix) laptops such as the ZBook typically lack S3; the agent omits `sleep` instead of substituting hibernate or display-off.
 - `shutdown` performs a full S5 shutdown (no `/hybrid`/Fast Startup), the state most desktop NICs can be woken from.
@@ -32,7 +32,7 @@ Service control (Ollama start/stop/restart and model unload, Docker container st
 
 ### Linux specifics
 - The agent runs as a systemd **user** service; `--linger` lets it start at boot before login.
-- Power actions go through `systemctl` → logind; polkit decides. Remote/inactive sessions are often denied, and Compute Hub reports that as `failed` rather than using `sudo`.
+- Power actions go through `systemctl` → logind; polkit decides. Remote/inactive sessions are often denied, and Orbit reports that as `failed` rather than using `sudo`.
 
 ### Wake-on-LAN MAC selection
 - At enrollment the agent reports the MAC of the NIC that routes to the control plane. If that route is a MAC-less tunnel (Tailscale), it falls back to the best physical adapter (globally administered MAC, private IPv4, wired preferred) and skips Hyper-V/Docker/VPN/placeholder adapters.

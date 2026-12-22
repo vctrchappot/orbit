@@ -27,13 +27,13 @@ export function AuthScreen() {
     try {
       if (isSetup) {
         await api.setupAdmin({ setup_token: setupToken.trim(), email: email.trim(), name: name.trim() || "Owner", password });
-        toast("Admin account created. Welcome to Compute Hub", "success");
+        toast("Admin account created. Welcome to Orbit", "success");
       } else {
         await api.login(email.trim(), password);
       }
       await refreshAuth();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Unable to reach the Compute Hub control plane.");
+      setError(err instanceof ApiError ? err.message : "Unable to reach the Orbit control plane.");
     } finally {
       setBusy(false);
     }
@@ -52,7 +52,7 @@ export function AuthScreen() {
         <div className="flex flex-col items-center text-center">
           <Logo className="mb-5 h-10 w-10" />
           <h1 className="text-2xl font-semibold tracking-[-0.03em] text-foreground">
-            {isSetup ? "Set up Compute Hub" : "Sign in to Compute Hub"}
+            {isSetup ? "Set up Orbit" : "Sign in to Orbit"}
           </h1>
           <p className="mt-1.5 max-w-xs text-[13px] leading-relaxed text-muted-foreground">
             {isSetup

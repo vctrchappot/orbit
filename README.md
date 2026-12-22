@@ -1,4 +1,4 @@
-# Compute Hub
+# Orbit
 
 Self-hosted, personal, on-demand infrastructure management platform.
 

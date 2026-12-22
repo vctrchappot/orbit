@@ -162,7 +162,7 @@ func runServer() error {
 			return err
 		}
 		setupToken = raw
-		logger.Warn("NO ADMIN ACCOUNT EXISTS — use this one-time setup token to initialize Compute Hub", "setup_token", setupToken)
+		logger.Warn("NO ADMIN ACCOUNT EXISTS — use this one-time setup token to initialize Orbit", "setup_token", setupToken)
 		if cfg.SetupTokenFile != "" {
 			_ = os.MkdirAll(filepath.Dir(cfg.SetupTokenFile), 0o700)
 			_ = os.WriteFile(cfg.SetupTokenFile, []byte(setupToken+"\n"), 0o600)
@@ -241,7 +241,7 @@ func runServer() error {
 	}
 
 	go func() {
-		logger.Info("Compute Hub control plane listening",
+		logger.Info("Orbit control plane listening",
 			"addr", cfg.ListenAddr,
 			"env", cfg.Env,
 			"db", cfg.DBPath,
@@ -255,7 +255,7 @@ func runServer() error {
 	}()
 
 	<-ctx.Done()
-	logger.Info("shutting down Compute Hub control plane")
+	logger.Info("shutting down Orbit control plane")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	return httpServer.Shutdown(shutdownCtx)

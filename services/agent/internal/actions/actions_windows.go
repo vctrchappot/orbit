@@ -52,7 +52,7 @@ var hostPowerCaps = sync.OnceValue(func() powerCaps {
 func platformSupportsLock() bool { return true }
 
 // platformPowerActions only offers "sleep" when the firmware exposes S3. Modern
-// Standby (S0ix) PCs cannot be put into S3 via the API, and Compute Hub will not
+// Standby (S0ix) PCs cannot be put into S3 via the API, and Orbit will not
 // substitute hibernate or "display off" and call it sleep.
 func platformPowerActions() []string {
 	list := []string{}
@@ -140,14 +140,14 @@ func executePlatform(ctx context.Context, actionType string, onBeforeSleep func(
 		return "succeeded", "S3 sleep requested; the system will suspend in ~2 seconds unless an application vetoes it"
 
 	case "restart":
-		if err := runHidden(c, shutdownExe(), "/r", "/t", "5", "/d", "p:0:0", "/c", "Restart requested via Compute Hub"); err != nil {
+		if err := runHidden(c, shutdownExe(), "/r", "/t", "5", "/d", "p:0:0", "/c", "Restart requested via Orbit"); err != nil {
 			return "failed", "shutdown.exe /r failed: " + err.Error()
 		}
 		return "succeeded", "Restart scheduled in 5 seconds (BitLocker PIN or sign-in may be required before the agent reconnects)"
 
 	case "shutdown":
 		// Full shutdown (no /hybrid): S5 is the state most NICs can be woken from by WoL.
-		if err := runHidden(c, shutdownExe(), "/s", "/t", "5", "/d", "p:0:0", "/c", "Shutdown requested via Compute Hub"); err != nil {
+		if err := runHidden(c, shutdownExe(), "/s", "/t", "5", "/d", "p:0:0", "/c", "Shutdown requested via Orbit"); err != nil {
 			return "failed", "shutdown.exe /s failed: " + err.Error()
 		}
 		return "succeeded", "Full shutdown scheduled in 5 seconds"

@@ -177,7 +177,7 @@ func (s *Server) tools() []toolDef {
 	readTools := []toolDef{
 		{
 			Name:        "list_devices",
-			Description: "List all registered Compute Hub devices, their real connectivity status, hardware specs, and demo flags.",
+			Description: "List all registered Orbit devices, their real connectivity status, hardware specs, and demo flags.",
 			InputSchema: map[string]any{"type": "object", "properties": map[string]any{}},
 		},
 		{
@@ -487,7 +487,7 @@ func ValidateConfig(cfg Config) error {
 		return errors.New("COMPUTE_HUB_MCP_TOKEN (or COMPUTE_HUB_MCP_TOKEN_FILE) is required")
 	}
 	if !strings.HasPrefix(strings.TrimSpace(cfg.Token), "chm_") {
-		return errors.New("API token must be a scoped Compute Hub token starting with chm_")
+		return errors.New("API token must be a scoped Orbit token starting with chm_")
 	}
 	return nil
 }

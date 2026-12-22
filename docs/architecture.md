@@ -1,4 +1,4 @@
-# Compute Hub Architecture
+# Orbit Architecture
 
 ## Topology
 

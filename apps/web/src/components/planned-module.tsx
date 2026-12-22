@@ -46,7 +46,7 @@ export function PlannedModulePage({
           <div className="space-y-2">
             <h2 className="text-sm font-semibold text-foreground">Not built yet</h2>
             <p className="max-w-2xl text-sm leading-relaxed text-muted-foreground">
-              Compute Hub never simulates infrastructure it can&apos;t actually control, so this page stays empty until the module ships. The backend
+              Orbit never simulates infrastructure it can&apos;t actually control, so this page stays empty until the module ships. The backend
               boundary is already defined at{" "}
               <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs break-all text-foreground">{extensionPoint}</code>.
             </p>

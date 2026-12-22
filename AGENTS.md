@@ -1,10 +1,10 @@
 # AGENTS.md
 
-Guidelines for humans and AI coding agents working in the Compute Hub repository.
+Guidelines for humans and AI coding agents working in the Orbit repository.
 
 ## Project Summary
 
-Compute Hub is a self-hosted, personal, on-demand infrastructure management platform.
+Orbit is a self-hosted, personal, on-demand infrastructure management platform.
 - Control plane (`services/core`) runs on an always-on VIVO laptop connected via Ethernet to the home router.
 - Node agent (`services/agent`) runs on managed personal devices: macOS (MacBook Pro M4 Pro), Windows (Ryzen desktops, HP ZBook Ultra G1a) and Linux.
 - Web dashboard (`apps/web`) is a responsive, PWA-ready Next.js app accessed from desktop or iPhone over Tailscale.

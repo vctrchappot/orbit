@@ -1,5 +1,5 @@
 // Minimal service worker: caches only static app assets, never API responses or credentials.
-const CACHE_NAME = "compute-hub-shell-v1";
+const CACHE_NAME = "orbit-shell-v2";
 const STATIC_ASSETS = ["/manifest.webmanifest", "/icon.svg"];
 
 self.addEventListener("install", (event) => {

@@ -2,7 +2,7 @@
 
 ## Overview
 
-Run Compute Hub on the always-on **VIVO laptop** connected via Ethernet to your home router. Ethernet is strongly recommended so Wake-on-LAN UDP broadcasts reach the LAN reliably.
+Run Orbit on the always-on **VIVO laptop** connected via Ethernet to your home router. Ethernet is strongly recommended so Wake-on-LAN UDP broadcasts reach the LAN reliably.
 
 ## 1. Environment Setup
 
@@ -49,7 +49,7 @@ Verify:
 tailscale serve status
 ```
 
-**Do NOT use `tailscale funnel`** — Funnel exposes endpoints to the public internet. Compute Hub must remain private to your tailnet.
+**Do NOT use `tailscale funnel`** — Funnel exposes endpoints to the public internet. Orbit must remain private to your tailnet.
 
 > **WebSockets Note:** Next.js `rewrites` do not proxy WebSocket upgrades reliably in standalone mode. For production Tailscale HTTPS deployments, route `/api/v1/agent/ws` and `/api/v1/ws/events` directly to `core` on `127.0.0.1:8080` using either `tailscale serve --set-path` or the provided `deploy/Caddyfile.example`.
 
@@ -58,11 +58,11 @@ tailscale serve status
 1. Install **Tailscale** on your iPhone and sign into the same tailnet.
 2. Open Safari and visit `https://vivo.<tailnet>.ts.net`.
 3. Complete first-run setup (using the one-time setup token) or sign in.
-4. Tap **Share → Add to Home Screen** to install Compute Hub as a standalone PWA.
+4. Tap **Share → Add to Home Screen** to install Orbit as a standalone PWA.
 
 ## 5. Enroll Your MacBook Pro M4 Pro
 
-1. In Compute Hub, open **Devices → Enroll Device**.
+1. In Orbit, open **Devices → Enroll Device**.
 2. Create a single-use token (valid for 15 minutes by default).
 3. On your MacBook (connected to Tailscale), install the agent:
 ```bash

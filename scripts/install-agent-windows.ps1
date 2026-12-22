@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Installs the Compute Hub agent for the current Windows user (least privilege).
+  Installs the Orbit agent for the current Windows user (least privilege).
 
 .DESCRIPTION
   - Copies compute-hub-agent.exe / compute-hub-agentw.exe to %LOCALAPPDATA%\ComputeHub\bin
@@ -107,7 +107,7 @@ $settings  = New-ScheduledTaskSettingsSet `
   -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) `
   -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
 Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings `
-  -Description 'Compute Hub node agent (per-user, least privilege). Managed by install-agent-windows.ps1.' | Out-Null
+  -Description 'Orbit node agent (per-user, least privilege). Managed by install-agent-windows.ps1.' | Out-Null
 Start-ScheduledTask -TaskName $TaskName
 
 Write-Host ""
@@ -129,4 +129,4 @@ try {
   Write-Host "  Could not query adapters: $($_.Exception.Message)"
 }
 Write-Host "  For WoL from shutdown you also need BIOS/UEFI 'Wake on LAN' (and ErP / deep sleep disabled)."
-Write-Host "  Compute Hub marks WoL as verified only after a real wake brings this agent back online."
+Write-Host "  Orbit marks WoL as verified only after a real wake brings this agent back online."

@@ -285,7 +285,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 Notification.permission === "granted"
               ) {
                 try {
-                  new Notification(n.title || "Compute Hub", { body: n.message, icon: "/icon.svg" });
+                  new Notification(n.title || "Orbit", { body: n.message, icon: "/icon.svg" });
                 } catch {
                   // ignore browser notification restrictions
                 }

@@ -7,7 +7,7 @@ mkdir -p "${DATA_DIR}"
 
 cleanup() {
   echo ""
-  echo "Stopping Compute Hub dev processes..."
+  echo "Stopping Orbit dev processes..."
   kill "${CORE_PID:-}" "${WEB_PID:-}" 2>/dev/null || true
 }
 trap cleanup EXIT INT TERM
