@@ -1,6 +1,6 @@
 # Development Roadmap
 
-## v0.1 — Core Vertical Slice (Current)
+## v0.1 — Core Vertical Slice
 - [x] Monorepo structure, shared contracts, architecture docs, `AGENTS.md`
 - [x] Go control plane (`services/core`) with pure-Go SQLite & embedded migrations
 - [x] Argon2id auth, session cookies, CSRF checks, RBAC (`admin`, `operator`, `viewer`), one-time setup token
@@ -14,7 +14,7 @@
 - [x] Responsive, PWA-ready Next.js dashboard (light/dark themes, command palette, Inter, Lucide)
 - [x] Docker Compose deployment, Tailscale Serve guidance, automated Go & TS tests
 
-## v0.2 — Windows & Linux Agent Parity (Current)
+## v0.2 — Windows & Linux Agent Parity
 - [x] Windows native metrics collector (Win32 APIs: CPU, RAM, disk, uptime, battery/AC, NICs, OS build)
 - [x] Linux native metrics collector (`/proc`, `/sys/class/power_supply`, `statfs`)
 - [x] Least-privilege installers: Windows per-user Scheduled Task (not a SYSTEM service), Linux systemd user unit; uninstall paths
@@ -27,7 +27,7 @@
 - [x] Optional secondary Tailscale subnet/LAN reachability probe (completed in v0.6.1)
 - [ ] Code-signed Windows binaries (currently unsigned; SmartScreen may prompt)
 
-## v0.3 — Hardware Telemetry & Service Adapters (Current)
+## v0.3 — Hardware Telemetry & Service Adapters
 - [x] GPU telemetry without elevation: Apple Silicon (`ioreg`), NVIDIA (`nvidia-smi`, Windows/Linux), AMD/Intel on Linux (amdgpu sysfs + hwmon), Windows adapter names + VRAM (registry); virtual adapters filtered
 - [x] Metric history: GPU columns (migration `0002`), `GET /devices/{id}/metrics?range=1h|6h|24h|7d` downsampling, hourly retention pruning (`COMPUTE_HUB_METRICS_RETENTION`, default 7 days)
 - [x] Dashboard trends with a real time axis; gaps (device offline) are drawn as gaps, never interpolated
@@ -39,25 +39,27 @@
 - [ ] Verify Ollama/Docker control on the Windows desktops and Sunshine detection with real installs (manual)
 - [x] Optional secondary Tailscale subnet/LAN reachability probe (completed in v0.6.1)
 
-## v0.4 — Interactive Sessions & Files (Current)
+## v0.4 — Interactive Sessions & Files
 - [x] Short-lived, audited SSH session brokering over Tailscale/LAN (`Sessions`) with private/tailnet IP SSRF guard, per-session in-memory PEM keys (or optional `COMPUTE_HUB_SSH_KEY_PATH`), idle/max timeouts, and instant admin termination
 - [x] Remote desktop launch helpers (`ssh://`, macOS `vnc://`, Windows `.rdp` profile + `rdp://`, Moonlight with live Sunshine status)
 - [x] Root-allowlisted scoped file browser (`Files`) over the authenticated agent channel (`--file-roots`, `--allow-file-write`), symlink/traversal protection, inline text preview, SHA-256 verified downloads/uploads (5 MiB cap), and audit logging
 - [x] Optional secondary Tailscale subnet/LAN reachability probe (completed in v0.6.1)
 
-## v0.5 — Jobs, Workflows & Automation (Current)
+## v0.5 — Jobs, Workflows & Automation
 - [x] Persistent job queue (`jobs`, `job_logs`) with cancellation, live WebSocket log streaming (`job.updated`, `job.log`), and boot recovery for interrupted runs
 - [x] Declarative multi-step workflows (`Workflows`) strictly composed from allowlisted steps (`wake_device`, `wait_for_online`, `device_action`, `service_action`, `delay`, `notify`) with Mac-first starter templates, risk/role assessment, and confirmation gates
 - [x] Safe interval scheduling (destructive/confirmation-gated workflows blocked from unattended schedules)
 - [x] Self-hosted notifications: live PWA Browser Notification alerts + optional `COMPUTE_HUB_NOTIFY_WEBHOOK_URL` (e.g., self-hosted ntfy/Gotify/Home Assistant — no Firebase or paid push services)
 
-## v0.6 — MCP Server Integration & Network Probes (Current)
+## v0.6 — MCP Server Integration & Network Probes
 - [x] `services/mcp`: Pure-Go stdio MCP (JSON-RPC 2.0) server communicating exclusively with `services/core` REST APIs, read-only by default (`--allow-mutations` opt-in), with explicit `confirm: true` gates for destructive operations
 - [x] Dedicated scoped, revocable `chm_` API tokens (migration `0005_api_tokens.sql`) with fine-grained scopes (`read:devices`, `read:audit`, `read:workflows`, `write:wake`, `write:actions`, `write:workflows`), strict prohibition on credential/admin escalation, `actor_type: "mcp"` audit trail, and Settings UI token manager + copyable MCP config snippet
 - [x] Secondary private Tailscale/LAN reachability probe (`POST /api/v1/devices/{id}/probe`, `POST /api/v1/network/probe-all`, MCP `probe_device`, and live Network page diagnostics) with strict private/tailnet SSRF guard and honest separation from agent online status
 
 ## v0.7 — Production Operation
 - [x] Signed, opt-in agent self-updates with rollback (see `docs/agent-updates.md`)
-- [ ] Deployment on the always-on VIVO laptop (autostart, Tailscale HTTPS)
-- [ ] Database backup and tested restore
+- [x] Linux server bundle and per-user installer (`make dist-server`)
+- [ ] Run it on the VIVO laptop (autostart, Tailscale HTTPS)
+- [x] Daily database backup with a documented restore
+- [ ] Restore tested on the VIVO laptop
 - [ ] Enroll and verify all real devices

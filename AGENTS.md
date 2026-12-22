@@ -17,7 +17,7 @@ Orbit is a self-hosted, personal, on-demand infrastructure management platform.
 - `packages/api-client`: Typed REST and WebSocket client (`@compute-hub/api-client`).
 - `services/core`: Go control plane backend, SQLite (pure Go via `modernc.org/sqlite`), embedded migrations, REST + WebSockets.
 - `services/agent`: Cross-platform Go node agent. Platform code is build-tagged (`*_darwin.go`, `*_windows.go`, `*_linux.go`); keep pure parsing logic in untagged files so it is tested on every OS.
-- `services/mcp`: Future MCP server boundary (documentation and interface contract only in v0.1).
+- `services/mcp`: Stdio MCP server that talks to core only over its REST API.
 - `contracts`: OpenAPI 3.1 specification and agent WebSocket protocol documentation.
 - `deploy`: Docker Compose, Dockerfiles, Tailscale Serve guidance, `.env.example`.
 - `scripts`: Local dev, bootstrap, and macOS LaunchAgent installation scripts.

@@ -4,7 +4,9 @@ Self-hosted, personal, on-demand infrastructure management platform.
 
 Control plane designed to run on an always-on **VIVO laptop** connected via Ethernet to your home router, accessed securely from anywhere (including iPhone) over **Tailscale**.
 
-> **Status:** v0.3 — Hardware telemetry & service adapters. GPU load/memory/temperature from every platform that exposes it without elevation, 1h–7d metric history with retention, and live Ollama / Docker / SSH / Sunshine status with opt-in, audited Ollama and container control. Built on v0.2 (native macOS, Windows and Linux agents) and v0.1 (auth & RBAC, device registry, live status, Wake-on-LAN, allowlisted actions, audit log, PWA dashboard). See [Services & GPU telemetry](docs/services-and-telemetry.md).
+> **Status:** v0.7 in progress. Native macOS, Windows and Linux agents, GPU telemetry and service adapters, SSH sessions and files, jobs and workflows, an MCP server, and signed agent self-updates. Not yet verified on the real server and devices, see the [roadmap](docs/roadmap.md).
+
+**Install on the server:** [VIVO quick start (German)](docs/vivo-schnellstart.md).
 
 ## Monorepo Structure
 
@@ -14,9 +16,9 @@ packages/ui         Shared UI primitives and status components
 packages/api-client Typed REST + WebSocket client
 services/core       Go control plane backend (SQLite, REST, WebSockets, WoL)
 services/agent      Cross-platform Go node agent (macOS / Windows / Linux metrics & safe actions)
-services/mcp        Future MCP server (architecture placeholder)
+services/mcp        MCP server (stdio, read-only by default)
 contracts           OpenAPI 3.1 spec & agent WebSocket protocol spec
-deploy              Docker Compose, Dockerfiles, .env.example, Tailscale config notes
+deploy              Linux server installer, Docker Compose, .env.example
 scripts             Local dev, admin bootstrap, per-user agent installers (macOS / Windows / Linux)
 docs                Architecture, capabilities matrix, roadmap, setup guides
 ```
@@ -43,7 +45,11 @@ Or run manually — see [docs/local-development.md](docs/local-development.md).
 - [Local Development](docs/local-development.md)
 - [Onboarding Windows & Linux devices](docs/agent-windows-linux.md)
 - [Services & GPU telemetry](docs/services-and-telemetry.md)
-- [Deployment (Docker Compose + Tailscale)](docs/deployment.md)
+- [VIVO quick start (German)](docs/vivo-schnellstart.md)
+- [Deployment reference](docs/deployment.md)
+- [Sessions & files](docs/sessions-and-files.md)
+- [Agent self-updates](docs/agent-updates.md)
+- [MCP server](services/mcp/README.md)
 - [OpenAPI Contract](contracts/openapi.yaml)
 - [Agent Protocol](contracts/agent-protocol.md)
 - [Agent & Engineering Rules](AGENTS.md)

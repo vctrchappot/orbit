@@ -1,4 +1,4 @@
-.PHONY: release-key release-agent test test-go test-js build build-core build-agent build-mcp build-agent-all dist-agent build-web typecheck vet-agent-cross dev
+.PHONY: dist-server release-key release-agent test test-go test-js build build-core build-agent build-mcp build-agent-all dist-agent build-web typecheck vet-agent-cross dev
 
 AGENT_LDFLAGS := -s -w
 AGENT_SRC := services/agent
@@ -47,10 +47,33 @@ build-agent-all:
 RELEASE_DIR ?= $(CURDIR)/data/releases
 
 release-key:
-	cd $(AGENT_SRC) && go run ./cmd/release keygen
+	cd $(AGENT_SRC) && go run ./cmd/release keygen --key "$(RELEASE_KEY)"
 
 release-agent: build-agent-all
-	cd $(AGENT_SRC) && go run ./cmd/release sign --bin ../../bin --out "$(RELEASE_DIR)"
+	cd $(AGENT_SRC) && go run ./cmd/release sign --key "$(RELEASE_KEY)" --bin ../../bin --out "$(RELEASE_DIR)"
+
+# Everything the Linux server needs: control plane, web app, gateway, installer
+# and a signed agent release. The server only needs Node.js and Tailscale.
+RELEASE_KEY ?= $(HOME)/.config/compute-hub/release.key
+SERVER_BUNDLE := bin/orbit-server-linux-amd64.tar.gz
+
+# Staged in a fresh temporary directory, so no earlier output can leak in.
+# The image library (sharp) is left out: it is native to the build machine and unused.
+dist-server:
+	test -f "$(RELEASE_KEY)" || $(MAKE) release-key
+	pnpm install --frozen-lockfile
+	env -u NEXT_PUBLIC_CORE_WS_URL -u COMPUTE_HUB_CORE_URL pnpm build
+	set -e; stage="$$(mktemp -d)"; out="$$stage/orbit-server"; \
+	$(MAKE) release-agent RELEASE_DIR="$$out/releases"; \
+	(cd services/core && GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags '-s -w' -o "$$out/compute-hub-core" ./cmd/core); \
+	cp -R apps/web/.next/standalone "$$out/web"; \
+	cp -R apps/web/.next/static "$$out/web/apps/web/.next/static"; \
+	cp -R apps/web/public "$$out/web/apps/web/public"; \
+	cp deploy/server/install.sh deploy/server/gateway.mjs "$$out/"; \
+	mkdir -p bin; \
+	COPYFILE_DISABLE=1 tar --exclude='sharp*' --exclude='@img*' -C "$$stage" -czf $(SERVER_BUNDLE) orbit-server
+	@ls -lh $(SERVER_BUNDLE)
+	@echo "Agent update key (public): $$(cat '$(RELEASE_KEY).pub')"
 
 # Self-contained bundles to copy onto a device (e.g. over Tailscale/Taildrop).
 dist-agent: build-agent-all
