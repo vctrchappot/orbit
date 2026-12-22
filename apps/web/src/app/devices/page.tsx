@@ -7,6 +7,7 @@ import { formatBytes, formatRelativeTime } from "@compute-hub/api-client";
 import { Badge, Button, Card, EmptyState, Input, Meter, SectionHeader, SegmentedControl, StatusBadge } from "@compute-hub/ui";
 import { useApp } from "@/components/app-provider";
 import { DeviceFormModal, EnrollDeviceModal } from "@/components/device-modals";
+import { AgentUpdatesBanner } from "@/components/agent-updates";
 import { DeviceGlyph, WakeButton } from "@/components/device-ui";
 import { WOL_META, memPercent, platformLine, sortDevices } from "@/lib/device";
 
@@ -82,6 +83,8 @@ export default function DevicesPage() {
           </>
         }
       />
+
+      <AgentUpdatesBanner />
 
       <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
         <div className="relative w-full md:max-w-xs">

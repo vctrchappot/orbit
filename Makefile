@@ -1,4 +1,4 @@
-.PHONY: test test-go test-js build build-core build-agent build-mcp build-agent-all dist-agent build-web typecheck vet-agent-cross dev
+.PHONY: release-key release-agent test test-go test-js build build-core build-agent build-mcp build-agent-all dist-agent build-web typecheck vet-agent-cross dev
 
 AGENT_LDFLAGS := -s -w
 AGENT_SRC := services/agent
@@ -14,7 +14,7 @@ test-go:
 # Platform code is behind build tags; vet and compile tests for every target OS.
 vet-agent-cross:
 	cd $(AGENT_SRC) && for os in darwin linux windows; do \
-		GOOS=$$os GOARCH=amd64 go vet ./... && GOOS=$$os GOARCH=amd64 go test -c -o /dev/null ./internal/metrics ./internal/actions ./internal/config ./internal/gpu ./internal/services ./internal/files || exit 1; \
+		GOOS=$$os GOARCH=amd64 go vet ./... && GOOS=$$os GOARCH=amd64 go test -c -o /dev/null ./internal/metrics ./internal/actions ./internal/config ./internal/gpu ./internal/services ./internal/files ./internal/update || exit 1; \
 	done
 
 test-js:
@@ -42,6 +42,15 @@ build-agent-all:
 	GOOS=linux   GOARCH=arm64 go build -trimpath -ldflags '$(AGENT_LDFLAGS)' -o ../../bin/linux-arm64/compute-hub-agent ./cmd/agent && \
 	GOOS=windows GOARCH=amd64 go build -trimpath -ldflags '$(AGENT_LDFLAGS)' -o ../../bin/windows-amd64/compute-hub-agent.exe ./cmd/agent && \
 	GOOS=windows GOARCH=amd64 go build -trimpath -ldflags '$(AGENT_LDFLAGS) -H=windowsgui' -o ../../bin/windows-amd64/compute-hub-agentw.exe ./cmd/agent
+
+# Signed self-updates. Run on your build machine: the private key stays there.
+RELEASE_DIR ?= $(CURDIR)/data/releases
+
+release-key:
+	cd $(AGENT_SRC) && go run ./cmd/release keygen
+
+release-agent: build-agent-all
+	cd $(AGENT_SRC) && go run ./cmd/release sign --bin ../../bin --out "$(RELEASE_DIR)"
 
 # Self-contained bundles to copy onto a device (e.g. over Tailscale/Taildrop).
 dist-agent: build-agent-all

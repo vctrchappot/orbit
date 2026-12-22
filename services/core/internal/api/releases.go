@@ -1,0 +1,57 @@
+package api
+
+import (
+	"encoding/base64"
+	"net/http"
+	"strings"
+
+	"github.com/vctr/compute-hub/services/core/internal/auth"
+	"github.com/vctr/compute-hub/services/core/internal/releases"
+)
+
+func (s *Server) handleAgentReleaseInfo(w http.ResponseWriter, _ *http.Request) {
+	rel, ok := releases.Load(s.cfg.ReleaseDir)
+	if !ok {
+		writeJSON(w, http.StatusOK, map[string]any{"available": false, "version": "", "platforms": []string{}})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"available": true, "version": rel.Version, "platforms": rel.Platforms()})
+}
+
+// requireAgent admits only requests carrying an enrolled, unrevoked agent token.
+func (s *Server) requireAgent(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		token, found := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if found && strings.TrimSpace(token) != "" {
+			if _, err := s.store.GetDeviceByAgentTokenHash(r.Context(), auth.HashToken(strings.TrimSpace(token))); err == nil {
+				next(w, r)
+				return
+			}
+		}
+		writeError(w, http.StatusUnauthorized, "invalid_agent_token", "Invalid or revoked agent token")
+	}
+}
+
+func (s *Server) handleAgentReleaseManifest(w http.ResponseWriter, _ *http.Request) {
+	rel, ok := releases.Load(s.cfg.ReleaseDir)
+	if !ok {
+		writeError(w, http.StatusNotFound, "no_release", "No agent release is published")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"manifest":  base64.StdEncoding.EncodeToString(rel.Manifest),
+		"signature": rel.Signature,
+	})
+}
+
+func (s *Server) handleAgentReleaseFile(w http.ResponseWriter, r *http.Request) {
+	rel, ok := releases.Load(s.cfg.ReleaseDir)
+	if ok {
+		if path, listed := rel.File(s.cfg.ReleaseDir, r.PathValue("platform"), r.PathValue("name")); listed {
+			w.Header().Set("Content-Type", "application/octet-stream")
+			http.ServeFile(w, r, path)
+			return
+		}
+	}
+	writeError(w, http.StatusNotFound, "not_found", "No such release file")
+}

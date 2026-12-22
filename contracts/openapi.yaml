@@ -19,6 +19,31 @@ tags:
   - name: Audit
   - name: System
 paths:
+  /api/v1/agent-releases:
+    get:
+      summary: Signed agent release currently offered (session only)
+      responses:
+        "200":
+          description: "{available, version, platforms}"
+  /api/v1/agent/releases/manifest:
+    get:
+      summary: Release manifest and ed25519 signature (agent bearer token)
+      responses:
+        "200":
+          description: "{manifest (base64), signature (base64)}"
+        "404":
+          description: No release published
+  /api/v1/agent/releases/files/{platform}/{name}:
+    get:
+      summary: Download a binary listed in the manifest (agent bearer token)
+      parameters:
+        - { name: platform, in: path, required: true, schema: { type: string } }
+        - { name: name, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Binary
+        "404":
+          description: Not listed in the release
   /auth/status:
     get:
       tags: [Auth]

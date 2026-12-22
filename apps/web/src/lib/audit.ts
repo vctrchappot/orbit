@@ -37,6 +37,7 @@ const LABELS: Record<string, string> = {
   "device.action.service_stop": "Service stopped",
   "device.action.service_restart": "Service restarted",
   "device.action.model_unload": "Model unloaded",
+  "device.action.update_agent": "Agent update requested",
   "session.ssh.created": "SSH session requested",
   "session.ssh.opened": "SSH session opened",
   "session.ssh.closed": "SSH session closed",

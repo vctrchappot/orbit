@@ -51,7 +51,7 @@ func ValidateSteps(steps []model.WorkflowStep) error {
 				return fmt.Errorf("step %d (device_action): device_id is required", i+1)
 			}
 			def, ok := actions.Lookup(s.ActionType)
-			if !ok || def.ServiceAction {
+			if !ok || def.ServiceAction || def.ID == "update_agent" {
 				return fmt.Errorf("step %d (device_action): %q is not an allowlisted device action", i+1, s.ActionType)
 			}
 		case "service_action":

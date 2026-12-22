@@ -18,6 +18,9 @@ type Config struct {
 	AllowServiceControl      bool     `json:"allow_service_control"`
 	FileRoots                []string `json:"file_roots,omitempty"`
 	AllowFileWrite           bool     `json:"allow_file_write"`
+	// AllowSelfUpdate permits installing releases signed with UpdatePublicKey.
+	AllowSelfUpdate bool   `json:"allow_self_update"`
+	UpdatePublicKey string `json:"update_public_key,omitempty"`
 }
 
 // DefaultPath is ~/.config/compute-hub/agent.json on macOS/Linux and

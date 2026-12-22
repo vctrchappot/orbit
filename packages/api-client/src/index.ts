@@ -501,6 +501,14 @@ export interface LiveEvent<T = unknown> {
   payload: T;
 }
 
+/** The signed agent release the control plane currently offers. */
+export interface AgentRelease {
+  available: boolean;
+  version: string;
+  /** "os-arch" pairs, e.g. "darwin-arm64". */
+  platforms: string[];
+}
+
 export class ApiError extends Error {
   constructor(
     public readonly status: number,
@@ -689,6 +697,11 @@ export class ComputeHubClient {
       `/api/v1/devices/${encodeURIComponent(id)}/revoke-agent`,
       { method: "POST", body: JSON.stringify({ confirm: true }) }
     );
+  }
+
+  // Agent releases
+  getAgentReleases() {
+    return this.request<AgentRelease>("/api/v1/agent-releases");
   }
 
   // Enrollment tokens

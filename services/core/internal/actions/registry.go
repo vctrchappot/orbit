@@ -77,6 +77,13 @@ var registry = []Definition{
 		PowerAction:     true,
 	},
 	{
+		ID:              "update_agent",
+		Label:           "Update Agent",
+		Description:     "Install the signed agent release and restart the agent. Requires opt-in self-update on the device; a version that cannot reconnect is rolled back.",
+		MinRole:         model.RoleAdmin,
+		RequiresConfirm: true,
+	},
+	{
 		ID:            "service_start",
 		Label:         "Start service",
 		Description:   "Start Ollama, or a Docker container, through the agent's allowlisted service adapter.",

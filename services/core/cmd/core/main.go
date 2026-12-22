@@ -216,6 +216,14 @@ func runServer() error {
 					logger.Warn("stale device check failed", "error", err)
 					continue
 				}
+				// An agent that never reports back must not block the next update.
+				if expired, err := st.ExpireActions(ctx, "update_agent", time.Now().UTC().Add(-10*time.Minute), "The agent did not report the update result within 10 minutes"); err == nil {
+					for _, id := range expired {
+						if a, err := st.GetDeviceAction(ctx, id); err == nil {
+							h.Broadcast("action.updated", a)
+						}
+					}
+				}
 				for _, id := range staleIDs {
 					if dev, err := st.GetDevice(ctx, id); err == nil {
 						h.Broadcast("device.updated", dev)

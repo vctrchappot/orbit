@@ -21,6 +21,7 @@ import (
 	"github.com/vctr/compute-hub/services/core/internal/extensions"
 	"github.com/vctr/compute-hub/services/core/internal/hub"
 	"github.com/vctr/compute-hub/services/core/internal/model"
+	"github.com/vctr/compute-hub/services/core/internal/releases"
 	"github.com/vctr/compute-hub/services/core/internal/sessions"
 	"github.com/vctr/compute-hub/services/core/internal/store"
 	"github.com/vctr/compute-hub/services/core/internal/wol"
@@ -111,6 +112,9 @@ func (s *Server) routes() {
 	s.mux.Handle("DELETE /api/v1/enrollment-tokens/{id}", s.requireAuth(model.RoleAdmin, http.HandlerFunc(s.handleRevokeEnrollmentToken)))
 	s.mux.HandleFunc("POST /api/v1/agent/enroll", s.handleAgentEnroll)
 	s.mux.HandleFunc("GET /api/v1/agent/ws", s.handleAgentWS)
+	s.mux.Handle("GET /api/v1/agent-releases", s.requireAuth(model.RoleViewer, http.HandlerFunc(s.handleAgentReleaseInfo)))
+	s.mux.HandleFunc("GET /api/v1/agent/releases/manifest", s.requireAgent(s.handleAgentReleaseManifest))
+	s.mux.HandleFunc("GET /api/v1/agent/releases/files/{platform}/{name}", s.requireAgent(s.handleAgentReleaseFile))
 
 	// Audit logs & history
 	s.mux.Handle("GET /api/v1/audit-logs", s.requireAuth(model.RoleViewer, http.HandlerFunc(s.handleListAuditLogs)))
@@ -907,6 +911,11 @@ func (s *Server) handleDeviceAction(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "forbidden", "Action requires "+string(def.MinRole)+" role")
 		return
 	}
+	// Installing software stays a human decision.
+	if def.ID == "update_agent" && actorTypeFromCtx(r) != "user" {
+		writeError(w, http.StatusForbidden, "session_required", "Agent updates require a signed-in admin, not an API token")
+		return
+	}
 	if def.RequiresConfirm && !req.Confirm {
 		writeError(w, http.StatusBadRequest, "confirmation_required", "This action requires explicit confirmation (confirm=true)")
 		return
@@ -932,12 +941,27 @@ func (s *Server) handleDeviceAction(w http.ResponseWriter, r *http.Request) {
 		if def.ServiceAction {
 			msg = "The connected agent does not allow service control (start it with --allow-service-control)"
 		}
+		if def.ID == "update_agent" {
+			msg = "The connected agent does not allow self-update (configure it with --allow-self-update=true --update-key=…)"
+		}
 		writeError(w, http.StatusConflict, "action_unsupported", msg)
 		return
 	}
 
 	var params json.RawMessage
 	var auditDetails map[string]any
+	if def.ID == "update_agent" {
+		rel, ok := releases.Load(s.cfg.ReleaseDir)
+		if !ok || !slices.Contains(rel.Platforms(), dev.OS+"-"+dev.Arch) || !releases.Newer(rel.Version, dev.AgentVersion) {
+			writeError(w, http.StatusConflict, "no_update", "No newer agent release is published for this device")
+			return
+		}
+		if busy, err := s.store.HasInFlightAction(r.Context(), dev.ID, def.ID); err != nil || busy {
+			writeError(w, http.StatusConflict, "update_in_progress", "An update is already in progress on this device")
+			return
+		}
+		auditDetails = map[string]any{"from_version": dev.AgentVersion, "to_version": rel.Version}
+	}
 	if def.ServiceAction {
 		if req.Params == nil {
 			writeError(w, http.StatusBadRequest, "invalid_params", "Service actions require params {service, target}")

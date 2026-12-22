@@ -51,6 +51,7 @@ import {
   type SparkPoint,
 } from "@compute-hub/ui";
 import { api } from "@/lib/api";
+import { updateFor, useAgentRelease } from "@/lib/updates";
 import { useApp } from "@/components/app-provider";
 import { ConfirmModal } from "@/components/modal";
 import { DeviceFormModal, EnrollDeviceModal } from "@/components/device-modals";
@@ -135,6 +136,7 @@ export default function DeviceDetailPage() {
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [tab, setTab] = useState<HistoryTab>("wake");
   const [section, setSection] = useState<Section>("overview");
+  const release = useAgentRelease();
 
   // The open tab lives in the URL hash, so reloads and shared links keep it.
   useEffect(() => {
@@ -222,6 +224,10 @@ export default function DeviceDetailPage() {
   const lan = d.lan_ip || m?.ip_addresses?.[0] || "";
   const gpu = primaryGpu(d);
   const genericActions = (capabilities?.actions ?? []).filter((def) => !def.service_action);
+  const newVersion = updateFor(d, release);
+  const updateDef = genericActions.find((def) => def.id === "update_agent");
+  const updating = detail.actions.some((a) => a.action_type === "update_agent" && a.status === "dispatched");
+  const lastUpdate = detail.actions.find((a) => a.action_type === "update_agent");
 
   const sectionOptions: { value: Section; label: string; count?: number }[] = [
     { value: "overview", label: "Overview" },
@@ -282,6 +288,11 @@ export default function DeviceDetailPage() {
     if (!online) return "Agent offline";
     const roleOk = def.min_role === "viewer" || (def.min_role === "operator" && canOperate) || (def.min_role === "admin" && isAdmin);
     if (!roleOk) return `Requires ${def.min_role}`;
+    if (def.id === "update_agent") {
+      if (updating) return "Update in progress";
+      if (!d.capabilities.actions?.includes(def.id)) return "Self-update not enabled on agent";
+      return newVersion ? null : "No newer release";
+    }
     if (def.id !== "ping_agent" && !d.capabilities.actions?.includes(def.id)) {
       return def.power_action && !d.capabilities.power_actions_enabled ? "Power actions not enabled on agent" : "Not supported on this device";
     }
@@ -457,6 +468,26 @@ export default function DeviceDetailPage() {
                 )}
               </DataRow>
               <DataRow label="Version" mono>{d.agent_version ? `v${d.agent_version}` : "—"}</DataRow>
+              {(newVersion || updating) && updateDef && (
+                <DataRow label="Update">
+                  {updating ? (
+                    <Badge tone="info">Installing…</Badge>
+                  ) : actionBlocker(updateDef) === null ? (
+                    <Button size="xs" variant="outline" onClick={() => setPendingAction(updateDef)}>
+                      Update to v{newVersion}
+                    </Button>
+                  ) : (
+                    <span className="text-muted-foreground">
+                      v{newVersion} · {actionBlocker(updateDef)}
+                    </span>
+                  )}
+                </DataRow>
+              )}
+              {lastUpdate && (lastUpdate.status === "failed" || lastUpdate.status === "timeout") && newVersion && (
+                <DataRow label="Last attempt">
+                  <span className="text-danger">{lastUpdate.message}</span>
+                </DataRow>
+              )}
               <DataRow label="Platform">{osLabel(d.os)}{d.arch ? ` · ${d.arch}` : ""}</DataRow>
               <DataRow label="Credential" mono>{d.agent_enrolled ? `${d.agent_token_prefix}…` : "—"}</DataRow>
               <DataRow label="Enrolled">

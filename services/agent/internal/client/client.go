@@ -24,9 +24,12 @@ import (
 	"github.com/vctr/compute-hub/services/agent/internal/gpu"
 	"github.com/vctr/compute-hub/services/agent/internal/metrics"
 	"github.com/vctr/compute-hub/services/agent/internal/services"
+	"github.com/vctr/compute-hub/services/agent/internal/update"
 )
 
-const AgentVersion = "0.4.0"
+// AgentVersion is a variable only so release tests can stamp another number
+// with -ldflags "-X .../client.AgentVersion=x.y.z".
+var AgentVersion = "0.5.0"
 
 var ErrRevoked = errors.New("agent credentials revoked by control plane")
 
@@ -162,6 +165,7 @@ type Runner struct {
 	logger  *slog.Logger
 	prober  *services.Prober
 	browser *files.Browser
+	upd     selfUpdate
 }
 
 func NewRunner(cfg config.Config, logger *slog.Logger) *Runner {
@@ -173,13 +177,23 @@ func NewRunner(cfg config.Config, logger *slog.Logger) *Runner {
 	}
 }
 
-func (r *Runner) Run(ctx context.Context) error {
+func (r *Runner) Run(parent context.Context) error {
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	r.upd.stop = cancel // ends the connection and any backoff wait for a restart
+	r.resumeUpdate()
 	attempt := 0
 	for {
+		if r.restartRequested() {
+			return ErrRestart
+		}
 		if ctx.Err() != nil {
 			return nil
 		}
 		err := r.runOnce(ctx)
+		if r.restartRequested() {
+			return ErrRestart
+		}
 		if errors.Is(err, ErrRevoked) {
 			r.logger.Error("agent credentials were revoked; stopping reconnect loop. Re-enroll to resume.")
 			return ErrRevoked
@@ -194,6 +208,9 @@ func (r *Runner) Run(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			timer.Stop()
+			if r.restartRequested() {
+				return ErrRestart
+			}
 			return nil
 		case <-timer.C:
 		}
@@ -250,7 +267,7 @@ func (r *Runner) runOnce(ctx context.Context) error {
 		return conn.Write(wctx, websocket.MessageText, b)
 	}
 
-	caps := BuildCapabilities(r.cfg.AllowPowerActions, r.cfg.AllowServiceControl, r.browser)
+	caps := r.capabilities()
 	sendHeartbeatForce := func(hbCtx context.Context, force bool) error {
 		hb := CollectHeartbeat(hbCtx, caps, r.prober, force)
 		raw, err := json.Marshal(hb)
@@ -310,6 +327,9 @@ func (r *Runner) runOnce(ctx context.Context) error {
 		case "revoked":
 			return ErrRevoked
 
+		case "welcome":
+			r.reportUpdate(func(res actions.Result) error { return sendJSON(connCtx, actionResultEnvelope(res)) })
+
 		case "ping":
 			_ = sendJSON(connCtx, envelope{
 				Type:      "pong",
@@ -340,6 +360,12 @@ func (r *Runner) runOnce(ctx context.Context) error {
 				Params     services.Params `json:"params"`
 			}
 			if err := json.Unmarshal(env.Payload, &req); err != nil {
+				continue
+			}
+			if req.ActionType == update.ActionType {
+				r.startUpdate(connCtx, req.ActionID, caps, func(res actions.Result) error {
+					return sendJSON(connCtx, actionResultEnvelope(res))
+				})
 				continue
 			}
 			if services.IsServiceAction(req.ActionType) {

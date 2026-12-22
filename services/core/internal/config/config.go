@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -36,6 +37,8 @@ type Config struct {
 	// NotifyWebhookURL is an optional self-hosted webhook endpoint (e.g., ntfy/Gotify/HA)
 	// notified by workflow "notify" steps. Empty = in-app / PWA notifications only.
 	NotifyWebhookURL string
+	// ReleaseDir holds the signed agent release offered to self-updating agents.
+	ReleaseDir string
 }
 
 func Load() Config {
@@ -74,6 +77,7 @@ func Load() Config {
 		SessionIdleTTL:    getDuration("COMPUTE_HUB_SESSION_IDLE_TTL", 15*time.Minute),
 		SessionMaxTTL:     getDuration("COMPUTE_HUB_SESSION_MAX_TTL", 60*time.Minute),
 		NotifyWebhookURL:  strings.TrimSpace(os.Getenv("COMPUTE_HUB_NOTIFY_WEBHOOK_URL")),
+		ReleaseDir:        getEnv("COMPUTE_HUB_RELEASE_DIR", filepath.Join(filepath.Dir(getEnv("COMPUTE_HUB_DB_PATH", "./data/compute-hub.db")), "releases")),
 	}
 }
 

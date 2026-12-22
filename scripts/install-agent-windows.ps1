@@ -26,6 +26,7 @@ param(
   [Parameter(ParameterSetName = 'Install')][string]$Name = $env:COMPUTERNAME,
   [Parameter(ParameterSetName = 'Install')][switch]$AllowPowerActions,
   [Parameter(ParameterSetName = 'Install')][switch]$AllowServiceControl,
+  [Parameter(ParameterSetName = 'Install')][string]$UpdateKey,
   [Parameter(ParameterSetName = 'Install')][string]$BinaryDir = '',
   [Parameter(ParameterSetName = 'Uninstall', Mandatory = $true)][switch]$Uninstall
 )
@@ -96,6 +97,7 @@ Write-Host "Enrolling with $Server ..."
 $enrollArgs = @('enroll', '--server', $Server, '--token', $Token, '--name', $Name, '--config', $ConfigPath)
 if ($AllowPowerActions) { $enrollArgs += '--allow-power-actions' }
 if ($AllowServiceControl) { $enrollArgs += '--allow-service-control' }
+if ($UpdateKey) { $enrollArgs += @('--update-key', $UpdateKey) }
 & $cli @enrollArgs
 if ($LASTEXITCODE -ne 0) { throw "Enrollment failed (exit $LASTEXITCODE). Tokens are single-use: generate a new one if it was consumed." }
 

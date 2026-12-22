@@ -20,6 +20,7 @@ import (
 	"github.com/vctr/compute-hub/services/agent/internal/files"
 	"github.com/vctr/compute-hub/services/agent/internal/metrics"
 	"github.com/vctr/compute-hub/services/agent/internal/services"
+	"github.com/vctr/compute-hub/services/agent/internal/update"
 )
 
 func main() {
@@ -66,8 +67,14 @@ func cmdEnroll(args []string) error {
 	allowService := fs.Bool("allow-service-control", false, "Allow start/stop/restart of Ollama and Docker containers, and Ollama model unloading")
 	fileRootsRaw := fs.String("file-roots", "", "Comma-separated allowlisted directories for scoped file browsing (empty = disabled)")
 	allowFileWrite := fs.Bool("allow-file-write", false, "Allow file uploads inside allowlisted --file-roots directories")
+	updateKey := fs.String("update-key", "", "Release public key; enables signed self-updates from the control plane")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *updateKey != "" {
+		if _, err := update.ParsePublicKey(*updateKey); err != nil {
+			return err
+		}
 	}
 	if *serverURL == "" || *token == "" {
 		return fmt.Errorf("--server and --token are required")
@@ -88,6 +95,8 @@ func cmdEnroll(args []string) error {
 		AllowServiceControl:      *allowService,
 		FileRoots:                fileRoots,
 		AllowFileWrite:           *allowFileWrite,
+		AllowSelfUpdate:          *updateKey != "",
+		UpdatePublicKey:          *updateKey,
 	}
 	if err := config.Save(*configPath, cfg); err != nil {
 		return err
@@ -124,10 +133,22 @@ func cmdRun(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	// Resolve the binary before any update renames it.
+	exe, err := os.Executable()
+	if err == nil {
+		exe, err = filepath.EvalSymlinks(exe)
+	}
+	if err != nil {
+		logger.Warn("cannot locate own binary; self-update is unavailable", "error", err)
+		exe = ""
+	}
 	runner := client.NewRunner(cfg, logger)
+	runner.EnableSelfUpdate(exe, *configPath+".update.json")
 	err = runner.Run(ctx)
-	if errors.Is(err, client.ErrRevoked) {
-		return err
+	if errors.Is(err, client.ErrRestart) {
+		stop()
+		logger.Info("restarting agent", "binary", exe)
+		return restartSelf(exe)
 	}
 	return err
 }
@@ -151,10 +172,10 @@ func cmdStatus(args []string) error {
 		wolMAC = "(no physical adapter detected)"
 	}
 	browser := files.NewBrowser(cfg.FileRoots, cfg.AllowFileWrite)
-	fmt.Printf("Device: %s (%s)\nServer: %s\nToken:  %s\nPower actions enabled: %v\nService control enabled: %v\nFile roots: %v (write=%v)\nAdvertised actions: %v\nHeartbeat: every %ds\nPrimary NIC MAC (Wake-on-LAN target): %s\n",
+	fmt.Printf("Device: %s (%s)\nServer: %s\nToken:  %s\nPower actions enabled: %v\nService control enabled: %v\nFile roots: %v (write=%v)\nAdvertised actions: %v\nSelf-update enabled: %v\nHeartbeat: every %ds\nPrimary NIC MAC (Wake-on-LAN target): %s\n",
 		cfg.DeviceName, cfg.DeviceID, cfg.ServerURL, prefix, cfg.AllowPowerActions, cfg.AllowServiceControl,
 		cfg.FileRoots, cfg.AllowFileWrite,
-		client.BuildCapabilities(cfg.AllowPowerActions, cfg.AllowServiceControl, browser).Actions, cfg.HeartbeatIntervalSeconds, wolMAC)
+		client.BuildCapabilities(cfg.AllowPowerActions, cfg.AllowServiceControl, browser).Actions, cfg.AllowSelfUpdate, cfg.HeartbeatIntervalSeconds, wolMAC)
 	return nil
 }
 
@@ -167,6 +188,8 @@ func cmdConfigure(args []string) error {
 	allowService := fs.Bool("allow-service-control", false, "Allow Ollama/Docker lifecycle control and Ollama model unloading")
 	fileRootsRaw := fs.String("file-roots", "", "Comma-separated allowlisted directories for scoped file browsing (empty clears)")
 	allowFileWrite := fs.Bool("allow-file-write", false, "Allow file uploads inside allowlisted --file-roots directories")
+	allowUpdate := fs.Bool("allow-self-update", false, "Allow installing signed agent releases from the control plane")
+	updateKey := fs.String("update-key", "", "Release public key that signed updates must match")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -185,16 +208,25 @@ func cmdConfigure(args []string) error {
 			cfg.FileRoots, changed = parseCSVPaths(*fileRootsRaw), true
 		case "allow-file-write":
 			cfg.AllowFileWrite, changed = *allowFileWrite, true
+		case "allow-self-update":
+			cfg.AllowSelfUpdate, changed = *allowUpdate, true
+		case "update-key":
+			cfg.UpdatePublicKey, changed = strings.TrimSpace(*updateKey), true
 		}
 	})
 	if !changed {
-		return fmt.Errorf("nothing to change: pass --allow-power-actions, --allow-service-control, --file-roots, and/or --allow-file-write")
+		return fmt.Errorf("nothing to change: pass --allow-power-actions, --allow-service-control, --file-roots, --allow-file-write, --allow-self-update and/or --update-key")
+	}
+	if cfg.AllowSelfUpdate {
+		if _, err := update.ParsePublicKey(cfg.UpdatePublicKey); err != nil {
+			return fmt.Errorf("self-update needs --update-key: %w", err)
+		}
 	}
 	if err := config.Save(*configPath, cfg); err != nil {
 		return err
 	}
-	fmt.Printf("Updated %s\n  Power actions enabled: %v\n  Service control enabled: %v\n  File roots: %v (write=%v)\nRestart the agent for the change to take effect.\n",
-		*configPath, cfg.AllowPowerActions, cfg.AllowServiceControl, cfg.FileRoots, cfg.AllowFileWrite)
+	fmt.Printf("Updated %s\n  Power actions enabled: %v\n  Service control enabled: %v\n  File roots: %v (write=%v)\nSelf-update enabled: %v\nRestart the agent for the change to take effect.\n",
+		*configPath, cfg.AllowPowerActions, cfg.AllowServiceControl, cfg.FileRoots, cfg.AllowFileWrite, cfg.AllowSelfUpdate)
 	return nil
 }
 

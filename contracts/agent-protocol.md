@@ -201,3 +201,14 @@ Sent right before closing the connection if the admin revokes the agent token. A
 - Exponential backoff starting at 2s, multiplier 1.8, max 60s, ±20% jitter.
 - On clean `1008`/`4401` or `revoked` frame, stop reconnecting until re-enrolled.
 - On connection, send an immediate `heartbeat` so the control plane updates status and resolves pending Wake-on-LAN requests.
+
+## Agent self-update (`update_agent`)
+
+Offered only by agents with `allow_self_update` and a configured `update_public_key`.
+
+1. The control plane sends `action_request` with `action_type: "update_agent"` (no params).
+2. The agent fetches the manifest and binaries from `/api/v1/agent/releases/…`, verifies the ed25519 signature, a strictly newer version, size and SHA-256, and runs the new binary's `version`.
+3. On failure it sends `action_result` with `failed` immediately. On success it swaps the binary and restarts **without** sending a result.
+4. The restarted agent sends the result for the same `action_id` after receiving `welcome`: `succeeded`, or `failed` if it had to restore the previous version.
+
+The control plane times the action out after 10 minutes without a result.
