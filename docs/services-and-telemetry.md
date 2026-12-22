@@ -1,0 +1,88 @@
+# Services & GPU Telemetry (v0.3)
+
+## GPU telemetry
+
+Every v0.3 agent reports a `gpus` array with each heartbeat (every 15 s). Nothing needs elevated rights, and anything a platform can't measure is left blank, never estimated.
+
+| Device | What you get | Source |
+| --- | --- | --- |
+| MacBook Pro M4 Pro | GPU utilization, unified memory in use, core count | `ioreg` IOAccelerator statistics |
+| Windows desktop, RTX 5060 | Utilization, VRAM used/total, temperature, power | `nvidia-smi` (ships with the driver) |
+| Windows desktop, RX 9070 XT | Name and VRAM size only; **load shows "n/a"** | Registry |
+| HP ZBook Ultra G1a (Windows) | Radeon 8060S name and memory size; load "n/a" | Registry |
+| Linux with amdgpu | Utilization, VRAM, temperature, power | `/sys/class/drm` + hwmon |
+| Linux with NVIDIA | As Windows NVIDIA | `nvidia-smi` |
+
+AMD load on Windows needs the PDH "GPU Engine" counters or AMD ADLX; that's tracked on the roadmap.
+
+### History & retention
+
+- Each heartbeat stores CPU, memory, disk, battery and a GPU summary: the busiest GPU's load, total GPU memory in use, and the hottest temperature.
+- `GET /api/v1/devices/{id}/metrics?range=1h|6h|24h|7d` returns about 120 averaged buckets with peaks.
+- Buckets with no samples are omitted, and the dashboard draws them as gaps, so offline periods never look like measured data.
+- Samples older than `COMPUTE_HUB_METRICS_RETENTION` (default `168h`, allowed `1h`–`8784h`) are pruned at start-up and hourly. At 15 s heartbeats that is about 40k rows per device per week.
+
+## Service adapters
+
+The agent probes four services on loopback only. It caches results for 30 s and refreshes them immediately after `refresh_metrics` or a service action.
+
+| Adapter | How it's detected | Control (opt-in only) |
+| --- | --- | --- |
+| Ollama | `/api/version` and `/api/ps` on `127.0.0.1:<port from OLLAMA_HOST, default 11434>` | Start, stop, restart, unload a loaded model |
+| Docker | `docker version`, `docker ps -a` | Start, stop or restart a listed container |
+| SSH server | SSH banner on `127.0.0.1:22` | Read-only (toggling sshd needs admin) |
+| Sunshine | Web UI port `127.0.0.1:47990` | Read-only (usually a system service) |
+
+### Enabling control
+
+Control is off by default. Turn it on per device:
+
+```bash
+# at enrollment
+./scripts/install-agent-macos.sh --server … --token … --allow-service-control
+./install-agent-linux.sh        --server … --token … --allow-service-control
+.\install-agent-windows.ps1     -Server …  -Token …  -AllowServiceControl
+
+# or later, without re-enrolling (then restart the agent)
+compute-hub-agent configure --allow-service-control=true
+```
+
+How Ollama is managed per platform. Everything runs as your user:
+
+- **macOS:**
+  - `Ollama.app`: `open -a Ollama` to start; quitting the app stops it.
+  - Homebrew formula: `brew services start|stop|restart ollama`, which is a per-user LaunchAgent.
+- **Linux:** a `systemctl --user` unit named `ollama.service`. The upstream installer creates a *system* unit instead, which needs root, so on those machines only model unloading is offered.
+- **Windows:** the per-user tray app in `%LOCALAPPDATA%\Programs\Ollama`.
+  - Stop ends your own `ollama app.exe` and `ollama.exe` processes.
+  - Note: an Ollama started by the agent runs under the agent's Scheduled Task. If you stop that task, Ollama may stop too.
+
+If the running Ollama isn't the managed one (for example `ollama serve` in a terminal), only **Unload model** is offered, with an explanation. That way a "stop" can never claim success for a process the agent can't control.
+
+### Safety model
+
+- **Two allowlists:** the server registry and the agent's advertised `capabilities.actions`. Without the opt-in, the agent doesn't advertise service actions and the server returns `409`.
+- **Parameter validation on both sides:** the service must be `ollama` or `docker`. Container IDs must be 12–64 lowercase hex characters, and model names follow a strict pattern.
+- **Targets come from real reports:** the server only accepts a container or model that the device's latest report lists. The agent re-reads live state before acting.
+- **No shell:** only fixed argv (`docker stop <id>`, `brew services stop ollama`, …) or loopback HTTP calls.
+- **Roles and confirmation:** operators and admins only. Stop, restart and unload require `confirm: true` and a confirmation dialog.
+- **Audit:** every request is logged as `device.action.<type>` with `{service, target, target_label}`.
+- **Results are verified:**
+  - `succeeded` only after the post-condition is observed (Ollama answers after a start, the model is gone after an unload, `docker inspect` agrees after a container action).
+  - Otherwise the result is `failed` with the reason.
+- **Results are bound to the device:** an agent can only complete in-flight actions that belong to its own device.
+
+### Verified on this release
+
+- **On the M4 Pro Mac:**
+  - GPU utilization and memory from `ioreg`.
+  - Ollama detected as stopped, then running (v0.40.21) once a temporary `ollama serve` was started.
+  - Server refusals checked: an unknown model (409), a stop without confirmation (400), and restart of the read-only SSH server (400).
+  - A dispatched stop against an unmanaged `ollama serve` honestly came back `failed`. That result led to the unmanaged-instance detection above.
+  - Remote Login (SSH) reported as off.
+- **Not yet run on real hardware:**
+  - Windows and Linux GPU collectors and service control.
+  - Docker container control (Docker isn't installed on the test Mac).
+  - Model unloading against a real loaded model.
+
+  These are covered by unit tests with fixtures (sample `nvidia-smi`, `ioreg` and sysfs output, plus a fake Ollama server) and by cross-compiled `go vet` for darwin, linux and windows.

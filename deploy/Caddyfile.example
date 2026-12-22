@@ -1,0 +1,18 @@
+# Optional reverse proxy on the VIVO laptop to unify Next.js and Go WebSockets under one Tailscale HTTPS origin.
+# Run behind Tailscale Serve (never public internet):
+#   tailscale serve --bg --https=443 http://127.0.0.1:8443
+
+http://127.0.0.1:8443 {
+    handle /api/* {
+        reverse_proxy 127.0.0.1:8080
+    }
+    handle /healthz {
+        reverse_proxy 127.0.0.1:8080
+    }
+    handle /readyz {
+        reverse_proxy 127.0.0.1:8080
+    }
+    handle {
+        reverse_proxy 127.0.0.1:3000
+    }
+}

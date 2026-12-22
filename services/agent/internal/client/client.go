@@ -1,0 +1,395 @@
+package client
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"math"
+	"math/rand/v2"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/vctr/compute-hub/services/agent/internal/actions"
+	"github.com/vctr/compute-hub/services/agent/internal/config"
+	"github.com/vctr/compute-hub/services/agent/internal/files"
+	"github.com/vctr/compute-hub/services/agent/internal/gpu"
+	"github.com/vctr/compute-hub/services/agent/internal/metrics"
+	"github.com/vctr/compute-hub/services/agent/internal/services"
+)
+
+const AgentVersion = "0.4.0"
+
+var ErrRevoked = errors.New("agent credentials revoked by control plane")
+
+type EnrollResult struct {
+	DeviceID                 string `json:"device_id"`
+	DeviceName               string `json:"device_name"`
+	AgentToken               string `json:"agent_token"`
+	HeartbeatIntervalSeconds int    `json:"heartbeat_interval_seconds"`
+}
+
+// BuildCapabilities is the agent-side allowlist advertised to the control plane.
+// Service lifecycle actions appear only with the local --allow-service-control opt-in,
+// and file browsing appears only when --file-roots is configured.
+func BuildCapabilities(allowPower, allowService bool, browser *files.Browser) metrics.Capabilities {
+	acts := actions.SupportedActions(allowPower)
+	if allowService {
+		acts = append(acts, services.ActionTypes...)
+	}
+	fams := metrics.PlatformMetrics()
+	if gpu.Supported() {
+		fams = append(fams, "gpu")
+	}
+	fams = append(fams, "services")
+	var fileRoots []metrics.FileRootCapability
+	if browser != nil {
+		for _, r := range browser.Roots() {
+			fileRoots = append(fileRoots, metrics.FileRootCapability{
+				ID:       r.ID,
+				Label:    r.Label,
+				ReadOnly: r.ReadOnly,
+			})
+		}
+	}
+	return metrics.Capabilities{
+		Actions:               acts,
+		PowerActionsEnabled:   allowPower,
+		ServiceControlEnabled: allowService,
+		FileRoots:             fileRoots,
+		FileWriteEnabled:      browser != nil && browser.AllowWrite(),
+		Metrics:               fams,
+	}
+}
+
+// Heartbeat is the wire payload: the base snapshot plus GPU and service state.
+type Heartbeat struct {
+	metrics.Snapshot
+	GPUs     []gpu.GPU          `json:"gpus"`
+	Services []services.Service `json:"services"`
+}
+
+// CollectHeartbeat gathers a full heartbeat. Service probes are cached for 30s
+// unless forceServices is set (after an action or an explicit refresh).
+func CollectHeartbeat(ctx context.Context, caps metrics.Capabilities, prober *services.Prober, forceServices bool) Heartbeat {
+	hb := Heartbeat{Snapshot: metrics.Collect(ctx, AgentVersion, caps), GPUs: gpu.Collect(ctx)}
+	if prober != nil {
+		hb.Services = prober.Snapshot(ctx, forceServices)
+	}
+	return hb
+}
+
+func Enroll(ctx context.Context, serverURL, token, deviceName string, allowPower, allowService bool, fileRoots []string, allowFileWrite bool) (EnrollResult, error) {
+	browser := files.NewBrowser(fileRoots, allowFileWrite)
+	caps := BuildCapabilities(allowPower, allowService, browser)
+	snap := metrics.Collect(ctx, AgentVersion, caps)
+
+	// The Wake-on-LAN target must be the NIC the LAN actually sees, not merely the
+	// first MAC in sort order (which is often a Hyper-V, Docker or randomized one).
+	mac := metrics.PrimaryMAC(serverURL)
+	payload := map[string]any{
+		"token":         strings.TrimSpace(token),
+		"device_name":   strings.TrimSpace(deviceName),
+		"hostname":      snap.Hostname,
+		"os":            snap.OS,
+		"os_version":    snap.OSVersion,
+		"arch":          snap.Arch,
+		"cpu_model":     snap.CPUModel,
+		"cpu_cores":     snap.CPUCores,
+		"memory_bytes":  snap.MemoryTotalBytes,
+		"mac_address":   mac,
+		"form_factor":   snap.FormFactor(),
+		"agent_version": AgentVersion,
+		"capabilities":  caps,
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return EnrollResult{}, err
+	}
+
+	endpoint := strings.TrimRight(strings.TrimSpace(serverURL), "/") + "/api/v1/agent/enroll"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return EnrollResult{}, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	hc := &http.Client{Timeout: 15 * time.Second}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return EnrollResult{}, fmt.Errorf("enroll request failed: %w", err)
+	}
+	defer resp.Body.Close()
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
+	if resp.StatusCode != http.StatusCreated {
+		return EnrollResult{}, fmt.Errorf("enrollment rejected (%d): %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
+	}
+	var res EnrollResult
+	if err := json.Unmarshal(respBody, &res); err != nil {
+		return EnrollResult{}, fmt.Errorf("decode enroll response: %w", err)
+	}
+	return res, nil
+}
+
+func wsEndpoint(serverURL string) (string, error) {
+	u, err := url.Parse(strings.TrimRight(serverURL, "/"))
+	if err != nil {
+		return "", err
+	}
+	switch u.Scheme {
+	case "https":
+		u.Scheme = "wss"
+	case "http":
+		u.Scheme = "ws"
+	case "ws", "wss":
+	default:
+		return "", fmt.Errorf("unsupported server URL scheme %q", u.Scheme)
+	}
+	u.Path = strings.TrimRight(u.Path, "/") + "/api/v1/agent/ws"
+	return u.String(), nil
+}
+
+type Runner struct {
+	cfg     config.Config
+	logger  *slog.Logger
+	prober  *services.Prober
+	browser *files.Browser
+}
+
+func NewRunner(cfg config.Config, logger *slog.Logger) *Runner {
+	return &Runner{
+		cfg:     cfg,
+		logger:  logger,
+		prober:  services.NewProber(cfg.AllowServiceControl),
+		browser: files.NewBrowser(cfg.FileRoots, cfg.AllowFileWrite),
+	}
+}
+
+func (r *Runner) Run(ctx context.Context) error {
+	attempt := 0
+	for {
+		if ctx.Err() != nil {
+			return nil
+		}
+		err := r.runOnce(ctx)
+		if errors.Is(err, ErrRevoked) {
+			r.logger.Error("agent credentials were revoked; stopping reconnect loop. Re-enroll to resume.")
+			return ErrRevoked
+		}
+		if ctx.Err() != nil {
+			return nil
+		}
+		attempt++
+		delay := backoffDelay(attempt)
+		r.logger.Warn("disconnected from control plane; reconnecting", "attempt", attempt, "delay", delay.String(), "error", err)
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil
+		case <-timer.C:
+		}
+	}
+}
+
+func backoffDelay(attempt int) time.Duration {
+	base := 2.0 * math.Pow(1.8, float64(attempt-1))
+	if base > 60 {
+		base = 60
+	}
+	jitter := 0.8 + rand.Float64()*0.4 // ±20%
+	return time.Duration(base*jitter*1000) * time.Millisecond
+}
+
+type envelope struct {
+	Type      string          `json:"type"`
+	ID        string          `json:"id,omitempty"`
+	Timestamp time.Time       `json:"timestamp"`
+	Payload   json.RawMessage `json:"payload,omitempty"`
+}
+
+func (r *Runner) runOnce(ctx context.Context) error {
+	wsURL, err := wsEndpoint(r.cfg.ServerURL)
+	if err != nil {
+		return err
+	}
+	dialCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	conn, resp, err := websocket.Dial(dialCtx, wsURL, &websocket.DialOptions{
+		HTTPHeader: http.Header{
+			"Authorization": []string{"Bearer " + r.cfg.AgentToken},
+		},
+	})
+	cancel()
+	if err != nil {
+		if resp != nil && resp.StatusCode == http.StatusUnauthorized {
+			return ErrRevoked
+		}
+		return err
+	}
+	defer conn.Close(websocket.StatusNormalClosure, "shutdown")
+	conn.SetReadLimit(8 << 20)
+
+	var writeMu sync.Mutex
+	sendJSON := func(sendCtx context.Context, v any) error {
+		b, err := json.Marshal(v)
+		if err != nil {
+			return err
+		}
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		wctx, wcancel := context.WithTimeout(sendCtx, 15*time.Second)
+		defer wcancel()
+		return conn.Write(wctx, websocket.MessageText, b)
+	}
+
+	caps := BuildCapabilities(r.cfg.AllowPowerActions, r.cfg.AllowServiceControl, r.browser)
+	sendHeartbeatForce := func(hbCtx context.Context, force bool) error {
+		hb := CollectHeartbeat(hbCtx, caps, r.prober, force)
+		raw, err := json.Marshal(hb)
+		if err != nil {
+			return err
+		}
+		return sendJSON(hbCtx, envelope{
+			Type:      "heartbeat",
+			Timestamp: time.Now().UTC(),
+			Payload:   raw,
+		})
+	}
+	sendHeartbeat := func(hbCtx context.Context) error { return sendHeartbeatForce(hbCtx, false) }
+
+	r.logger.Info("connected to control plane", "server", r.cfg.ServerURL, "device_id", r.cfg.DeviceID,
+		"power_actions", r.cfg.AllowPowerActions, "service_control", r.cfg.AllowServiceControl)
+
+	// Send immediate heartbeat so dashboard updates status and resolves any pending wake request.
+	if err := sendHeartbeat(ctx); err != nil {
+		return err
+	}
+
+	connCtx, connCancel := context.WithCancel(ctx)
+	defer connCancel()
+
+	interval := time.Duration(r.cfg.HeartbeatIntervalSeconds) * time.Second
+	if interval < 5*time.Second {
+		interval = 15 * time.Second
+	}
+	go func() {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-connCtx.Done():
+				return
+			case <-ticker.C:
+				if err := sendHeartbeat(connCtx); err != nil {
+					r.logger.Warn("heartbeat send failed", "error", err)
+					connCancel()
+					return
+				}
+			}
+		}
+	}()
+
+	for {
+		_, data, err := conn.Read(connCtx)
+		if err != nil {
+			return err
+		}
+		var env envelope
+		if err := json.Unmarshal(data, &env); err != nil {
+			continue
+		}
+		switch env.Type {
+		case "revoked":
+			return ErrRevoked
+
+		case "ping":
+			_ = sendJSON(connCtx, envelope{
+				Type:      "pong",
+				ID:        env.ID,
+				Timestamp: time.Now().UTC(),
+			})
+
+		case "file_request":
+			var req files.Request
+			if err := json.Unmarshal(env.Payload, &req); err != nil {
+				continue
+			}
+			go func(id string, freq files.Request) {
+				resp := r.browser.Handle(freq)
+				raw, _ := json.Marshal(resp)
+				_ = sendJSON(connCtx, envelope{
+					Type:      "file_response",
+					ID:        id,
+					Timestamp: time.Now().UTC(),
+					Payload:   raw,
+				})
+			}(env.ID, req)
+
+		case "action_request":
+			var req struct {
+				ActionID   string          `json:"action_id"`
+				ActionType string          `json:"action_type"`
+				Params     services.Params `json:"params"`
+			}
+			if err := json.Unmarshal(env.Payload, &req); err != nil {
+				continue
+			}
+			if services.IsServiceAction(req.ActionType) {
+				go func(id, actType string, params services.Params) {
+					start := time.Now()
+					r.logger.Info("service action requested", "action", actType, "service", params.Service, "target", params.Target)
+					var status, msg string
+					if !slices.Contains(caps.Actions, actType) {
+						status, msg = "unsupported", "Service control is disabled on this agent (enable with --allow-service-control)"
+					} else {
+						actCtx, cancel := context.WithTimeout(connCtx, 2*time.Minute)
+						status, msg = r.prober.Execute(actCtx, actType, params)
+						cancel()
+					}
+					r.logger.Info("service action finished", "action", actType, "status", status, "message", msg)
+					raw, _ := json.Marshal(actions.Result{
+						ActionID: id, ActionType: actType, Status: status, Message: msg,
+						DurationMs: time.Since(start).Milliseconds(),
+					})
+					_ = sendJSON(connCtx, envelope{Type: "action_result", ID: id, Timestamp: time.Now().UTC(), Payload: raw})
+					// Publish the new service state right away instead of waiting for the next tick.
+					_ = sendHeartbeatForce(connCtx, true)
+				}(req.ActionID, req.ActionType, req.Params)
+				continue
+			}
+			go func(id, actType string) {
+				if actType == "refresh_metrics" {
+					start := time.Now()
+					err := sendHeartbeatForce(connCtx, true)
+					res := actions.Result{
+						ActionID:   id,
+						ActionType: actType,
+						Status:     "succeeded",
+						Message:    "Metrics snapshot refreshed",
+						DurationMs: time.Since(start).Milliseconds(),
+					}
+					if err != nil {
+						res.Status = "failed"
+						res.Message = err.Error()
+					}
+					raw, _ := json.Marshal(res)
+					_ = sendJSON(connCtx, envelope{Type: "action_result", ID: id, Timestamp: time.Now().UTC(), Payload: raw})
+					return
+				}
+				res := actions.Execute(connCtx, id, actType, r.cfg.AllowPowerActions, func() {
+					_ = sendJSON(connCtx, envelope{Type: "prepare_sleep", Timestamp: time.Now().UTC()})
+				})
+				raw, _ := json.Marshal(res)
+				_ = sendJSON(connCtx, envelope{Type: "action_result", ID: id, Timestamp: time.Now().UTC(), Payload: raw})
+			}(req.ActionID, req.ActionType)
+		}
+	}
+}

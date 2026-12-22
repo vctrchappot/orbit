@@ -1,0 +1,15 @@
+{
+  "name": "compute-hub",
+  "private": true,
+  "packageManager": "pnpm@12.29.0",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @compute-hub/web dev",
+    "build": "pnpm --filter @compute-hub/api-client build && pnpm --filter @compute-hub/ui build && pnpm --filter @compute-hub/web build",
+    "typecheck": "pnpm --filter @compute-hub/api-client build && pnpm -r typecheck",
+    "lint": "pnpm -r lint",
+    "test": "pnpm --filter @compute-hub/api-client test && pnpm --filter @compute-hub/web test"
+  }
+}

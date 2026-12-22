@@ -1,0 +1,181 @@
+"use client";
+
+import React, { useEffect, useId, useRef } from "react";
+import { AlertTriangle, X } from "lucide-react";
+import { Button, cn } from "@compute-hub/ui";
+
+const FOCUSABLE =
+  'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+
+/** Traps focus inside `ref`, restores it on close, locks page scroll, and closes on Escape. */
+export function useDialogBehavior(open: boolean, onClose: () => void, ref: React.RefObject<HTMLElement | null>) {
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    if (!open) return;
+    const previouslyFocused = document.activeElement as HTMLElement | null;
+    const { overflow } = document.body.style;
+    document.body.style.overflow = "hidden";
+
+    const node = ref.current;
+    const first = node?.querySelector<HTMLElement>("[data-autofocus]") ?? node?.querySelector<HTMLElement>(FOCUSABLE);
+    window.requestAnimationFrame(() => first?.focus());
+
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        onCloseRef.current();
+        return;
+      }
+      if (e.key !== "Tab" || !node) return;
+      const items = Array.from(node.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((el) => el.offsetParent !== null);
+      if (items.length === 0) return;
+      const firstEl = items[0];
+      const lastEl = items[items.length - 1];
+      if (e.shiftKey && document.activeElement === firstEl) {
+        e.preventDefault();
+        lastEl.focus();
+      } else if (!e.shiftKey && document.activeElement === lastEl) {
+        e.preventDefault();
+        firstEl.focus();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.body.style.overflow = overflow;
+      previouslyFocused?.focus?.();
+    };
+  }, [open, ref]);
+}
+
+export function Modal({
+  open,
+  onClose,
+  title,
+  description,
+  children,
+  footer,
+  className,
+  icon,
+}: {
+  open: boolean;
+  onClose: () => void;
+  title: string;
+  description?: React.ReactNode;
+  children?: React.ReactNode;
+  footer?: React.ReactNode;
+  className?: string;
+  icon?: React.ReactNode;
+}) {
+  const panelRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+  const descId = useId();
+  useDialogBehavior(open, onClose, panelRef);
+
+  if (!open) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 backdrop-blur-[3px] motion-safe:animate-fade-in sm:items-center sm:p-4"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        aria-describedby={description ? descId : undefined}
+        className={cn(
+          "relative flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl border border-border bg-elevated shadow-[var(--shadow-pop)] motion-safe:animate-sheet-in sm:rounded-2xl sm:motion-safe:animate-scale-in",
+          className
+        )}
+      >
+        <div className="mx-auto mt-2 h-1 w-9 rounded-full bg-border-strong sm:hidden" aria-hidden="true" />
+        <div className="flex items-start justify-between gap-4 px-5 pt-4 sm:pt-5">
+          <div className="flex min-w-0 items-start gap-3">
+            {icon}
+            <div className="min-w-0 space-y-1">
+              <h2 id={titleId} className="text-base font-semibold tracking-tight text-foreground">
+                {title}
+              </h2>
+              {description && (
+                <p id={descId} className="text-[13px] leading-relaxed text-muted-foreground">
+                  {description}
+                </p>
+              )}
+            </div>
+          </div>
+          <Button variant="ghost" size="icon-sm" onClick={onClose} aria-label="Close dialog" className="-mt-1 -mr-2">
+            <X className="h-4 w-4" />
+          </Button>
+        </div>
+        {children && <div className="min-h-0 flex-1 overflow-y-auto px-5 pt-4 pb-5">{children}</div>}
+        {footer && (
+          <div className="flex flex-col-reverse gap-2 border-t border-border bg-card/60 px-5 py-3.5 pb-[calc(0.875rem+env(safe-area-inset-bottom))] sm:flex-row sm:justify-end sm:pb-3.5">
+            {footer}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function ConfirmModal({
+  open,
+  onClose,
+  onConfirm,
+  title,
+  description,
+  confirmLabel = "Confirm",
+  destructive = true,
+  busy = false,
+  children,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onConfirm: () => void;
+  title: string;
+  description: React.ReactNode;
+  confirmLabel?: string;
+  destructive?: boolean;
+  busy?: boolean;
+  children?: React.ReactNode;
+}) {
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={title}
+      description={description}
+      className="sm:max-w-md"
+      icon={
+        destructive ? (
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-danger/10 text-danger">
+            <AlertTriangle className="h-4 w-4" />
+          </span>
+        ) : undefined
+      }
+      footer={
+        <>
+          <Button variant="outline" onClick={onClose} disabled={busy} className="w-full sm:w-auto">
+            Cancel
+          </Button>
+          <Button
+            variant={destructive ? "destructive" : "default"}
+            onClick={onConfirm}
+            loading={busy}
+            className="w-full sm:w-auto"
+          >
+            {confirmLabel}
+          </Button>
+        </>
+      }
+    >
+      {children}
+    </Modal>
+  );
+}

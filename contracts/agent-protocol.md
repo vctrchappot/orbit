@@ -1,0 +1,203 @@
+# Compute Hub Agent WebSocket Protocol (v1)
+
+## Overview
+
+Agents enroll once over HTTPS/HTTP (`POST /api/v1/agent/enroll`), receiving a unique, device-scoped bearer token. Thereafter, the agent maintains a persistent outbound WebSocket connection to the control plane (`GET /api/v1/agent/ws`), allowing full operation across NAT and Tailscale without exposing listening ports on managed devices.
+
+## Authentication
+
+- **Enrollment:** `POST /api/v1/agent/enroll` with JSON body containing `token` (single-use, expiring enrollment token) and device metadata.
+- **WebSocket:** `GET /api/v1/agent/ws` with header `Authorization: Bearer <agent_token>`.
+- **Revocation:** Revoking a device's agent immediately closes any active socket and causes future handshakes to fail with `401 Unauthorized`.
+
+## Message Envelope
+
+All frames are UTF-8 JSON objects:
+
+```json
+{
+  "type": "heartbeat",
+  "id": "optional-correlation-id",
+  "timestamp": "2026-12-21T16:20:00Z",
+  "payload": {}
+}
+```
+
+## Agent → Control Plane Messages
+
+### `heartbeat`
+Sent immediately upon connect and every `heartbeat_interval_seconds` (default 15s).
+```json
+{
+  "type": "heartbeat",
+  "timestamp": "2026-12-21T16:20:00Z",
+  "payload": {
+    "agent_version": "0.2.0",
+    "hostname": "MacBook-Pro.local",
+    "os": "darwin",
+    "os_version": "macOS 27.2.1",
+    "arch": "arm64",
+    "uptime_seconds": 14820,
+    "boot_time": "2026-12-21T12:13:00Z",
+    "cpu_model": "Apple M4 Pro",
+    "cpu_cores": 14,
+    "cpu_usage_percent": 12.4,
+    "load_avg_1": 1.82,
+    "load_avg_5": 1.65,
+    "load_avg_15": 1.49,
+    "memory_total_bytes": 25769803776,
+    "memory_used_bytes": 14201823232,
+    "disk_total_bytes": 994662584320,
+    "disk_used_bytes": 412316860416,
+    "battery_percent": 86,
+    "battery_charging": false,
+    "on_ac_power": true,
+    "ip_addresses": ["192.168.1.42", "100.64.0.12"],
+    "mac_addresses": ["aa:bb:cc:dd:ee:ff"],
+    "capabilities": {
+      "actions": ["ping_agent", "refresh_metrics", "lock_screen"],
+      "power_actions_enabled": false,
+      "metrics": ["cpu", "memory", "disk", "uptime", "battery", "network"]
+    }
+  }
+}
+```
+Numeric fields the OS cannot report are omitted (`omitempty`) rather than fabricated.
+
+#### Per-platform collection (v0.2)
+
+| Field | macOS (`darwin`) | Windows (`windows`) | Linux (`linux`) |
+| --- | --- | --- | --- |
+| `os_version` | `sw_vers` | `RtlGetVersion` + registry (`Windows 11 Pro 24H2 (build 26100.2605)`) | `/etc/os-release` `PRETTY_NAME` |
+| `cpu_model` | `sysctl machdep.cpu.brand_string` | registry `ProcessorNameString` | `/proc/cpuinfo` |
+| `cpu_usage_percent` | `top -l 1` | `GetSystemTimes` delta (400 ms) | `/proc/stat` delta (400 ms) |
+| `load_avg_*` | `sysctl vm.loadavg` | **omitted** (no OS equivalent) | `/proc/loadavg` |
+| memory | `hw.memsize` + `vm_stat` | `GlobalMemoryStatusEx` | `/proc/meminfo` (`MemTotal − MemAvailable`) |
+| disk | `statfs /` | `GetDiskFreeSpaceEx %SystemDrive%` | `statfs /` |
+| uptime / boot | `kern.boottime` | `GetTickCount64` | `/proc/uptime` |
+| battery / AC | `pmset -g batt` | `GetSystemPowerStatus` | `/sys/class/power_supply` (peripheral batteries ignored) |
+
+`capabilities.metrics` lists exactly the families the platform collects (Windows omits `load`).
+`mac_addresses` excludes placeholder (`02:00:00:00:00:00`), all-zero and multicast addresses.
+
+#### Per-platform actions (v0.2)
+
+`capabilities.actions` is the agent-side allowlist; the control plane rejects (`409`) any action not in it, and the agent re-checks before executing.
+
+| Action | macOS | Windows | Linux |
+| --- | --- | --- | --- |
+| `lock_screen` | `pmset displaysleepnow` | `LockWorkStation` | `loginctl lock-session <graphical session>` |
+| `sleep` (opt-in) | `pmset sleepnow` | `SetSuspendState` (S3), **only advertised if firmware exposes S3** — not on Modern Standby PCs | `systemctl suspend` (polkit decides) |
+| `restart` (opt-in) | System Events restart | `shutdown.exe /r /t 5` | `systemctl reboot` |
+| `shutdown` (opt-in) | System Events shut down | `shutdown.exe /s /t 5` (full S5, best for WoL) | `systemctl poweroff` |
+
+Power actions report `succeeded` when the OS **accepted** the request; actual power state is observed only through the agent disconnecting/reconnecting.
+
+#### GPU telemetry (v0.3)
+
+Heartbeats carry `gpus` (always present from v0.3 agents, possibly empty). Fields a source can't measure are omitted.
+
+```json
+"gpus": [
+  { "name": "Apple M4 Pro", "vendor": "apple", "utilization_percent": 27, "memory_used_bytes": 953319424,
+    "memory_shared": true, "core_count": 16, "source": "ioreg" },
+  { "name": "NVIDIA GeForce RTX 5060", "vendor": "nvidia", "utilization_percent": 37, "memory_used_bytes": 2147483648,
+    "memory_total_bytes": 8547991552, "temperature_c": 54, "power_watts": 61.2, "source": "nvidia-smi" }
+]
+```
+
+| Source | Platforms | Values |
+| --- | --- | --- |
+| `ioreg -c IOAccelerator` | macOS (Apple Silicon) | utilization, unified memory in use, core count |
+| `nvidia-smi` (CSV query) | Windows, Linux | utilization, VRAM used/total, temperature, power |
+| `/sys/class/drm/card*/device` + hwmon | Linux (amdgpu) | utilization, VRAM used/total, temperature, power |
+| registry display-adapter class | Windows | **name and VRAM size only.** AMD Radeon load on Windows isn't collected in v0.3 |
+
+Virtual display adapters (Microsoft Basic Display, Parsec, IDD drivers…) are dropped. The control plane stores the busiest GPU's utilization, the summed GPU memory in use and the hottest temperature per sample for history.
+
+#### Service adapters (v0.3)
+
+Heartbeats carry `services`: the latest read-only probe of four adapters, cached by the agent for 30 s (forced fresh after `refresh_metrics` and after every service action).
+
+```json
+"services": [
+  { "id": "ollama", "name": "Ollama", "status": "running", "version": "0.40.21", "endpoint": "127.0.0.1:11434",
+    "manager": "brew", "controls": ["unload_model"], "control_note": "Ollama is running outside brew services …",
+    "models": [{ "name": "llama3.2:3b", "size_bytes": 3.2e9, "vram_bytes": 3.2e9, "expires_at": "…" }],
+    "checked_at": "2026-12-21T17:11:54Z" },
+  { "id": "docker", "status": "running", "version": "28.1.1", "controls": ["start", "stop", "restart"],
+    "containers": [{ "id": "<64 hex>", "name": "open-webui", "image": "…", "state": "running", "status": "Up 3 hours" }] },
+  { "id": "sshd", "status": "stopped", "detail": "Remote Login is off (…)" },
+  { "id": "sunshine", "status": "not_installed" }
+]
+```
+
+`status` is one of `running`, `stopped`, `not_installed`, `unknown`. `controls` lists what this agent will do **right now**. It is empty without `--allow-service-control`, and Ollama lifecycle controls are withheld when the running instance isn't the one its manager controls (e.g. `ollama serve` in a terminal). The control plane drops unknown adapters, statuses, controls and malformed container IDs.
+
+| Adapter | Probe | Controls (opt-in) |
+| --- | --- | --- |
+| `ollama` | `GET 127.0.0.1:<OLLAMA_HOST port>/api/version`, `/api/ps` | start/stop/restart via Ollama.app or `brew services` (macOS), `systemctl --user` (Linux), the per-user tray app (Windows); `unload_model` via `keep_alive: 0` |
+| `docker` | `docker version`, `docker ps -a` | `docker start\|stop\|restart <id>` for a container in the fresh `ps` list |
+| `sshd` | TCP banner on 127.0.0.1:22 | none, read-only |
+| `sunshine` | TCP 127.0.0.1:47990 | none, read-only |
+
+Service actions are `action_request`s with `params: {"service": "...", "target": "..."}`. The agent re-validates the params, re-reads live state, runs a fixed argv (never a shell), then **verifies the post-condition** before answering `succeeded`. For example: Ollama answers again after a start, the model is gone from `/api/ps` after an unload, and `docker inspect` agrees after a container stop.
+
+### `file_request` / `file_response` (v0.4)
+Correlated by `id`. The control plane sends `file_request` with `op` (`list` | `read` | `write`), `root_id`, and `rel_path`. The agent validates that the canonicalized, symlink-resolved path stays inside the configured `--file-roots` directory, caps transfers at 5 MiB, verifies SHA-256 checksums, and rejects `write` unless `--allow-file-write` is enabled locally. The control plane only accepts a `file_response` from the exact `device_id` that was queried.
+
+### `action_result`
+Sent in response to `action_request`. The control plane only applies a result to an action that belongs to the sending agent's device and is still `dispatched`/`queued`; anything else is ignored and logged.
+```json
+{
+  "type": "action_result",
+  "id": "act_01...",
+  "timestamp": "2026-12-21T16:20:05Z",
+  "payload": {
+    "action_id": "act_01...",
+    "action_type": "refresh_metrics",
+    "status": "succeeded",
+    "message": "Metrics snapshot refreshed",
+    "duration_ms": 142
+  }
+}
+```
+Valid `status` values: `succeeded`, `failed`, `unsupported`.
+
+### `prepare_sleep`
+Optional signal sent before an agent-initiated sleep so the control plane marks status as `sleeping` instead of abrupt `offline`.
+
+### `pong`
+Sent in response to `ping` with the same `id`.
+
+## Control Plane → Agent Messages
+
+### `welcome`
+Sent immediately after handshake succeeds. Includes `device_id`, `heartbeat_interval_seconds`, and `server_version`.
+
+### `ping`
+Round-trip connectivity probe triggered by `ping_agent` action. Agent responds immediately with `pong` echoing `id`.
+
+### `action_request`
+Dispatches an allowlisted action. No shell strings are ever sent. `params` is `{}` except for service actions (see above).
+```json
+{
+  "type": "action_request",
+  "id": "act_01...",
+  "timestamp": "2026-12-21T16:20:05Z",
+  "payload": {
+    "action_id": "act_01...",
+    "action_type": "refresh_metrics",
+    "params": {}
+  }
+}
+```
+
+### `revoked`
+Sent right before closing the connection if the admin revokes the agent token. Agent must log the revocation and stop retrying automatically.
+
+## Reconnect Policy
+
+- Exponential backoff starting at 2s, multiplier 1.8, max 60s, ±20% jitter.
+- On clean `1008`/`4401` or `revoked` frame, stop reconnecting until re-enrolled.
+- On connection, send an immediate `heartbeat` so the control plane updates status and resolves pending Wake-on-LAN requests.

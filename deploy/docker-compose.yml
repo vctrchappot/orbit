@@ -1,0 +1,68 @@
+# Production Docker Compose for the always-on VIVO laptop (Ethernet).
+# Both services bind to loopback (127.0.0.1) so nothing is exposed publicly.
+# Serve privately over your tailnet via Tailscale Serve (or Caddyfile.example).
+
+services:
+  core:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.core
+    container_name: compute-hub-core
+    restart: unless-stopped
+    # Host networking allows Layer-3/subnet UDP Wake-on-LAN broadcasts out Ethernet
+    # while LISTEN_ADDR=127.0.0.1:8080 keeps the HTTP API loopback-only.
+    network_mode: host
+    environment:
+      COMPUTE_HUB_ENV: production
+      COMPUTE_HUB_LISTEN_ADDR: ${COMPUTE_HUB_CORE_LISTEN_ADDR:-127.0.0.1:8080}
+      COMPUTE_HUB_DB_PATH: /data/compute-hub.db
+      COMPUTE_HUB_ALLOWED_ORIGINS: ${COMPUTE_HUB_ALLOWED_ORIGINS:-http://127.0.0.1:3000}
+      COMPUTE_HUB_COOKIE_SECURE: ${COMPUTE_HUB_COOKIE_SECURE:-true}
+      COMPUTE_HUB_WOL_BROADCAST: ${COMPUTE_HUB_WOL_BROADCAST:-255.255.255.255}
+      COMPUTE_HUB_WOL_PORT: ${COMPUTE_HUB_WOL_PORT:-9}
+      COMPUTE_HUB_SEED_DEMO: ${COMPUTE_HUB_SEED_DEMO:-false}
+      COMPUTE_HUB_METRICS_RETENTION: ${COMPUTE_HUB_METRICS_RETENTION:-168h}
+      COMPUTE_HUB_SSH_KEY_PATH: ${COMPUTE_HUB_SSH_KEY_PATH:-}
+      COMPUTE_HUB_SESSION_IDLE_TTL: ${COMPUTE_HUB_SESSION_IDLE_TTL:-15m}
+      COMPUTE_HUB_SESSION_MAX_TTL: ${COMPUTE_HUB_SESSION_MAX_TTL:-60m}
+      COMPUTE_HUB_NOTIFY_WEBHOOK_URL: ${COMPUTE_HUB_NOTIFY_WEBHOOK_URL:-}
+      COMPUTE_HUB_LOG_FORMAT: json
+      COMPUTE_HUB_ADMIN_EMAIL: ${COMPUTE_HUB_ADMIN_EMAIL:-}
+      COMPUTE_HUB_ADMIN_PASSWORD: ${COMPUTE_HUB_ADMIN_PASSWORD:-}
+      COMPUTE_HUB_ADMIN_NAME: ${COMPUTE_HUB_ADMIN_NAME:-Owner}
+      COMPUTE_HUB_SETUP_TOKEN: ${COMPUTE_HUB_SETUP_TOKEN:-}
+    volumes:
+      - core_data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.web
+      args:
+        COMPUTE_HUB_CORE_URL: http://127.0.0.1:8080
+    container_name: compute-hub-web
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      NODE_ENV: production
+      HOSTNAME: ${COMPUTE_HUB_WEB_BIND_ADDR:-127.0.0.1}
+      PORT: ${COMPUTE_HUB_WEB_PORT:-3000}
+      COMPUTE_HUB_CORE_URL: http://127.0.0.1:8080
+    depends_on:
+      core:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  core_data:

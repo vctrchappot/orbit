@@ -1,0 +1,933 @@
+export type Role = "admin" | "operator" | "viewer";
+export type DeviceStatus = "online" | "offline" | "sleeping" | "waking" | "unknown";
+export type WolSupport = "supported" | "limited" | "unsupported" | "unknown";
+
+export interface User {
+  id: string;
+  email: string;
+  name: string;
+  role: Role;
+  created_at: string;
+  updated_at: string;
+  last_login_at?: string;
+}
+
+export interface AuthStatus {
+  needs_setup: boolean;
+  setup_token_enabled: boolean;
+  authenticated: boolean;
+  user: User | null;
+  version: string;
+}
+
+export interface FileRootCapability {
+  id: string;
+  label: string;
+  read_only: boolean;
+}
+
+export interface DeviceCapabilities {
+  actions: string[];
+  power_actions_enabled: boolean;
+  /** Mirrors the agent's local --allow-service-control opt-in (v0.3+). */
+  service_control_enabled?: boolean;
+  /** Owner-allowlisted directory roots exposed by the agent (v0.4+). */
+  file_roots?: FileRootCapability[];
+  file_write_enabled?: boolean;
+  metrics: string[];
+}
+
+export type GpuVendor = "apple" | "nvidia" | "amd" | "intel" | "other";
+
+/** One GPU adapter. Absent values were not measurable on that platform. */
+export interface Gpu {
+  name: string;
+  vendor: GpuVendor | string;
+  utilization_percent?: number;
+  memory_used_bytes?: number;
+  memory_total_bytes?: number;
+  /** Unified memory (Apple Silicon): used is GPU-resident system RAM, no VRAM total. */
+  memory_shared?: boolean;
+  temperature_c?: number;
+  power_watts?: number;
+  core_count?: number;
+  source: "ioreg" | "nvidia-smi" | "sysfs" | "registry" | string;
+}
+
+export type ServiceId = "ollama" | "docker" | "sshd" | "sunshine";
+export type ServiceStatus = "running" | "stopped" | "not_installed" | "unknown";
+export type ServiceControl = "start" | "stop" | "restart" | "unload_model";
+
+export interface OllamaModel {
+  name: string;
+  size_bytes?: number;
+  vram_bytes?: number;
+  expires_at?: string;
+}
+
+export interface Container {
+  id: string;
+  name: string;
+  image: string;
+  state: string;
+  status: string;
+}
+
+export interface ServiceInfo {
+  id: ServiceId;
+  name: string;
+  status: ServiceStatus;
+  version?: string;
+  detail?: string;
+  endpoint?: string;
+  manager?: string;
+  controls?: ServiceControl[];
+  control_note?: string;
+  models?: OllamaModel[];
+  containers?: Container[];
+  checked_at?: string;
+}
+
+export type ServiceActionType = "service_start" | "service_stop" | "service_restart" | "model_unload";
+
+export interface ServiceActionParams {
+  service: ServiceId;
+  target?: string;
+}
+
+export type HistoryRange = "1h" | "6h" | "24h" | "7d";
+
+export interface MetricBucket {
+  t: string;
+  samples: number;
+  cpu_avg?: number;
+  cpu_max?: number;
+  memory_used_avg?: number;
+  memory_total?: number;
+  gpu_avg?: number;
+  gpu_max?: number;
+  gpu_memory_used_avg?: number;
+  gpu_temperature_max?: number;
+  disk_used?: number;
+  disk_total?: number;
+  battery_avg?: number;
+}
+
+export interface MetricHistoryResponse {
+  range: HistoryRange;
+  bucket_seconds: number;
+  from: string;
+  to: string;
+  retention_hours: number;
+  points: MetricBucket[];
+}
+
+export interface DeviceMetrics {
+  agent_version?: string;
+  hostname?: string;
+  os?: string;
+  os_version?: string;
+  arch?: string;
+  uptime_seconds?: number;
+  boot_time?: string;
+  cpu_model?: string;
+  cpu_cores?: number;
+  cpu_usage_percent?: number;
+  load_avg_1?: number;
+  load_avg_5?: number;
+  load_avg_15?: number;
+  memory_total_bytes?: number;
+  memory_used_bytes?: number;
+  disk_total_bytes?: number;
+  disk_used_bytes?: number;
+  battery_percent?: number;
+  battery_charging?: boolean;
+  on_ac_power?: boolean;
+  ip_addresses?: string[];
+  mac_addresses?: string[];
+  gpus?: Gpu[];
+}
+
+export interface Device {
+  id: string;
+  name: string;
+  slug: string;
+  kind: "laptop" | "desktop" | "server" | "computer";
+  hostname: string;
+  os: string;
+  os_version: string;
+  arch: string;
+  cpu_model: string;
+  cpu_cores?: number;
+  memory_bytes?: number;
+  gpu_model: string;
+  mac_address: string;
+  broadcast_address: string;
+  wol_port: number;
+  wol_supported: WolSupport;
+  wol_note: string;
+  tailscale_ip: string;
+  lan_ip: string;
+  status: DeviceStatus;
+  agent_enrolled: boolean;
+  agent_version: string;
+  agent_token_prefix: string;
+  agent_enrolled_at?: string;
+  agent_revoked_at?: string;
+  capabilities: DeviceCapabilities;
+  metrics?: DeviceMetrics;
+  /** Latest service adapter report; empty for agents older than v0.3. */
+  services: ServiceInfo[];
+  services_updated_at?: string;
+  notes: string;
+  is_demo: boolean;
+  last_seen_at?: string;
+  last_metrics_at?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MetricPoint {
+  recorded_at: string;
+  cpu_usage_percent?: number;
+  memory_used_bytes?: number;
+  memory_total_bytes?: number;
+  disk_used_bytes?: number;
+  disk_total_bytes?: number;
+  battery_percent?: number;
+  on_ac_power?: boolean;
+  uptime_seconds?: number;
+  load_avg_1?: number;
+  gpu_usage_percent?: number;
+  gpu_memory_used_bytes?: number;
+  gpu_temperature_c?: number;
+}
+
+export interface EnrollmentToken {
+  id: string;
+  label: string;
+  token_prefix: string;
+  device_id?: string;
+  created_by_user_id?: string;
+  expires_at: string;
+  used_at?: string;
+  used_by_device_id?: string;
+  revoked_at?: string;
+  created_at: string;
+}
+
+export interface WakeRequest {
+  id: string;
+  device_id: string;
+  requested_by_user_id?: string;
+  requested_by_email: string;
+  mac_address: string;
+  broadcast_address: string;
+  port: number;
+  status: "sent" | "failed" | "reconnected" | "timed_out";
+  error_message?: string;
+  sent_at: string;
+  reconnected_at?: string;
+}
+
+export interface DeviceAction {
+  id: string;
+  device_id: string;
+  action_type: string;
+  requested_by_user_id?: string;
+  requested_by_email: string;
+  params: Record<string, unknown>;
+  status: "queued" | "dispatched" | "succeeded" | "failed" | "unsupported" | "timeout";
+  message: string;
+  duration_ms?: number;
+  created_at: string;
+  completed_at?: string;
+}
+
+export interface AuditLog {
+  id: number;
+  actor_user_id?: string;
+  actor_email: string;
+  actor_type: "user" | "agent" | "system" | "mcp";
+  device_id?: string;
+  action: string;
+  resource_type: string;
+  resource_id: string;
+  outcome: "success" | "failure" | "denied";
+  ip_address: string;
+  user_agent: string;
+  details: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface ActionDefinition {
+  id: string;
+  label: string;
+  description: string;
+  min_role: Role;
+  requires_confirm: boolean;
+  destructive: boolean;
+  power_action: boolean;
+  service_action?: boolean;
+  control?: ServiceControl;
+}
+
+export interface ModuleStatus {
+  id: string;
+  name: string;
+  status: "active" | "planned";
+  target_phase: string;
+  summary: string;
+}
+
+export interface CapabilitiesResponse {
+  version: string;
+  env: string;
+  heartbeat_interval_s: number;
+  heartbeat_timeout_s: number;
+  wol_default_broadcast: string;
+  wol_default_port: number;
+  actions: ActionDefinition[];
+  modules: ModuleStatus[];
+  metrics_retention_h?: number;
+  history_ranges?: HistoryRange[];
+}
+
+export interface DeviceDetailResponse {
+  device: Device;
+  metrics: MetricPoint[];
+  wake_requests: WakeRequest[];
+  actions: DeviceAction[];
+  audit_logs: AuditLog[];
+}
+
+export type SessionKind = "ssh" | "rdp" | "vnc" | "moonlight";
+export type SessionStatus = "pending" | "active" | "closed" | "terminated" | "failed";
+
+export interface RemoteSession {
+  id: string;
+  device_id: string;
+  user_id?: string;
+  user_email: string;
+  kind: SessionKind;
+  target_host: string;
+  target_port: number;
+  ssh_username?: string;
+  status: SessionStatus;
+  error_message?: string;
+  started_at: string;
+  ended_at?: string;
+  duration_seconds?: number;
+}
+
+export interface SessionsListResponse {
+  sessions: RemoteSession[];
+  active_ssh: number;
+  server_key_set: boolean;
+  idle_timeout_s: number;
+  max_duration_s: number;
+}
+
+export interface RemoteDesktopLauncher {
+  kind: SessionKind;
+  label: string;
+  available: boolean;
+  status_note: string;
+  uri?: string;
+  command?: string;
+  rdp_profile?: string;
+}
+
+export interface FileEntry {
+  name: string;
+  rel_path: string;
+  is_dir: boolean;
+  size: number;
+  mod_time: string;
+  mode: string;
+}
+
+export interface FileListResponse {
+  device_id: string;
+  roots: FileRootCapability[];
+  file_write_enabled: boolean;
+  root_id: string;
+  rel_path: string;
+  entries: FileEntry[];
+  truncated: boolean;
+}
+
+export interface FileContentResponse {
+  root_id: string;
+  rel_path: string;
+  name: string;
+  size: number;
+  sha256: string;
+  is_text: boolean;
+  text: string;
+  truncated_preview: boolean;
+}
+
+export type WorkflowStepType =
+  | "wake_device"
+  | "wait_for_online"
+  | "device_action"
+  | "service_action"
+  | "delay"
+  | "notify";
+
+export interface WorkflowStep {
+  type: WorkflowStepType;
+  label?: string;
+  device_id?: string;
+  action_type?: string;
+  service?: string;
+  target?: string;
+  timeout_seconds?: number;
+  delay_seconds?: number;
+  message?: string;
+}
+
+export interface Workflow {
+  id: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+  steps: WorkflowStep[];
+  schedule_kind: "manual" | "interval";
+  schedule_interval_minutes?: number;
+  next_run_at?: string;
+  last_run_at?: string;
+  requires_confirm: boolean;
+  min_role: Role;
+  created_by_user_id?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WorkflowTemplate {
+  id: string;
+  name: string;
+  description: string;
+  badge: string;
+  steps: WorkflowStep[];
+}
+
+export interface JobStepState {
+  index: number;
+  type: string;
+  label: string;
+  device_id?: string;
+  status: "pending" | "running" | "succeeded" | "failed" | "skipped";
+  message?: string;
+  started_at?: string;
+  completed_at?: string;
+}
+
+export interface Job {
+  id: string;
+  kind: "workflow" | "action" | "wake";
+  workflow_id?: string;
+  workflow_name?: string;
+  device_id?: string;
+  title: string;
+  triggered_by: "manual" | "schedule";
+  requested_by_user_id?: string;
+  requested_by_email: string;
+  status: "queued" | "running" | "succeeded" | "failed" | "cancelled";
+  current_step: number;
+  total_steps: number;
+  steps: JobStepState[];
+  error_message?: string;
+  created_at: string;
+  started_at?: string;
+  completed_at?: string;
+}
+
+export interface JobLog {
+  id: number;
+  job_id: string;
+  step_index: number;
+  level: "info" | "warn" | "error";
+  message: string;
+  created_at: string;
+}
+
+export interface APIToken {
+  id: string;
+  name: string;
+  token_prefix: string;
+  user_id: string;
+  role: Role;
+  scopes: string[];
+  expires_at?: string;
+  last_used_at?: string;
+  revoked_at?: string;
+  created_at: string;
+}
+
+export interface ProbeTargetResult {
+  kind: "tailscale" | "lan";
+  address: string;
+  reachable: boolean;
+  method?: string;
+  latency_ms?: number;
+  detail: string;
+}
+
+export interface DeviceProbe {
+  device_id: string;
+  reachable: boolean;
+  summary: string;
+  targets: ProbeTargetResult[];
+  checked_at: string;
+}
+
+export interface LiveEvent<T = unknown> {
+  type:
+    | "device.updated"
+    | "device.deleted"
+    | "wake.updated"
+    | "action.updated"
+    | "audit.created"
+    | "session.updated"
+    | "workflow.updated"
+    | "workflow.deleted"
+    | "job.updated"
+    | "job.log"
+    | "notification.created"
+    | "device.probed";
+  timestamp: string;
+  payload: T;
+}
+
+export class ApiError extends Error {
+  constructor(
+    public readonly status: number,
+    public readonly code: string,
+    message: string
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+export interface CreateDevicePayload {
+  name: string;
+  kind?: "laptop" | "desktop" | "server" | "computer";
+  hostname?: string;
+  os?: string;
+  cpu_model?: string;
+  memory_bytes?: number;
+  gpu_model?: string;
+  mac_address?: string;
+  broadcast_address?: string;
+  wol_port?: number;
+  wol_supported?: WolSupport;
+  wol_note?: string;
+  tailscale_ip?: string;
+  lan_ip?: string;
+  notes?: string;
+}
+
+export function formatBytes(bytes?: number | null): string {
+  if (bytes == null || !Number.isFinite(bytes) || bytes < 0) return "—";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let value = bytes;
+  let i = 0;
+  while (value >= 1024 && i < units.length - 1) {
+    value /= 1024;
+    i++;
+  }
+  return `${value >= 10 || i === 0 ? value.toFixed(0) : value.toFixed(1)} ${units[i]}`;
+}
+
+export function formatUptime(seconds?: number | null): string {
+  if (seconds == null || !Number.isFinite(seconds) || seconds < 0) return "—";
+  const days = Math.floor(seconds / 86400);
+  const hours = Math.floor((seconds % 86400) / 3600);
+  const mins = Math.floor((seconds % 3600) / 60);
+  if (days > 0) return `${days}d ${hours}h`;
+  if (hours > 0) return `${hours}h ${mins}m`;
+  return `${mins}m`;
+}
+
+export function formatRelativeTime(iso?: string | null): string {
+  if (!iso) return "Never";
+  const ms = Date.now() - new Date(iso).getTime();
+  if (!Number.isFinite(ms)) return "—";
+  const s = Math.floor(ms / 1000);
+  if (s < 5) return "Just now";
+  if (s < 60) return `${s}s ago`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ago`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h ago`;
+  const d = Math.floor(h / 24);
+  return `${d}d ago`;
+}
+
+export class ComputeHubClient {
+  private readonly baseUrl: string;
+
+  constructor(baseUrl = "") {
+    this.baseUrl = baseUrl.replace(/\/$/, "");
+  }
+
+  private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const headers = new Headers(init.headers);
+    if (init.body && !headers.has("Content-Type")) {
+      headers.set("Content-Type", "application/json");
+    }
+    const res = await fetch(`${this.baseUrl}${path}`, {
+      ...init,
+      headers,
+      credentials: "include",
+      cache: "no-store",
+    });
+
+    if (res.status === 204) {
+      return undefined as T;
+    }
+
+    const text = await res.text();
+    const data = text ? JSON.parse(text) : {};
+    if (!res.ok) {
+      const code = data?.error?.code ?? "request_failed";
+      const message = data?.error?.message ?? `Request failed (${res.status})`;
+      throw new ApiError(res.status, code, message);
+    }
+    return data as T;
+  }
+
+  // Auth
+  getAuthStatus() {
+    return this.request<AuthStatus>("/api/v1/auth/status");
+  }
+
+  setupAdmin(payload: { setup_token: string; email: string; name: string; password: string }) {
+    return this.request<{ user: User }>("/api/v1/auth/setup", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  login(email: string, password: string) {
+    return this.request<{ user: User }>("/api/v1/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+    });
+  }
+
+  logout() {
+    return this.request<void>("/api/v1/auth/logout", { method: "POST" });
+  }
+
+  getCapabilities() {
+    return this.request<CapabilitiesResponse>("/api/v1/capabilities");
+  }
+
+  // Devices
+  listDevices() {
+    return this.request<{ devices: Device[] }>("/api/v1/devices");
+  }
+
+  getDevice(id: string) {
+    return this.request<DeviceDetailResponse>(`/api/v1/devices/${encodeURIComponent(id)}`);
+  }
+
+  createDevice(payload: CreateDevicePayload) {
+    return this.request<{ device: Device }>("/api/v1/devices", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  updateDevice(id: string, payload: Partial<CreateDevicePayload>) {
+    return this.request<{ device: Device }>(`/api/v1/devices/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  deleteDevice(id: string) {
+    return this.request<void>(`/api/v1/devices/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+      body: JSON.stringify({ confirm: true }),
+    });
+  }
+
+  wakeDevice(id: string) {
+    return this.request<{ wake_request: WakeRequest; message: string }>(
+      `/api/v1/devices/${encodeURIComponent(id)}/wake`,
+      { method: "POST", body: JSON.stringify({}) }
+    );
+  }
+
+  runAction(id: string, actionType: string, confirm = false) {
+    return this.request<{ action: DeviceAction }>(
+      `/api/v1/devices/${encodeURIComponent(id)}/actions`,
+      { method: "POST", body: JSON.stringify({ action_type: actionType, confirm }) }
+    );
+  }
+
+  runServiceAction(id: string, actionType: ServiceActionType, params: ServiceActionParams, confirm = false) {
+    return this.request<{ action: DeviceAction }>(
+      `/api/v1/devices/${encodeURIComponent(id)}/actions`,
+      { method: "POST", body: JSON.stringify({ action_type: actionType, confirm, params }) }
+    );
+  }
+
+  getMetricHistory(id: string, range: HistoryRange = "1h") {
+    return this.request<MetricHistoryResponse>(
+      `/api/v1/devices/${encodeURIComponent(id)}/metrics?range=${encodeURIComponent(range)}`
+    );
+  }
+
+  revokeAgent(id: string) {
+    return this.request<{ device: Device }>(
+      `/api/v1/devices/${encodeURIComponent(id)}/revoke-agent`,
+      { method: "POST", body: JSON.stringify({ confirm: true }) }
+    );
+  }
+
+  // Enrollment tokens
+  listEnrollmentTokens() {
+    return this.request<{ tokens: EnrollmentToken[] }>("/api/v1/enrollment-tokens");
+  }
+
+  createEnrollmentToken(payload: { label: string; device_id?: string; expires_in_minutes?: number }) {
+    return this.request<{ enrollment_token: EnrollmentToken; token: string }>(
+      "/api/v1/enrollment-tokens",
+      { method: "POST", body: JSON.stringify(payload) }
+    );
+  }
+
+  revokeEnrollmentToken(id: string) {
+    return this.request<void>(`/api/v1/enrollment-tokens/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+  }
+
+  // Audit & history
+  listAuditLogs(params?: { device_id?: string; action?: string; limit?: number }) {
+    const qs = new URLSearchParams();
+    if (params?.device_id) qs.set("device_id", params.device_id);
+    if (params?.action) qs.set("action", params.action);
+    if (params?.limit) qs.set("limit", String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return this.request<{ audit_logs: AuditLog[] }>(`/api/v1/audit-logs${suffix}`);
+  }
+
+  listWakeRequests(limit = 30) {
+    return this.request<{ wake_requests: WakeRequest[] }>(`/api/v1/wake-requests?limit=${limit}`);
+  }
+
+  listActions(limit = 30) {
+    return this.request<{ actions: DeviceAction[] }>(`/api/v1/actions?limit=${limit}`);
+  }
+
+  // Interactive Sessions & Remote Desktop (v0.4)
+  listSessions(params?: { device_id?: string; limit?: number }) {
+    const qs = new URLSearchParams();
+    if (params?.device_id) qs.set("device_id", params.device_id);
+    if (params?.limit) qs.set("limit", String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return this.request<SessionsListResponse>(`/api/v1/sessions${suffix}`);
+  }
+
+  createSession(
+    deviceId: string,
+    payload: {
+      kind: SessionKind;
+      target_host?: string;
+      target_port?: number;
+      ssh_username?: string;
+      private_key_pem?: string;
+      passphrase?: string;
+      cols?: number;
+      rows?: number;
+    }
+  ) {
+    return this.request<{ session: RemoteSession; ws_path?: string }>(
+      `/api/v1/devices/${encodeURIComponent(deviceId)}/sessions`,
+      { method: "POST", body: JSON.stringify(payload) }
+    );
+  }
+
+  terminateSession(sessionId: string) {
+    return this.request<{ session: RemoteSession }>(
+      `/api/v1/sessions/${encodeURIComponent(sessionId)}/terminate`,
+      { method: "POST", body: JSON.stringify({}) }
+    );
+  }
+
+  getRemoteDesktopLaunchers(deviceId: string) {
+    return this.request<{ device_id: string; launchers: RemoteDesktopLauncher[] }>(
+      `/api/v1/devices/${encodeURIComponent(deviceId)}/remote-desktop`
+    );
+  }
+
+  // Scoped File Browser (v0.4)
+  listDeviceFiles(deviceId: string, rootId?: string, relPath = "") {
+    const qs = new URLSearchParams();
+    if (rootId) qs.set("root", rootId);
+    if (relPath) qs.set("path", relPath);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return this.request<FileListResponse>(
+      `/api/v1/devices/${encodeURIComponent(deviceId)}/files${suffix}`
+    );
+  }
+
+  readDeviceFile(deviceId: string, rootId: string, relPath: string) {
+    const qs = new URLSearchParams({ root: rootId, path: relPath });
+    return this.request<FileContentResponse>(
+      `/api/v1/devices/${encodeURIComponent(deviceId)}/files/content?${qs.toString()}`
+    );
+  }
+
+  deviceFileDownloadUrl(deviceId: string, rootId: string, relPath: string): string {
+    const qs = new URLSearchParams({ root: rootId, path: relPath, download: "1" });
+    return `${this.baseUrl}/api/v1/devices/${encodeURIComponent(deviceId)}/files/content?${qs.toString()}`;
+  }
+
+  uploadDeviceFile(
+    deviceId: string,
+    payload: {
+      root_id: string;
+      rel_path: string;
+      data_base64: string;
+      expected_sha256?: string;
+      overwrite?: boolean;
+    }
+  ) {
+    return this.request<{ root_id: string; rel_path: string; name: string; size: number; sha256: string }>(
+      `/api/v1/devices/${encodeURIComponent(deviceId)}/files/upload`,
+      { method: "POST", body: JSON.stringify(payload) }
+    );
+  }
+
+  // Workflows & Persistent Jobs (v0.5)
+  listWorkflows() {
+    return this.request<{ workflows: Workflow[]; templates: WorkflowTemplate[]; webhook_set: boolean }>(
+      "/api/v1/workflows"
+    );
+  }
+
+  createWorkflow(payload: {
+    name: string;
+    description?: string;
+    enabled?: boolean;
+    steps: WorkflowStep[];
+    schedule_kind?: "manual" | "interval";
+    schedule_interval_minutes?: number;
+  }) {
+    return this.request<{ workflow: Workflow }>("/api/v1/workflows", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  updateWorkflow(
+    id: string,
+    payload: {
+      name?: string;
+      description?: string;
+      enabled?: boolean;
+      steps?: WorkflowStep[];
+      schedule_kind?: "manual" | "interval";
+      schedule_interval_minutes?: number;
+    }
+  ) {
+    return this.request<{ workflow: Workflow }>(`/api/v1/workflows/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  deleteWorkflow(id: string) {
+    return this.request<void>(`/api/v1/workflows/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+      body: JSON.stringify({ confirm: true }),
+    });
+  }
+
+  runWorkflow(id: string, confirm = false) {
+    return this.request<{ job: Job }>(`/api/v1/workflows/${encodeURIComponent(id)}/run`, {
+      method: "POST",
+      body: JSON.stringify({ confirm }),
+    });
+  }
+
+  listJobs(params?: { workflow_id?: string; limit?: number }) {
+    const qs = new URLSearchParams();
+    if (params?.workflow_id) qs.set("workflow_id", params.workflow_id);
+    if (params?.limit) qs.set("limit", String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return this.request<{ jobs: Job[] }>(`/api/v1/jobs${suffix}`);
+  }
+
+  getJob(id: string) {
+    return this.request<{ job: Job; logs: JobLog[] }>(`/api/v1/jobs/${encodeURIComponent(id)}`);
+  }
+
+  cancelJob(id: string) {
+    return this.request<{ job: Job }>(`/api/v1/jobs/${encodeURIComponent(id)}/cancel`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+  }
+
+  // Scoped API / MCP Tokens (v0.6)
+  listApiTokens() {
+    return this.request<{ tokens: APIToken[]; available_scopes: string[] }>("/api/v1/api-tokens");
+  }
+
+  createApiToken(payload: {
+    name: string;
+    role?: Role;
+    scopes: string[];
+    expires_in_days?: number;
+  }) {
+    return this.request<{ api_token: APIToken; token: string }>("/api/v1/api-tokens", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  revokeApiToken(id: string) {
+    return this.request<void>(`/api/v1/api-tokens/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+  }
+
+  // Secondary Network Reachability Probes
+  probeDevice(id: string) {
+    return this.request<{ probe: DeviceProbe }>(
+      `/api/v1/devices/${encodeURIComponent(id)}/probe`,
+      { method: "POST", body: JSON.stringify({}) }
+    );
+  }
+
+  probeAllNetwork() {
+    return this.request<{ probes: DeviceProbe[] }>("/api/v1/network/probe-all", {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+  }
+}
+
+export function buildWsUrl(path: string, explicitBase?: string): string {
+  if (explicitBase) {
+    const u = new URL(explicitBase);
+    u.protocol = u.protocol === "https:" ? "wss:" : "ws:";
+    u.pathname = path;
+    return u.toString();
+  }
+  const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+  return `${proto}//${window.location.host}${path}`;
+}
+
+export function buildEventsWsUrl(explicitBase?: string): string {
+  return buildWsUrl("/api/v1/ws/events", explicitBase);
+}

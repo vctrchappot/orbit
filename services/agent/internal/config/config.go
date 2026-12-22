@@ -1,0 +1,74 @@
+package config
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+type Config struct {
+	ServerURL                string   `json:"server_url"`
+	DeviceID                 string   `json:"device_id"`
+	DeviceName               string   `json:"device_name"`
+	AgentToken               string   `json:"agent_token"`
+	HeartbeatIntervalSeconds int      `json:"heartbeat_interval_seconds"`
+	AllowPowerActions        bool     `json:"allow_power_actions"`
+	AllowServiceControl      bool     `json:"allow_service_control"`
+	FileRoots                []string `json:"file_roots,omitempty"`
+	AllowFileWrite           bool     `json:"allow_file_write"`
+}
+
+// DefaultPath is ~/.config/compute-hub/agent.json on macOS/Linux and
+// %APPDATA%\ComputeHub\agent.json on Windows.
+func DefaultPath() string {
+	return defaultPath()
+}
+
+func Load(path string) (Config, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return Config{}, fmt.Errorf("read config %s: %w", path, err)
+	}
+	var c Config
+	if err := json.Unmarshal(b, &c); err != nil {
+		return Config{}, fmt.Errorf("parse config %s: %w", path, err)
+	}
+	c.ServerURL = strings.TrimRight(strings.TrimSpace(c.ServerURL), "/")
+	if c.HeartbeatIntervalSeconds <= 0 {
+		c.HeartbeatIntervalSeconds = 15
+	}
+	if c.ServerURL == "" || c.AgentToken == "" || c.DeviceID == "" {
+		return Config{}, fmt.Errorf("config missing required fields (server_url, device_id, agent_token)")
+	}
+	return c, nil
+}
+
+func Save(path string, c Config) error {
+	c.ServerURL = strings.TrimRight(strings.TrimSpace(c.ServerURL), "/")
+	if c.HeartbeatIntervalSeconds <= 0 {
+		c.HeartbeatIntervalSeconds = 15
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("create config directory: %w", err)
+	}
+	b, err := json.MarshalIndent(c, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, append(b, '\n'), 0o600); err != nil {
+		return fmt.Errorf("write config: %w", err)
+	}
+	if err := restrictToOwner(tmp); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("restrict config permissions: %w", err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("finalize config: %w", err)
+	}
+	return nil
+}

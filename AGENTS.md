@@ -1,0 +1,67 @@
+# AGENTS.md
+
+Guidelines for humans and AI coding agents working in the Compute Hub repository.
+
+## Project Summary
+
+Compute Hub is a self-hosted, personal, on-demand infrastructure management platform.
+- Control plane (`services/core`) runs on an always-on VIVO laptop connected via Ethernet to the home router.
+- Node agent (`services/agent`) runs on managed personal devices: macOS (MacBook Pro M4 Pro), Windows (Ryzen desktops, HP ZBook Ultra G1a) and Linux.
+- Web dashboard (`apps/web`) is a responsive, PWA-ready Next.js app accessed from desktop or iPhone over Tailscale.
+- No Firebase, Vercel, or paid cloud dependencies.
+
+## Repository Layout
+
+- `apps/web`: Next.js (App Router), strict TypeScript, Tailwind CSS, shadcn-style UI, Lucide icons, PWA.
+- `packages/ui`: Shared React UI components and design tokens (`@compute-hub/ui`).
+- `packages/api-client`: Typed REST and WebSocket client (`@compute-hub/api-client`).
+- `services/core`: Go control plane backend, SQLite (pure Go via `modernc.org/sqlite`), embedded migrations, REST + WebSockets.
+- `services/agent`: Cross-platform Go node agent. Platform code is build-tagged (`*_darwin.go`, `*_windows.go`, `*_linux.go`); keep pure parsing logic in untagged files so it is tested on every OS.
+- `services/mcp`: Future MCP server boundary (documentation and interface contract only in v0.1).
+- `contracts`: OpenAPI 3.1 specification and agent WebSocket protocol documentation.
+- `deploy`: Docker Compose, Dockerfiles, Tailscale Serve guidance, `.env.example`.
+- `scripts`: Local dev, bootstrap, and macOS LaunchAgent installation scripts.
+- `docs`: Architecture, device capabilities, roadmap, local development, and deployment docs.
+
+## Non-Negotiable Security Rules
+
+1. **No hardcoded credentials or secrets.** Generate secrets at runtime or read them from environment/config files (`0600` permissions).
+2. **No publicly exposed management endpoints.** Bind to loopback (`127.0.0.1`) or tailnet interface by default; expose externally only over Tailscale HTTPS.
+3. **No unrestricted shell execution API.** Management actions must be registered in the explicit allowlist both server-side and agent-side.
+4. **Never weaken OS security.** Do not disable or modify FileVault, SIP, Gatekeeper, BitLocker, UAC, Defender, polkit, or firewall defaults to enable remote access. Installers may *report* WoL/NIC settings but must not change them.
+5. **Least privilege.** Run agents per-user: macOS LaunchAgent, Windows Scheduled Task (never a SYSTEM service), Linux systemd `--user` unit (never root/sudo). Gate power actions (`sleep`, `restart`, `shutdown`) behind explicit opt-in (`--allow-power-actions`) and only advertise actions the hardware genuinely supports.
+6. **Authenticate and authorize everything.** Every management endpoint enforces session auth and RBAC (`admin`, `operator`, `viewer`). Agent connections use unique, revocable, scoped bearer tokens.
+7. **Audit security-sensitive events.** Log auth events, enrollment, revocation, wake requests, device actions, and device registry mutations to `audit_logs`.
+8. **Require confirmation for destructive operations.** Enforce `confirm: true` on the API and explicit confirmation dialogs in the UI.
+9. **Honesty over simulation.** Never fake online status, metrics, or successful Wake-on-LAN / action execution. Clearly label any seeded demo devices (`is_demo: true`).
+
+## Engineering Conventions
+
+- **Go**: Idiomatic Go 1.22+, `log/slog` structured logging, explicit context propagation, parameterized SQL only, table-driven tests.
+- **TypeScript**: `strict: true`, no `any` in public API surfaces, keep `packages/api-client` synchronized with `contracts/openapi.yaml`.
+- **Database**: Embedded SQL migrations in `services/core/internal/db/migrations/` numbered `0001_...sql`, `0002_...sql`, etc. Never edit an applied migration; add a new one.
+- **Extension Points**: Future modules (service adapters, terminal/SSH, SFTP, remote desktop, workflows, MCP) belong behind interfaces in `services/core/internal/extensions/`.
+
+## Common Commands
+
+```bash
+# Run Go backend tests
+cd services/core && go test ./...
+
+# Run Go agent tests
+cd services/agent && go test ./...
+
+# Vet + compile agent tests for darwin, linux and windows (required after touching platform code)
+make vet-agent-cross
+
+# Cross-compiled agent bundles for device onboarding
+make dist-agent
+
+# Typecheck & build web workspace
+pnpm install
+pnpm typecheck
+pnpm build
+
+# Run local dev stack
+./scripts/dev.sh
+```

@@ -1,0 +1,32 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Next.js / builds
+apps/web/.next/
+apps/web/out/
+dist/
+bin/
+*.tsbuildinfo
+
+# Go
+services/core/core
+services/agent/agent
+coverage.out
+
+# Local runtime state & secrets
+data/
+*.db
+*.db-shm
+*.db-wal
+.env
+.env.local
+agent.json
+*.token
+*.key
+*.pem
+
+# OS / Editor
+.DS_Store
+.vscode/
+.idea/

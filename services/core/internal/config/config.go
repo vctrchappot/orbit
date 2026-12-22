@@ -1,0 +1,140 @@
+package config
+
+import (
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type Config struct {
+	Env               string
+	ListenAddr        string
+	DBPath            string
+	AllowedOrigins    []string
+	CookieSecure      bool
+	SessionTTL        time.Duration
+	HeartbeatInterval time.Duration
+	HeartbeatTimeout  time.Duration
+	WolBroadcast      string
+	WolPort           int
+	AdminEmail        string
+	AdminPassword     string
+	AdminName         string
+	SetupToken        string
+	SetupTokenFile    string
+	SeedDemo          bool
+	LogFormat         string
+	Version           string
+	// MetricsRetention bounds how long per-heartbeat samples are kept.
+	MetricsRetention time.Duration
+	// SSHKeyPath is an optional 0600 private key path used as fallback for SSH sessions.
+	SSHKeyPath     string
+	SessionIdleTTL time.Duration
+	SessionMaxTTL  time.Duration
+	// NotifyWebhookURL is an optional self-hosted webhook endpoint (e.g., ntfy/Gotify/HA)
+	// notified by workflow "notify" steps. Empty = in-app / PWA notifications only.
+	NotifyWebhookURL string
+}
+
+func Load() Config {
+	env := getEnv("COMPUTE_HUB_ENV", "production")
+	defaultOrigins := "http://localhost:3000,http://127.0.0.1:3000"
+	originsRaw := getEnv("COMPUTE_HUB_ALLOWED_ORIGINS", defaultOrigins)
+	var origins []string
+	for _, o := range strings.Split(originsRaw, ",") {
+		o = strings.TrimSpace(strings.TrimRight(o, "/"))
+		if o != "" {
+			origins = append(origins, o)
+		}
+	}
+
+	return Config{
+		Env:               env,
+		ListenAddr:        getEnv("COMPUTE_HUB_LISTEN_ADDR", "127.0.0.1:8080"),
+		DBPath:            getEnv("COMPUTE_HUB_DB_PATH", "./data/compute-hub.db"),
+		AllowedOrigins:    origins,
+		CookieSecure:      getBool("COMPUTE_HUB_COOKIE_SECURE", env == "production"),
+		SessionTTL:        getDuration("COMPUTE_HUB_SESSION_TTL", 7*24*time.Hour),
+		HeartbeatInterval: getDuration("COMPUTE_HUB_HEARTBEAT_INTERVAL", 15*time.Second),
+		HeartbeatTimeout:  getDuration("COMPUTE_HUB_HEARTBEAT_TIMEOUT", 45*time.Second),
+		WolBroadcast:      getEnv("COMPUTE_HUB_WOL_BROADCAST", "255.255.255.255"),
+		WolPort:           getInt("COMPUTE_HUB_WOL_PORT", 9),
+		AdminEmail:        strings.TrimSpace(os.Getenv("COMPUTE_HUB_ADMIN_EMAIL")),
+		AdminPassword:     os.Getenv("COMPUTE_HUB_ADMIN_PASSWORD"),
+		AdminName:         getEnv("COMPUTE_HUB_ADMIN_NAME", "Owner"),
+		SetupToken:        strings.TrimSpace(os.Getenv("COMPUTE_HUB_SETUP_TOKEN")),
+		SetupTokenFile:    getEnv("COMPUTE_HUB_SETUP_TOKEN_FILE", ""),
+		SeedDemo:          getBool("COMPUTE_HUB_SEED_DEMO", false),
+		LogFormat:         getEnv("COMPUTE_HUB_LOG_FORMAT", "text"),
+		Version:           "0.6.0",
+		MetricsRetention:  getDuration("COMPUTE_HUB_METRICS_RETENTION", 7*24*time.Hour),
+		SSHKeyPath:        strings.TrimSpace(os.Getenv("COMPUTE_HUB_SSH_KEY_PATH")),
+		SessionIdleTTL:    getDuration("COMPUTE_HUB_SESSION_IDLE_TTL", 15*time.Minute),
+		SessionMaxTTL:     getDuration("COMPUTE_HUB_SESSION_MAX_TTL", 60*time.Minute),
+		NotifyWebhookURL:  strings.TrimSpace(os.Getenv("COMPUTE_HUB_NOTIFY_WEBHOOK_URL")),
+	}
+}
+
+func (c Config) Validate() error {
+	if c.ListenAddr == "" {
+		return fmt.Errorf("COMPUTE_HUB_LISTEN_ADDR must not be empty")
+	}
+	if c.DBPath == "" {
+		return fmt.Errorf("COMPUTE_HUB_DB_PATH must not be empty")
+	}
+	if c.WolPort < 1 || c.WolPort > 65535 {
+		return fmt.Errorf("COMPUTE_HUB_WOL_PORT must be between 1 and 65535")
+	}
+	if c.HeartbeatTimeout <= c.HeartbeatInterval {
+		return fmt.Errorf("COMPUTE_HUB_HEARTBEAT_TIMEOUT must exceed COMPUTE_HUB_HEARTBEAT_INTERVAL")
+	}
+	if c.MetricsRetention < time.Hour || c.MetricsRetention > 366*24*time.Hour {
+		return fmt.Errorf("COMPUTE_HUB_METRICS_RETENTION must be between 1h and 8784h")
+	}
+	return nil
+}
+
+func getEnv(key, fallback string) string {
+	if v, ok := os.LookupEnv(key); ok && strings.TrimSpace(v) != "" {
+		return strings.TrimSpace(v)
+	}
+	return fallback
+}
+
+func getBool(key string, fallback bool) bool {
+	v, ok := os.LookupEnv(key)
+	if !ok || strings.TrimSpace(v) == "" {
+		return fallback
+	}
+	b, err := strconv.ParseBool(strings.TrimSpace(v))
+	if err != nil {
+		return fallback
+	}
+	return b
+}
+
+func getInt(key string, fallback int) int {
+	v, ok := os.LookupEnv(key)
+	if !ok || strings.TrimSpace(v) == "" {
+		return fallback
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(v))
+	if err != nil {
+		return fallback
+	}
+	return n
+}
+
+func getDuration(key string, fallback time.Duration) time.Duration {
+	v, ok := os.LookupEnv(key)
+	if !ok || strings.TrimSpace(v) == "" {
+		return fallback
+	}
+	d, err := time.ParseDuration(strings.TrimSpace(v))
+	if err != nil {
+		return fallback
+	}
+	return d
+}

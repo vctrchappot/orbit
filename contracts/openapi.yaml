@@ -1,0 +1,413 @@
+openapi: 3.1.0
+info:
+  title: Compute Hub Control Plane API
+  version: 0.3.0
+  description: |
+    Self-hosted personal infrastructure control plane API.
+    All management endpoints require authentication and role-based authorization.
+    No unrestricted shell execution endpoints exist.
+servers:
+  - url: /api/v1
+    description: Relative API base path
+tags:
+  - name: Health
+  - name: Auth
+  - name: Devices
+  - name: Agent
+  - name: Wake
+  - name: Actions
+  - name: Audit
+  - name: System
+paths:
+  /auth/status:
+    get:
+      tags: [Auth]
+      summary: Check auth bootstrap state and current user
+      responses:
+        "200":
+          description: Auth status
+  /auth/setup:
+    post:
+      tags: [Auth]
+      summary: Create initial admin account using one-time setup token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [setup_token, email, name, password]
+              properties:
+                setup_token: { type: string }
+                email: { type: string, format: email }
+                name: { type: string }
+                password: { type: string, minLength: 12 }
+      responses:
+        "201": { description: Admin account created and signed in }
+        "403": { description: Invalid setup token or already initialized }
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Authenticate with email and password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+      responses:
+        "200": { description: Authenticated session established }
+        "401": { description: Invalid credentials }
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Revoke current session
+      responses:
+        "204": { description: Logged out }
+  /auth/me:
+    get:
+      tags: [Auth]
+      summary: Return current authenticated user
+      responses:
+        "200": { description: User profile }
+        "401": { description: Unauthorized }
+  /devices:
+    get:
+      tags: [Devices]
+      summary: List registered devices with latest status and metrics
+      responses:
+        "200": { description: List of devices }
+    post:
+      tags: [Devices]
+      summary: Register a device (admin/operator)
+      responses:
+        "201": { description: Created device }
+  /devices/{id}:
+    get:
+      tags: [Devices]
+      summary: Get device details, recent metrics, wake history, and actions
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Device detail }
+        "404": { description: Device not found }
+    patch:
+      tags: [Devices]
+      summary: Update device metadata (admin/operator)
+      responses:
+        "200": { description: Updated device }
+    delete:
+      tags: [Devices]
+      summary: Delete device (admin, requires confirm=true)
+      responses:
+        "204": { description: Deleted }
+  /devices/{id}/wake:
+    post:
+      tags: [Wake]
+      summary: Send IEEE 802.3 Wake-on-LAN UDP magic packet
+      responses:
+        "202": { description: Magic packet sent (does not confirm device woke) }
+        "422": { description: Missing/invalid MAC address or demo device }
+  /devices/{id}/metrics:
+    get:
+      tags: [Telemetry]
+      summary: Downsampled metric history (≈120 buckets per range; empty buckets are omitted, never zero-filled)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - name: range
+          in: query
+          schema: { type: string, enum: ["1h", "6h", "24h", "7d"], default: "1h" }
+          description: Bucket widths are 30s, 3m, 12m and 84m respectively.
+      responses:
+        "200":
+          description: History
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  range: { type: string }
+                  bucket_seconds: { type: integer }
+                  from: { type: string, format: date-time }
+                  to: { type: string, format: date-time }
+                  retention_hours: { type: integer, description: COMPUTE_HUB_METRICS_RETENTION (default 168h); older samples are pruned hourly }
+                  points:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        t: { type: string, format: date-time }
+                        samples: { type: integer }
+                        cpu_avg: { type: number }
+                        cpu_max: { type: number }
+                        memory_used_avg: { type: number }
+                        memory_total: { type: integer, format: int64 }
+                        gpu_avg: { type: number, description: Busiest GPU's utilization, averaged }
+                        gpu_max: { type: number }
+                        gpu_memory_used_avg: { type: number, description: Sum of GPU memory in use across adapters }
+                        gpu_temperature_max: { type: number }
+                        disk_used: { type: integer, format: int64 }
+                        disk_total: { type: integer, format: int64 }
+                        battery_avg: { type: number }
+        "400": { description: Invalid range }
+        "404": { description: Device not found }
+  /devices/{id}/actions:
+    post:
+      tags: [Actions]
+      summary: Execute an allowlisted predefined device or service action
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action_type]
+              properties:
+                action_type:
+                  type: string
+                  enum: [ping_agent, refresh_metrics, lock_screen, sleep, restart, shutdown, service_start, service_stop, service_restart, model_unload]
+                confirm: { type: boolean, description: Required for sleep/restart/shutdown, service_stop, service_restart and model_unload }
+                params:
+                  type: object
+                  description: |
+                    Only for service actions (forbidden otherwise). Validated on the control plane and again on the agent:
+                    - service_start|stop|restart: service=ollama (no target) or service=docker with target = container ID (12–64 lowercase hex) present in the device's latest report
+                    - model_unload: service=ollama, target = a model currently loaded according to the latest report
+                    sshd and sunshine are read-only.
+                  properties:
+                    service: { type: string, enum: [ollama, docker] }
+                    target: { type: string }
+      responses:
+        "202": { description: Action dispatched. The final status arrives as an action.updated event; service actions report succeeded only after the post-condition is verified. }
+        "400": { description: Unknown action, missing confirmation, or invalid params }
+        "409": { description: Device offline; action not in the agent's advertised allowlist (power actions need --allow-power-actions, service actions --allow-service-control); or the service/target/control is not in the agent's latest report (service_control_unavailable) }
+  /devices/{id}/revoke-agent:
+    post:
+      tags: [Agent]
+      summary: Revoke scoped agent credentials and disconnect socket (admin, confirm=true)
+      responses:
+        "200": { description: Revoked }
+  /enrollment-tokens:
+    get:
+      tags: [Agent]
+      summary: List enrollment tokens (metadata only, never secrets)
+      responses:
+        "200": { description: Enrollment token list }
+    post:
+      tags: [Agent]
+      summary: Create single-use agent enrollment token (admin)
+      responses:
+        "201": { description: Created token (raw token returned once) }
+  /enrollment-tokens/{id}:
+    delete:
+      tags: [Agent]
+      summary: Revoke an unused enrollment token (admin)
+      responses:
+        "204": { description: Revoked }
+  /agent/enroll:
+    post:
+      tags: [Agent]
+      summary: Exchange a single-use enrollment token for a scoped device agent token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: { type: string, description: Single-use enrollment token }
+                device_name: { type: string }
+                hostname: { type: string }
+                os: { type: string, enum: [darwin, windows, linux], description: Go GOOS value }
+                os_version: { type: string, example: "Windows 11 Pro 24H2 (build 26100.2605)" }
+                arch: { type: string, example: amd64 }
+                cpu_model: { type: string }
+                cpu_cores: { type: integer }
+                memory_bytes: { type: integer, format: int64 }
+                mac_address:
+                  type: string
+                  description: MAC of the NIC routing to the control plane (or best physical NIC); the Wake-on-LAN target. Empty when none can be determined.
+                form_factor:
+                  type: string
+                  enum: [laptop, desktop, ""]
+                  description: laptop when a system battery is present, desktop when positively absent, empty when unknown. Unknown values are ignored.
+                agent_version: { type: string }
+                capabilities:
+                  type: object
+                  properties:
+                    actions: { type: array, items: { type: string }, description: Exact agent-side allowlist; the control plane never dispatches anything else }
+                    power_actions_enabled: { type: boolean }
+                    service_control_enabled: { type: boolean, description: Agent started with --allow-service-control (v0.3+) }
+                    file_roots:
+                      type: array
+                      description: Owner-allowlisted directory roots exposed by the agent (v0.4+)
+                      items:
+                        type: object
+                        properties:
+                          id: { type: string }
+                          label: { type: string }
+                          read_only: { type: boolean }
+                    file_write_enabled: { type: boolean, description: Agent started with --allow-file-write (v0.4+) }
+                    metrics: { type: array, items: { type: string, enum: [cpu, memory, disk, uptime, load, battery, network, gpu, services] } }
+      responses:
+        "201": { description: Device enrolled and credential issued }
+        "401": { description: Invalid, expired, or consumed token }
+  /agent/ws:
+    get:
+      tags: [Agent]
+      summary: WebSocket endpoint for enrolled node agents (Bearer auth)
+      responses:
+        "101": { description: Switching Protocols }
+  /ws/events:
+    get:
+      tags: [System]
+      summary: WebSocket stream of live control-plane events for authenticated dashboard users
+      responses:
+        "101": { description: Switching Protocols }
+  /audit-logs:
+    get:
+      tags: [Audit]
+      summary: Query paginated append-only audit log
+      responses:
+        "200": { description: Audit entries }
+  /capabilities:
+    get:
+      tags: [System]
+      summary: Return available actions and planned extension module states
+      responses:
+        "200": { description: Capabilities summary }
+  /sessions:
+    get:
+      tags: [System]
+      summary: List active and recent audited remote sessions (v0.4)
+      responses:
+        "200": { description: Session history and timeout limits }
+  /devices/{id}/sessions:
+    post:
+      tags: [Devices]
+      summary: Open a brokered SSH session (private/Tailscale IP only) or log a remote desktop launch (operator+)
+      responses:
+        "201": { description: Session created (with ephemeral ws_path for SSH) }
+        "400": { description: Public IP rejected or invalid SSH key }
+  /sessions/{id}/ws:
+    get:
+      tags: [System]
+      summary: Upgrade to interactive SSH PTY WebSocket using single-use session ticket (operator+)
+      responses:
+        "101": { description: Switching Protocols }
+  /sessions/{id}/terminate:
+    post:
+      tags: [System]
+      summary: Terminate an active session immediately (owner or admin)
+      responses:
+        "200": { description: Session terminated }
+  /devices/{id}/remote-desktop:
+    get:
+      tags: [Devices]
+      summary: Return honest native SSH, VNC, RDP (.rdp profile), and Moonlight launchers
+      responses:
+        "200": { description: Launcher descriptors }
+  /devices/{id}/files:
+    get:
+      tags: [Devices]
+      summary: List an owner-allowlisted directory on an online device (operator+)
+      responses:
+        "200": { description: Directory entries }
+        "409": { description: Device offline or --file-roots not configured }
+  /devices/{id}/files/content:
+    get:
+      tags: [Devices]
+      summary: Preview text or download a file (max 5 MiB, SHA-256 verified) from an allowlisted root (operator+)
+      responses:
+        "200": { description: JSON preview or binary attachment with X-Content-SHA256 }
+  /devices/{id}/files/upload:
+    post:
+      tags: [Devices]
+      summary: Upload a file (max 5 MiB, SHA-256 verified) into an allowlisted root when --allow-file-write is enabled (admin)
+      responses:
+        "201": { description: File written atomically }
+        "409": { description: File already exists without overwrite or write disabled }
+  /workflows:
+    get:
+      tags: [System]
+      summary: List declarative workflows and Mac-first starter templates (v0.5)
+      responses:
+        "200": { description: Workflows and starter templates }
+    post:
+      tags: [System]
+      summary: Create a declarative allowlisted workflow (operator+, admin if admin-only steps)
+      responses:
+        "201": { description: Created workflow }
+        "400": { description: Invalid steps or destructive workflow scheduled }
+  /workflows/{id}:
+    patch:
+      tags: [System]
+      summary: Update workflow steps, enabled flag, or safe interval schedule (operator+)
+      responses:
+        "200": { description: Updated workflow }
+    delete:
+      tags: [System]
+      summary: Delete workflow (admin, requires confirm=true)
+      responses:
+        "204": { description: Deleted }
+  /workflows/{id}/run:
+    post:
+      tags: [System]
+      summary: Enqueue and run a workflow as a persistent job (confirm=true required if destructive)
+      responses:
+        "202": { description: Job queued }
+  /jobs:
+    get:
+      tags: [System]
+      summary: List persistent workflow jobs
+      responses:
+        "200": { description: Job list }
+  /jobs/{id}:
+    get:
+      tags: [System]
+      summary: Get persistent job detail and append-only step logs
+      responses:
+        "200": { description: Job and logs }
+  /jobs/{id}/cancel:
+    post:
+      tags: [System]
+      summary: Cancel a queued or running job immediately (owner or admin)
+      responses:
+        "200": { description: Cancelled job }
+  /api-tokens:
+    get:
+      tags: [Auth]
+      summary: List scoped MCP / API tokens (admin session cookie only; metadata never includes raw secrets)
+      responses:
+        "200": { description: Token list and available scopes }
+    post:
+      tags: [Auth]
+      summary: Mint a scoped, revocable chm_ API token for services/mcp (admin session cookie only)
+      responses:
+        "201": { description: Created token (raw secret returned once) }
+  /api-tokens/{id}:
+    delete:
+      tags: [Auth]
+      summary: Immediately revoke an API token (admin session cookie only)
+      responses:
+        "204": { description: Revoked }
+  /devices/{id}/probe:
+    post:
+      tags: [Devices]
+      summary: Run secondary private Tailscale/LAN TCP+ICMP reachability probe without changing agent online status (viewer+ / read:devices)
+      responses:
+        "200": { description: Probe result per Tailscale/LAN target }
+  /network/probe-all:
+    post:
+      tags: [System]
+      summary: Probe private Tailscale/LAN reachability across all real registered devices concurrently (operator+)
+      responses:
+        "200": { description: Probe results }

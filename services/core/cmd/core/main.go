@@ -1,0 +1,262 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/vctr/compute-hub/services/core/internal/api"
+	"github.com/vctr/compute-hub/services/core/internal/audit"
+	"github.com/vctr/compute-hub/services/core/internal/auth"
+	"github.com/vctr/compute-hub/services/core/internal/config"
+	"github.com/vctr/compute-hub/services/core/internal/db"
+	"github.com/vctr/compute-hub/services/core/internal/hub"
+	"github.com/vctr/compute-hub/services/core/internal/model"
+	"github.com/vctr/compute-hub/services/core/internal/store"
+	"github.com/vctr/compute-hub/services/core/internal/wol"
+)
+
+func main() {
+	if len(os.Args) > 1 && os.Args[1] == "bootstrap-admin" {
+		if err := runBootstrapAdmin(os.Args[2:]); err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if err := runServer(); err != nil {
+		fmt.Fprintf(os.Stderr, "fatal: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func newLogger(format string) *slog.Logger {
+	opts := &slog.HandlerOptions{Level: slog.LevelInfo}
+	if strings.EqualFold(format, "json") {
+		return slog.New(slog.NewJSONHandler(os.Stdout, opts))
+	}
+	return slog.New(slog.NewTextHandler(os.Stdout, opts))
+}
+
+func runBootstrapAdmin(args []string) error {
+	fs := flag.NewFlagSet("bootstrap-admin", flag.ContinueOnError)
+	cfg := config.Load()
+	dbPath := fs.String("db", cfg.DBPath, "SQLite database path")
+	email := fs.String("email", "", "Admin email address")
+	name := fs.String("name", "Owner", "Admin display name")
+	generate := fs.Bool("generate", false, "Generate a random password and print it once")
+	passwordStdin := fs.Bool("password-stdin", false, "Read password from stdin")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if !strings.Contains(*email, "@") {
+		return fmt.Errorf("valid --email is required")
+	}
+
+	var password string
+	switch {
+	case *generate:
+		raw, _, _, err := auth.GenerateToken("chp_", 18)
+		if err != nil {
+			return err
+		}
+		password = raw
+	case *passwordStdin:
+		line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+		if err != nil && line == "" {
+			return fmt.Errorf("failed to read password from stdin: %w", err)
+		}
+		password = strings.TrimRight(line, "\r\n")
+	default:
+		return fmt.Errorf("specify either --generate or --password-stdin")
+	}
+
+	hash, err := auth.HashPassword(password)
+	if err != nil {
+		return err
+	}
+	logger := newLogger("text")
+	ctx := context.Background()
+	sqlDB, err := db.Open(ctx, *dbPath, logger)
+	if err != nil {
+		return err
+	}
+	defer sqlDB.Close()
+
+	st := store.New(sqlDB)
+	user, err := st.CreateUser(ctx, *email, *name, hash, model.RoleAdmin)
+	if err != nil {
+		return fmt.Errorf("create admin user: %w", err)
+	}
+	fmt.Printf("Created admin user: %s (%s)\n", user.Email, user.ID)
+	if *generate {
+		fmt.Printf("Generated password (shown once): %s\n", password)
+	}
+	return nil
+}
+
+func runServer() error {
+	cfg := config.Load()
+	if err := cfg.Validate(); err != nil {
+		return err
+	}
+	logger := newLogger(cfg.LogFormat)
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	sqlDB, err := db.Open(ctx, cfg.DBPath, logger)
+	if err != nil {
+		return err
+	}
+	defer sqlDB.Close()
+
+	st := store.New(sqlDB)
+	if err := st.ResetOnlineOnBoot(ctx); err != nil {
+		return fmt.Errorf("reset online statuses: %w", err)
+	}
+	_ = st.CloseStaleActiveSessionsOnBoot(ctx)
+	_ = st.FailInterruptedJobsOnBoot(ctx)
+	_ = st.PruneExpiredSessions(ctx)
+
+	if cfg.SeedDemo {
+		created, err := st.SeedDemoDevices(ctx)
+		if err != nil {
+			logger.Warn("demo device seed failed", "error", err)
+		} else if created > 0 {
+			logger.Info("seeded clearly-labeled demo devices", "count", created)
+		}
+	}
+
+	// Bootstrap admin from env vars if provided and zero users exist.
+	userCount, err := st.CountUsers(ctx)
+	if err != nil {
+		return err
+	}
+	if userCount == 0 && cfg.AdminEmail != "" && cfg.AdminPassword != "" {
+		hash, err := auth.HashPassword(cfg.AdminPassword)
+		if err != nil {
+			return fmt.Errorf("COMPUTE_HUB_ADMIN_PASSWORD invalid: %w", err)
+		}
+		if _, err := st.CreateUser(ctx, cfg.AdminEmail, cfg.AdminName, hash, model.RoleAdmin); err != nil {
+			return fmt.Errorf("create bootstrap admin: %w", err)
+		}
+		logger.Info("created initial admin user from environment", "email", cfg.AdminEmail)
+		userCount = 1
+	}
+
+	setupToken := cfg.SetupToken
+	if userCount == 0 && setupToken == "" {
+		raw, _, _, err := auth.GenerateToken("chs_setup_", 18)
+		if err != nil {
+			return err
+		}
+		setupToken = raw
+		logger.Warn("NO ADMIN ACCOUNT EXISTS — use this one-time setup token to initialize Compute Hub", "setup_token", setupToken)
+		if cfg.SetupTokenFile != "" {
+			_ = os.MkdirAll(filepath.Dir(cfg.SetupTokenFile), 0o700)
+			_ = os.WriteFile(cfg.SetupTokenFile, []byte(setupToken+"\n"), 0o600)
+		}
+	}
+
+	h := hub.New(logger)
+	aud := audit.NewRecorder(st, logger, func(rec model.AuditLog) {
+		h.Broadcast("audit.created", rec)
+	})
+	setupGate := auth.NewSetupTokenGate(setupToken)
+	srv := api.NewServer(cfg, st, h, aud, wol.UDPSender{}, setupGate, logger)
+	srv.StartBackground(ctx)
+
+	// Metric retention: prune on start, then hourly.
+	pruneMetrics := func() {
+		cutoff := time.Now().UTC().Add(-cfg.MetricsRetention)
+		if n, err := st.PruneMetrics(ctx, cutoff); err != nil {
+			logger.Warn("metric retention prune failed", "error", err)
+		} else if n > 0 {
+			logger.Info("pruned old metric samples", "rows", n, "retention", cfg.MetricsRetention.String())
+		}
+	}
+	pruneMetrics()
+	go func() {
+		t := time.NewTicker(time.Hour)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				pruneMetrics()
+				_ = st.PruneExpiredSessions(ctx)
+			}
+		}
+	}()
+
+	// Background stale-device monitor & session pruning.
+	go func() {
+		ticker := time.NewTicker(10 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				cutoff := time.Now().UTC().Add(-cfg.HeartbeatTimeout)
+				staleIDs, err := st.MarkStaleDevicesOffline(ctx, cutoff)
+				if err != nil {
+					logger.Warn("stale device check failed", "error", err)
+					continue
+				}
+				for _, id := range staleIDs {
+					if dev, err := st.GetDevice(ctx, id); err == nil {
+						h.Broadcast("device.updated", dev)
+					}
+					aud.Record(ctx, audit.Entry{
+						ActorType:    "system",
+						DeviceID:     &id,
+						Action:       "agent.heartbeat_timeout",
+						ResourceType: "device",
+						ResourceID:   id,
+						Outcome:      "success",
+					})
+				}
+			}
+		}
+	}()
+
+	httpServer := &http.Server{
+		Addr:              cfg.ListenAddr,
+		Handler:           srv.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+
+	go func() {
+		logger.Info("Compute Hub control plane listening",
+			"addr", cfg.ListenAddr,
+			"env", cfg.Env,
+			"db", cfg.DBPath,
+			"seed_demo", cfg.SeedDemo,
+			"cookie_secure", cfg.CookieSecure,
+		)
+		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logger.Error("http server failed", "error", err)
+			stop()
+		}
+	}()
+
+	<-ctx.Done()
+	logger.Info("shutting down Compute Hub control plane")
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return httpServer.Shutdown(shutdownCtx)
+}

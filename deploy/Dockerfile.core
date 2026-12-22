@@ -1,0 +1,20 @@
+FROM golang:1.24-alpine AS builder
+WORKDIR /src
+COPY services/core/go.mod services/core/go.sum ./
+RUN go mod download
+COPY services/core/ .
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/compute-hub-core ./cmd/core
+
+FROM alpine:3.21
+RUN apk add --no-cache ca-certificates tzdata \
+ && adduser -D -H -u 10001 computehub \
+ && mkdir -p /data && chown computehub:computehub /data
+COPY --from=builder /out/compute-hub-core /app/compute-hub-core
+USER computehub
+VOLUME ["/data"]
+EXPOSE 8080
+ENV COMPUTE_HUB_ENV=production \
+    COMPUTE_HUB_LISTEN_ADDR=127.0.0.1:8080 \
+    COMPUTE_HUB_DB_PATH=/data/compute-hub.db \
+    COMPUTE_HUB_LOG_FORMAT=json
+ENTRYPOINT ["/app/compute-hub-core"]
