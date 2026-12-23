@@ -19,11 +19,7 @@ import {
 import { api } from "@/lib/api";
 import { useApp } from "@/components/app-provider";
 import { DeviceGlyph } from "@/components/device-ui";
-import { WOL_META, sortDevices } from "@/lib/device";
-
-function lanIp(d: Device): string {
-  return d.lan_ip || d.metrics?.ip_addresses?.[0] || "";
-}
+import { WOL_META, lanAddress, sortDevices, tailnetAddress } from "@/lib/device";
 
 function Mono({ value }: { value: string }) {
   if (!value) return <span className="text-subtle-foreground">—</span>;
@@ -102,7 +98,7 @@ export default function NetworkPage() {
     }
   };
 
-  const onTailnet = devices.filter((d) => d.tailscale_ip).length;
+  const onTailnet = devices.filter((d) => tailnetAddress(d)).length;
   const wakeable = devices.filter(
     (d) => d.mac_address && (d.wol_supported === "supported" || d.wol_supported === "limited")
   ).length;
@@ -155,11 +151,11 @@ export default function NetworkPage() {
                     <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 text-[11px]">
                       <div>
                         <dt className="text-subtle-foreground">Tailscale</dt>
-                        <dd className="font-mono text-foreground">{d.tailscale_ip || "—"}</dd>
+                        <dd className="font-mono text-foreground">{tailnetAddress(d) || "—"}</dd>
                       </div>
                       <div>
                         <dt className="text-subtle-foreground">LAN</dt>
-                        <dd className="font-mono text-foreground">{lanIp(d) || "—"}</dd>
+                        <dd className="font-mono text-foreground">{lanAddress(d) || "—"}</dd>
                       </div>
                       <div>
                         <dt className="text-subtle-foreground">Wake-on-LAN</dt>
@@ -220,10 +216,10 @@ export default function NetworkPage() {
                           <StatusBadge status={d.status} />
                         </td>
                         <td className="px-4 py-2.5 text-foreground">
-                          <Mono value={d.tailscale_ip} />
+                          <Mono value={tailnetAddress(d)} />
                         </td>
                         <td className="px-4 py-2.5 text-muted-foreground">
-                          <Mono value={lanIp(d)} />
+                          <Mono value={lanAddress(d)} />
                         </td>
                         <td className="px-4 py-2.5">
                           <Badge tone={wol.tone}>{wol.label}</Badge>

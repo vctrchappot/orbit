@@ -167,7 +167,7 @@ func cmdStatus(args []string) error {
 	if len(prefix) > 10 {
 		prefix = prefix[:10] + "..."
 	}
-	wolMAC := metrics.PrimaryMAC(cfg.ServerURL)
+	wolMAC := metrics.PrimaryMAC(context.Background())
 	if wolMAC == "" {
 		wolMAC = "(no physical adapter detected)"
 	}

@@ -69,11 +69,11 @@ func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"sessions":        items,
-		"active_ssh":      s.sessions.ActiveCount(),
-		"server_key_set":  s.cfg.SSHKeyPath != "",
-		"idle_timeout_s":  int(s.cfg.SessionIdleTTL.Seconds()),
-		"max_duration_s":  int(s.cfg.SessionMaxTTL.Seconds()),
+		"sessions":       items,
+		"active_ssh":     s.sessions.ActiveCount(),
+		"server_key_set": s.cfg.SSHKeyPath != "",
+		"idle_timeout_s": int(s.cfg.SessionIdleTTL.Seconds()),
+		"max_duration_s": int(s.cfg.SessionMaxTTL.Seconds()),
 	})
 }
 
@@ -119,13 +119,10 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 
 	host := strings.TrimSpace(req.TargetHost)
 	if host == "" {
-		host = strings.TrimSpace(dev.TailscaleIP)
+		host = dev.TailnetAddress()
 	}
 	if host == "" {
-		host = strings.TrimSpace(dev.LANIP)
-	}
-	if host == "" && dev.Metrics != nil && len(dev.Metrics.IPAddresses) > 0 {
-		host = dev.Metrics.IPAddresses[0]
+		host = dev.LANAddress()
 	}
 	if _, err := sessions.ValidatePrivateHost(host); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_host", err.Error())

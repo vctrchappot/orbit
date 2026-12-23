@@ -304,6 +304,7 @@ func scanDevice(scanner interface{ Scan(dest ...any) error }) (model.Device, err
 			d.Metrics = &m
 		}
 	}
+	d.DetectedLANIP, d.DetectedTailscaleIP = model.DetectAddresses(d.Metrics)
 	d.Services = []model.Service{}
 	if servicesJSON != "" && servicesJSON != "[]" {
 		_ = json.Unmarshal([]byte(servicesJSON), &d.Services)
@@ -443,8 +444,16 @@ func (s *Store) UpdateDevice(ctx context.Context, id string, in UpdateDeviceInpu
 	if in.GPUModel != nil {
 		cur.GPUModel = strings.TrimSpace(*in.GPUModel)
 	}
+	macSource := ""
 	if in.MACAddress != nil {
-		cur.MACAddress = strings.ToUpper(strings.TrimSpace(*in.MACAddress))
+		mac := strings.ToUpper(strings.TrimSpace(*in.MACAddress))
+		if mac != cur.MACAddress {
+			macSource = "manual"
+			if mac == "" {
+				macSource = "auto"
+			}
+		}
+		cur.MACAddress = mac
 	}
 	if in.BroadcastAddress != nil {
 		cur.BroadcastAddress = strings.TrimSpace(*in.BroadcastAddress)
@@ -483,6 +492,11 @@ func (s *Store) UpdateDevice(ctx context.Context, id string, in UpdateDeviceInpu
 		cur.WolNote, cur.TailscaleIP, cur.LANIP, cur.Notes, formatTime(time.Now().UTC()), id)
 	if err != nil {
 		return model.Device{}, err
+	}
+	if macSource != "" {
+		if _, err := s.db.ExecContext(ctx, `UPDATE devices SET mac_source = ? WHERE id = ?`, macSource, id); err != nil {
+			return model.Device{}, err
+		}
 	}
 	return s.GetDevice(ctx, id)
 }
@@ -567,6 +581,7 @@ func (s *Store) RecordHeartbeat(ctx context.Context, deviceID string, hb model.H
 		OnACPower:        hb.OnACPower,
 		IPAddresses:      hb.IPAddresses,
 		MACAddresses:     hb.MACAddresses,
+		Interfaces:       SanitizeInterfaces(hb.Interfaces),
 		GPUs:             SanitizeGPUs(hb.GPUs),
 	}
 	if len(metrics.GPUs) == 0 {
@@ -632,6 +647,16 @@ func (s *Store) RecordHeartbeat(ctx context.Context, deviceID string, hb model.H
 			string(svcJSON), nowStr, deviceID); err != nil {
 			return model.Device{}, err
 		}
+	}
+
+	if id := validMachineID(hb.MachineID); id != "" {
+		if _, err := s.db.ExecContext(ctx, `UPDATE devices SET machine_id = ? WHERE id = ? AND machine_id != ?`, id, deviceID, id); err != nil {
+			return model.Device{}, err
+		}
+	}
+
+	if err := s.refineWakeMAC(ctx, cur, hb.WakeMAC, metrics.Interfaces); err != nil {
+		return model.Device{}, err
 	}
 
 	gpuUsage, gpuMem, gpuTemp := GPUAggregate(metrics.GPUs)
@@ -821,6 +846,7 @@ func (s *Store) RevokeEnrollmentToken(ctx context.Context, id string) error {
 }
 
 type EnrollAgentInput struct {
+	MachineID       string
 	EnrollmentToken string
 	DeviceName      string
 	Hostname        string
@@ -906,6 +932,18 @@ func (s *Store) ConsumeEnrollmentAndIssueAgentToken(ctx context.Context, in Enro
 	capsJSON, _ := json.Marshal(in.Capabilities)
 	var deviceID string
 
+	// The same machine enrolling again keeps its record, history and settings.
+	machineID := validMachineID(in.MachineID)
+	if (!boundDevID.Valid || boundDevID.String == "") && machineID != "" {
+		var existing string
+		err := tx.QueryRowContext(ctx, `SELECT id FROM devices WHERE machine_id = ? AND is_demo = 0 ORDER BY updated_at DESC LIMIT 1`, machineID).Scan(&existing)
+		if err == nil {
+			boundDevID = sql.NullString{String: existing, Valid: true}
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return model.Device{}, "", err
+		}
+	}
+
 	if boundDevID.Valid && boundDevID.String != "" {
 		deviceID = boundDevID.String
 		var exists int
@@ -984,6 +1022,12 @@ func (s *Store) ConsumeEnrollmentAndIssueAgentToken(ctx context.Context, in Enro
 			strings.ToUpper(in.MACAddress), string(wolSupport), wolNote, in.AgentVersion, agentHash, agentPrefix,
 			nowStr, string(capsJSON), nowStr, nowStr)
 		if err != nil {
+			return model.Device{}, "", err
+		}
+	}
+
+	if machineID != "" {
+		if _, err := tx.ExecContext(ctx, `UPDATE devices SET machine_id = ? WHERE id = ?`, machineID, deviceID); err != nil {
 			return model.Device{}, "", err
 		}
 	}

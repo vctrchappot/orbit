@@ -24,6 +24,7 @@ import (
 	"github.com/vctr/compute-hub/services/core/internal/releases"
 	"github.com/vctr/compute-hub/services/core/internal/sessions"
 	"github.com/vctr/compute-hub/services/core/internal/store"
+	"github.com/vctr/compute-hub/services/core/internal/wake"
 	"github.com/vctr/compute-hub/services/core/internal/wol"
 	"github.com/vctr/compute-hub/services/core/internal/workflows"
 )
@@ -100,6 +101,7 @@ func (s *Server) routes() {
 	s.mux.Handle("PATCH /api/v1/devices/{id}", s.requireAuth(model.RoleOperator, http.HandlerFunc(s.handleUpdateDevice)))
 	s.mux.Handle("DELETE /api/v1/devices/{id}", s.requireAuth(model.RoleAdmin, http.HandlerFunc(s.handleDeleteDevice)))
 	s.mux.Handle("POST /api/v1/devices/{id}/wake", s.requireAuth(model.RoleOperator, http.HandlerFunc(s.handleWakeDevice)))
+	s.mux.Handle("GET /api/v1/devices/{id}/wake-diagnostics", s.requireAuth(model.RoleViewer, http.HandlerFunc(s.handleWakeDiagnostics)))
 	s.mux.Handle("POST /api/v1/devices/{id}/probe", s.requireAuth(model.RoleViewer, http.HandlerFunc(s.handleProbeDevice)))
 	s.mux.Handle("POST /api/v1/network/probe-all", s.requireAuth(model.RoleOperator, http.HandlerFunc(s.handleProbeAllNetwork)))
 	s.mux.Handle("GET /api/v1/devices/{id}/metrics", s.requireAuth(model.RoleViewer, http.HandlerFunc(s.handleDeviceMetricHistory)))
@@ -789,90 +791,57 @@ func (s *Server) handleWakeDevice(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to load device")
 		return
 	}
-	if dev.IsDemo {
-		writeError(w, http.StatusUnprocessableEntity, "demo_device", "Wake-on-LAN is disabled for demo devices. Enroll a real device first.")
+	res, err := s.wakes().Wake(r.Context(), dev, &u.ID, u.Email)
+	switch {
+	case errors.Is(err, wake.ErrDemo):
+		writeError(w, http.StatusUnprocessableEntity, "demo_device", err.Error())
+		return
+	case errors.Is(err, wake.ErrNoMAC):
+		writeError(w, http.StatusUnprocessableEntity, "missing_mac", err.Error())
 		return
 	}
-	if strings.TrimSpace(dev.MACAddress) == "" {
-		writeError(w, http.StatusUnprocessableEntity, "missing_mac", "No MAC address is configured for this device. Add the device's Ethernet MAC address in device settings first.")
-		return
+	entry := audit.Entry{
+		ActorUserID: &u.ID, ActorEmail: u.Email, ActorType: actorTypeFromCtx(r), DeviceID: &dev.ID,
+		Action: "device.wake", ResourceType: "wake_request", ResourceID: res.Request.ID, Outcome: "success",
+		IPAddress: audit.ClientIP(r), UserAgent: r.UserAgent(),
+		Details: map[string]any{"mac": res.Request.MACAddress, "broadcasts": res.Broadcasts, "relays": res.Relays, "port": res.Request.Port},
 	}
-
-	bcast := dev.BroadcastAddress
-	if bcast == "" {
-		bcast = s.cfg.WolBroadcast
-	}
-	port := dev.WolPort
-	if port < 1 || port > 65535 {
-		port = s.cfg.WolPort
-	}
-
-	normMAC, sendErr := s.wol.Send(dev.MACAddress, bcast, port)
-	wakeReq := model.WakeRequest{
-		DeviceID:          dev.ID,
-		RequestedByUserID: &u.ID,
-		RequestedByEmail:  u.Email,
-		MACAddress:        normMAC,
-		BroadcastAddress:  bcast,
-		Port:              port,
-		SentAt:            time.Now().UTC(),
-	}
-	if sendErr != nil {
-		wakeReq.Status = "failed"
-		wakeReq.ErrorMessage = sendErr.Error()
-		wakeReq.MACAddress = dev.MACAddress
-		saved, _ := s.store.CreateWakeRequest(r.Context(), wakeReq)
-		s.hub.Broadcast("wake.updated", saved)
-		s.audit.Record(r.Context(), audit.Entry{
-			ActorUserID:  &u.ID,
-			ActorEmail:   u.Email,
-			ActorType:    "user",
-			DeviceID:     &dev.ID,
-			Action:       "device.wake",
-			ResourceType: "device",
-			ResourceID:   dev.ID,
-			Outcome:      "failure",
-			IPAddress:    audit.ClientIP(r),
-			UserAgent:    r.UserAgent(),
-			Details:      map[string]any{"broadcast": bcast, "port": port, "error": sendErr.Error()},
-		})
-		writeError(w, http.StatusBadGateway, "wol_send_failed", sendErr.Error())
-		return
-	}
-
-	wakeReq.Status = "sent"
-	saved, err := s.store.CreateWakeRequest(r.Context(), wakeReq)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to record wake request")
+		entry.Outcome = "failure"
+		entry.Details = map[string]any{"error": err.Error()}
+		s.audit.Record(r.Context(), entry)
+		writeError(w, http.StatusBadGateway, "wol_send_failed", err.Error())
 		return
 	}
-
-	if dev.Status != model.StatusOnline {
-		_ = s.store.SetDeviceStatus(r.Context(), dev.ID, model.StatusWaking, false)
-		updated, err := s.store.GetDevice(r.Context(), dev.ID)
-		if err == nil {
-			s.hub.Broadcast("device.updated", updated)
-		}
-	}
-	s.hub.Broadcast("wake.updated", saved)
-	s.audit.Record(r.Context(), audit.Entry{
-		ActorUserID:  &u.ID,
-		ActorEmail:   u.Email,
-		ActorType:    actorTypeFromCtx(r),
-		DeviceID:     &dev.ID,
-		Action:       "device.wake",
-		ResourceType: "wake_request",
-		ResourceID:   saved.ID,
-		Outcome:      "success",
-		IPAddress:    audit.ClientIP(r),
-		UserAgent:    r.UserAgent(),
-		Details:      map[string]any{"mac": normMAC, "broadcast": bcast, "port": port, "note": "packet sent; awaiting agent reconnect"},
-	})
+	s.audit.Record(r.Context(), entry)
 
 	writeJSON(w, http.StatusAccepted, map[string]any{
-		"wake_request": saved,
+		"wake_request": res.Request,
+		"relays":       res.Relays,
 		"message":      "Magic packet sent. Waiting for the device agent to reconnect — packet dispatch does not confirm the device woke.",
 	})
+}
+
+func (s *Server) wakes() *wake.Dispatcher {
+	return &wake.Dispatcher{Store: s.store, Hub: s.hub, Sender: s.wol, Broadcast: s.cfg.WolBroadcast, Port: s.cfg.WolPort}
+}
+
+func (s *Server) handleWakeDiagnostics(w http.ResponseWriter, r *http.Request) {
+	dev, err := s.store.GetDevice(r.Context(), r.PathValue("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "not_found", "Device not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to load device")
+		return
+	}
+	history, err := s.store.ListWakeRequests(r.Context(), dev.ID, 20)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to load wake history")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"checks": s.wakes().Diagnose(r.Context(), dev, history)})
 }
 
 // ---------- Predefined Device Actions ----------
@@ -1193,6 +1162,7 @@ func (s *Server) handleAgentEnroll(w http.ResponseWriter, r *http.Request) {
 		FormFactor   string                   `json:"form_factor"`
 		AgentVersion string                   `json:"agent_version"`
 		Capabilities model.DeviceCapabilities `json:"capabilities"`
+		MachineID    string                   `json:"machine_id"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_body", "Invalid JSON payload")
@@ -1225,6 +1195,7 @@ func (s *Server) handleAgentEnroll(w http.ResponseWriter, r *http.Request) {
 		FormFactor:      req.FormFactor,
 		AgentVersion:    req.AgentVersion,
 		Capabilities:    req.Capabilities,
+		MachineID:       req.MachineID,
 	})
 	if errors.Is(err, store.ErrInvalidToken) {
 		s.audit.Record(r.Context(), audit.Entry{
@@ -1371,8 +1342,12 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
+	connCtx, connCancel := context.WithCancel(r.Context())
+	defer connCancel()
+	go hub.Keepalive(connCtx, conn, connCancel)
+
 	for {
-		_, data, err := conn.Read(r.Context())
+		_, data, err := conn.Read(connCtx)
 		if err != nil {
 			return
 		}

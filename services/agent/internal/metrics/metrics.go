@@ -2,11 +2,8 @@ package metrics
 
 import (
 	"context"
-	"net"
 	"os"
 	"runtime"
-	"sort"
-	"strings"
 )
 
 type FileRootCapability struct {
@@ -23,6 +20,8 @@ type Capabilities struct {
 	FileRoots             []FileRootCapability `json:"file_roots,omitempty"`
 	FileWriteEnabled      bool                 `json:"file_write_enabled"`
 	Metrics               []string             `json:"metrics"`
+	// WakeRelay means this agent can send magic packets for its neighbours.
+	WakeRelay bool `json:"wake_relay"`
 }
 
 type Snapshot struct {
@@ -48,6 +47,8 @@ type Snapshot struct {
 	OnACPower        *bool        `json:"on_ac_power,omitempty"`
 	IPAddresses      []string     `json:"ip_addresses,omitempty"`
 	MACAddresses     []string     `json:"mac_addresses,omitempty"`
+	Interfaces       []Interface  `json:"interfaces,omitempty"`
+	WakeMAC          string       `json:"wake_mac,omitempty"`
 	Capabilities     Capabilities `json:"capabilities"`
 
 	// batteryKnownAbsent is set by platform collectors that can positively detect
@@ -58,15 +59,17 @@ type Snapshot struct {
 func Collect(ctx context.Context, agentVersion string, caps Capabilities) Snapshot {
 	host, _ := os.Hostname()
 	cores := runtime.NumCPU()
-	ips, macs := collectNetwork()
+	ifaces := Interfaces(ctx)
 	snap := Snapshot{
 		AgentVersion: agentVersion,
 		Hostname:     host,
 		OS:           runtime.GOOS,
 		Arch:         runtime.GOARCH,
 		CPUCores:     &cores,
-		IPAddresses:  ips,
-		MACAddresses: macs,
+		IPAddresses:  orderedIPs(ifaces),
+		MACAddresses: macList(ifaces),
+		Interfaces:   ifaces,
+		WakeMAC:      WakeMAC(ifaces),
 		Capabilities: caps,
 	}
 	collectPlatform(ctx, &snap)
@@ -92,41 +95,12 @@ func (s Snapshot) FormFactor() string {
 	return ""
 }
 
-func collectNetwork() (ips, macs []string) {
-	ifaces, err := net.Interfaces()
-	if err != nil {
-		return nil, nil
-	}
-	ipSet := map[string]struct{}{}
-	macSet := map[string]struct{}{}
-	for _, iface := range ifaces {
-		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
-			continue
-		}
-		if usableMAC(iface.HardwareAddr) {
-			macSet[strings.ToUpper(iface.HardwareAddr.String())] = struct{}{}
-		}
-		addrs, err := iface.Addrs()
-		if err != nil {
-			continue
-		}
-		for _, a := range addrs {
-			ipNet, ok := a.(*net.IPNet)
-			if !ok || ipNet.IP.IsLoopback() {
-				continue
-			}
-			if ip4 := ipNet.IP.To4(); ip4 != nil {
-				ipSet[ip4.String()] = struct{}{}
-			}
+func macList(ifaces []Interface) []string {
+	var out []string
+	for _, i := range Ranked(ifaces) {
+		if i.MAC != "" {
+			out = append(out, i.MAC)
 		}
 	}
-	for ip := range ipSet {
-		ips = append(ips, ip)
-	}
-	for m := range macSet {
-		macs = append(macs, m)
-	}
-	sort.Strings(ips)
-	sort.Strings(macs)
-	return ips, macs
+	return out
 }

@@ -1,6 +1,8 @@
-.PHONY: dist-server release-key release-agent test test-go test-js build build-core build-agent build-mcp build-agent-all dist-agent build-web typecheck vet-agent-cross dev
+.PHONY: e2e dist-server release-key release-agent test test-go test-js build build-core build-agent build-mcp build-agent-all dist-agent build-web typecheck vet-agent-cross dev
 
-AGENT_LDFLAGS := -s -w
+VERSION := $(shell cat VERSION)
+AGENT_LDFLAGS := -s -w -X github.com/vctr/compute-hub/services/agent/internal/client.AgentVersion=$(VERSION)
+CORE_LDFLAGS := -s -w -X github.com/vctr/compute-hub/services/core/internal/config.Version=$(VERSION)
 AGENT_SRC := services/agent
 
 test: test-go test-js
@@ -16,6 +18,10 @@ vet-agent-cross:
 	cd $(AGENT_SRC) && for os in darwin linux windows; do \
 		GOOS=$$os GOARCH=amd64 go vet ./... && GOOS=$$os GOARCH=amd64 go test -c -o /dev/null ./internal/metrics ./internal/actions ./internal/config ./internal/gpu ./internal/services ./internal/files ./internal/update || exit 1; \
 	done
+
+# Real control plane and agent on this machine.
+e2e:
+	python3 scripts/e2e.py
 
 test-js:
 	pnpm test
@@ -65,7 +71,7 @@ dist-server:
 	env -u NEXT_PUBLIC_CORE_WS_URL -u COMPUTE_HUB_CORE_URL pnpm build
 	set -e; stage="$$(mktemp -d)"; out="$$stage/orbit-server"; \
 	$(MAKE) release-agent RELEASE_DIR="$$out/releases"; \
-	(cd services/core && GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags '-s -w' -o "$$out/compute-hub-core" ./cmd/core); \
+	(cd services/core && GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags '$(CORE_LDFLAGS)' -o "$$out/compute-hub-core" ./cmd/core); \
 	cp -R apps/web/.next/standalone "$$out/web"; \
 	cp -R apps/web/.next/static "$$out/web/apps/web/.next/static"; \
 	cp -R apps/web/public "$$out/web/apps/web/public"; \

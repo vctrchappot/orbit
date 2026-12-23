@@ -224,6 +224,13 @@ func runServer() error {
 						}
 					}
 				}
+				if ids, err := st.ExpireWakeRequests(ctx, time.Now().UTC().Add(-5*time.Minute)); err == nil {
+					for _, id := range ids {
+						if dev, err := st.GetDevice(ctx, id); err == nil {
+							h.Broadcast("device.updated", dev)
+						}
+					}
+				}
 				for _, id := range staleIDs {
 					if dev, err := st.GetDevice(ctx, id); err == nil {
 						h.Broadcast("device.updated", dev)

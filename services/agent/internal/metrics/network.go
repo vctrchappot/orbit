@@ -1,139 +1,211 @@
 package metrics
 
 import (
+	"context"
 	"net"
-	"net/url"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
-// nicCandidate is the subset of interface data used to pick the Wake-on-LAN MAC.
-type nicCandidate struct {
-	Index int
-	Name  string
-	MAC   net.HardwareAddr
-	IPv4  []net.IP
+// Interface kinds.
+const (
+	KindEthernet  = "ethernet"
+	KindWiFi      = "wifi"
+	KindTailscale = "tailscale"
+	KindVirtual   = "virtual"
+	KindOther     = "other"
+)
+
+// Address is one IPv4 address with the subnet it belongs to.
+type Address struct {
+	IP        string `json:"ip"`
+	Prefix    int    `json:"prefix"`
+	Broadcast string `json:"broadcast,omitempty"`
 }
 
-// virtualNICHints are name fragments of adapters that can never receive a magic
-// packet for this host (hypervisor switches, containers, VPN/tunnel devices).
+// Interface is one network adapter as this host sees it. Physical adapters are
+// reported even while disconnected so a wired Wake-on-LAN port stays known.
+type Interface struct {
+	Name    string    `json:"name"`
+	Kind    string    `json:"kind"`
+	MAC     string    `json:"mac,omitempty"`
+	Up      bool      `json:"up"`
+	Default bool      `json:"default_route,omitempty"`
+	IPv4    []Address `json:"ipv4,omitempty"`
+	// PrivateMAC marks a locally administered (randomized or virtual) address.
+	PrivateMAC bool `json:"private_mac,omitempty"`
+	// Wake is the OS setting for waking on a magic packet: enabled, disabled or "".
+	Wake string `json:"wake,omitempty"`
+}
+
+// linkInfo is what a platform collector knows beyond the standard library.
+type linkInfo struct {
+	kind string
+	wake string
+	// mac and down override the standard library where the OS hides or
+	// misreports them (macOS).
+	mac  string
+	down bool
+}
+
 var virtualNICHints = []string{
-	"vethernet", "hyper-v", "virtualbox", "vmware", "vmnet", "vbox", "docker", "br-", "veth",
-	"virbr", "lxc", "lxd", "podman", "cni", "flannel", "tailscale", "zerotier", "wireguard", "wg",
+	"vethernet", "hyper-v", "virtual", "vmware", "virtualbox", "vboxnet", "docker", "br-", "veth",
+	"virbr", "lxc", "lxd", "podman", "cni", "flannel", "zerotier", "wireguard", "wg",
 	"utun", "tun", "tap", "awdl", "llw", "bridge", "anpi", "ap1", "loopback", "bluetooth", "isatap",
-	"teredo", "npcap", "wan miniport",
+	"gif", "stf", "nan",
 }
-
+var wirelessNICHints = []string{"wi-fi", "wifi", "wlan", "wlp", "wireless"}
 var wiredNICHints = []string{"ethernet", "eth", "enp", "eno", "ens", "enx", "lan"}
-var wirelessNICHints = []string{"wi-fi", "wifi", "wlan", "wlp", "wireless", "wl"}
+
+var tailnet = &net.IPNet{IP: net.IPv4(100, 64, 0, 0), Mask: net.CIDRMask(10, 32)}
 
 func hasAnyPrefixOrContains(name string, hints []string) bool {
 	for _, h := range hints {
-		if strings.HasPrefix(name, h) || strings.Contains(name, " "+h) || (len(h) > 3 && strings.Contains(name, h)) {
+		if strings.HasPrefix(name, h) || (len(h) > 3 && strings.Contains(name, h)) {
 			return true
 		}
 	}
 	return false
 }
 
-// usableMAC rejects addresses that cannot identify a real NIC: wrong length,
-// all-zero, multicast/broadcast, and the 02:00:00:00:00:00 placeholder that
-// privacy-restricted OS APIs (e.g. sandboxed macOS processes) return instead
-// of the real hardware address.
 func usableMAC(mac net.HardwareAddr) bool {
-	if len(mac) != 6 || mac[0]&0x01 != 0 {
+	if len(mac) != 6 {
 		return false
 	}
-	rest := mac[1]|mac[2]|mac[3]|mac[4]|mac[5] == 0
-	return !(rest && (mac[0] == 0x00 || mac[0] == 0x02))
+	s := strings.ToLower(mac.String())
+	// macOS/iOS privacy placeholder and all-zero addresses are not wake targets.
+	return s != "02:00:00:00:00:00" && s != "00:00:00:00:00:00"
 }
 
 func isLocallyAdministered(mac net.HardwareAddr) bool {
 	return len(mac) > 0 && mac[0]&0x02 != 0
 }
 
-// selectPrimaryMAC picks the MAC address a magic packet should target.
-//
-//  1. If an interface owns routedIP (the local address used to reach the control
-//     plane) and has a 6-byte MAC, that is the NIC the LAN actually sees.
-//  2. Otherwise (e.g. traffic flows over a MAC-less Tailscale tunnel) score the
-//     physical-looking adapters: globally administered MAC, private IPv4 address,
-//     wired over wireless, lowest interface index as a deterministic tie-break.
-//
-// Returns "" when no plausible adapter exists; the operator can set it manually.
-func selectPrimaryMAC(cands []nicCandidate, routedIP net.IP) string {
-	if routedIP != nil {
-		for _, c := range cands {
-			if !usableMAC(c.MAC) {
-				continue
-			}
-			for _, ip := range c.IPv4 {
-				if ip.Equal(routedIP) {
-					return strings.ToUpper(c.MAC.String())
-				}
-			}
+// classify decides the adapter kind. A Tailscale address wins over everything,
+// then what the OS says, then the adapter's name.
+func classify(name, osKind string, ips []net.IP) string {
+	n := strings.ToLower(name)
+	if strings.Contains(n, "tailscale") {
+		return KindTailscale
+	}
+	for _, ip := range ips {
+		if tailnet.Contains(ip) && (strings.HasPrefix(n, "utun") || strings.HasPrefix(n, "tun")) {
+			return KindTailscale
 		}
 	}
-
-	type scored struct {
-		c     nicCandidate
-		score int
+	if hasAnyPrefixOrContains(n, virtualNICHints) {
+		return KindVirtual
 	}
-	var list []scored
-	for _, c := range cands {
-		name := strings.ToLower(c.Name)
-		if !usableMAC(c.MAC) || hasAnyPrefixOrContains(name, virtualNICHints) {
-			continue
-		}
-		score := 0
-		if !isLocallyAdministered(c.MAC) {
-			score += 4
-		}
-		for _, ip := range c.IPv4 {
-			if ip.IsPrivate() {
-				score += 3
-				break
-			}
-		}
-		if len(c.IPv4) > 0 {
-			score++
-		}
-		if hasAnyPrefixOrContains(name, wiredNICHints) {
-			score += 2
-		} else if hasAnyPrefixOrContains(name, wirelessNICHints) {
-			score--
-		}
-		list = append(list, scored{c, score})
+	if osKind != "" {
+		return osKind
 	}
-	if len(list) == 0 {
-		return ""
+	switch {
+	case hasAnyPrefixOrContains(n, wirelessNICHints):
+		return KindWiFi
+	case hasAnyPrefixOrContains(n, wiredNICHints):
+		return KindEthernet
 	}
-	sort.SliceStable(list, func(i, j int) bool {
-		if list[i].score != list[j].score {
-			return list[i].score > list[j].score
-		}
-		return list[i].c.Index < list[j].c.Index
-	})
-	return strings.ToUpper(list[0].c.MAC.String())
+	return KindOther
 }
 
-// routedLocalIP returns the local IPv4 address the OS would use to reach the
-// control plane. A UDP "dial" only consults the routing table; no packet is sent.
-func routedLocalIP(serverURL string) net.IP {
-	u, err := url.Parse(strings.TrimSpace(serverURL))
-	if err != nil || u.Hostname() == "" {
-		return nil
+func broadcastOf(ip net.IP, mask net.IPMask) string {
+	ip4 := ip.To4()
+	if ip4 == nil {
+		return ""
 	}
-	port := u.Port()
-	if port == "" {
-		port = "443"
-		if u.Scheme == "http" || u.Scheme == "ws" {
-			port = "80"
+	if len(mask) == net.IPv6len {
+		mask = mask[12:]
+	}
+	if ones, bits := mask.Size(); bits != 32 || ones >= 31 {
+		return ""
+	}
+	b := make(net.IP, 4)
+	for i := range b {
+		b[i] = ip4[i] | ^mask[i]
+	}
+	return b.String()
+}
+
+func physical(kind string) bool {
+	return kind == KindEthernet || kind == KindWiFi || kind == KindOther
+}
+
+// lanScore ranks adapters by how likely the local network reaches this host
+// through them: connected beats disconnected, then wired beats wireless.
+func lanScore(i Interface) int {
+	score := 0
+	for _, a := range i.IPv4 {
+		if ip := net.ParseIP(a.IP); ip != nil && ip.IsPrivate() {
+			score += 20
+			break
 		}
 	}
-	d := net.Dialer{Timeout: 3 * time.Second}
-	conn, err := d.Dial("udp4", net.JoinHostPort(u.Hostname(), port))
+	switch i.Kind {
+	case KindEthernet:
+		score += 10
+	case KindWiFi:
+		score += 4
+	}
+	if i.Default {
+		score += 3
+	}
+	if !i.PrivateMAC {
+		score++
+	}
+	return score
+}
+
+// Ranked returns the physical adapters, best LAN candidate first.
+func Ranked(ifaces []Interface) []Interface {
+	var out []Interface
+	for _, i := range ifaces {
+		if physical(i.Kind) {
+			out = append(out, i)
+		}
+	}
+	sort.SliceStable(out, func(a, b int) bool { return lanScore(out[a]) > lanScore(out[b]) })
+	return out
+}
+
+// WakeMAC picks the MAC address a magic packet should target, or "" when no
+// physical adapter qualifies.
+func WakeMAC(ifaces []Interface) string {
+	for _, i := range Ranked(ifaces) {
+		if i.MAC != "" {
+			return i.MAC
+		}
+	}
+	return ""
+}
+
+// orderedIPs lists LAN addresses first, then the tailnet address. Virtual
+// adapters (Docker, Hyper-V) are left out.
+func orderedIPs(ifaces []Interface) []string {
+	var out []string
+	add := func(list []Interface) {
+		for _, i := range list {
+			for _, a := range i.IPv4 {
+				out = append(out, a.IP)
+			}
+		}
+	}
+	add(Ranked(ifaces))
+	var ts []Interface
+	for _, i := range ifaces {
+		if i.Kind == KindTailscale {
+			ts = append(ts, i)
+		}
+	}
+	add(ts)
+	return out
+}
+
+// routedLocalIP returns the source address of the default route. A UDP "dial"
+// only consults the routing table; no packet is sent.
+func routedLocalIP() net.IP {
+	conn, err := net.Dial("udp4", "192.0.2.1:9")
 	if err != nil {
 		return nil
 	}
@@ -144,33 +216,81 @@ func routedLocalIP(serverURL string) net.IP {
 	return nil
 }
 
-func interfaceCandidates() []nicCandidate {
-	ifaces, err := net.Interfaces()
+var linkCache struct {
+	sync.Mutex
+	at    time.Time
+	links map[string]linkInfo
+}
+
+// links queries the OS at most every five minutes; it can mean running a tool.
+func links(ctx context.Context) map[string]linkInfo {
+	linkCache.Lock()
+	defer linkCache.Unlock()
+	if linkCache.links == nil || time.Since(linkCache.at) > 5*time.Minute {
+		linkCache.links, linkCache.at = platformLinks(ctx), time.Now()
+	}
+	return linkCache.links
+}
+
+// Interfaces lists the host's adapters with their kind and subnets.
+func Interfaces(ctx context.Context) []Interface {
+	sys, err := net.Interfaces()
 	if err != nil {
 		return nil
 	}
-	var out []nicCandidate
-	for _, iface := range ifaces {
-		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+	info := links(ctx)
+	routed := routedLocalIP()
+	var out []Interface
+	for _, s := range sys {
+		if s.Flags&net.FlagLoopback != 0 {
 			continue
 		}
-		c := nicCandidate{Index: iface.Index, Name: iface.Name, MAC: iface.HardwareAddr}
-		if addrs, err := iface.Addrs(); err == nil {
-			for _, a := range addrs {
-				if ipNet, ok := a.(*net.IPNet); ok {
-					if ip4 := ipNet.IP.To4(); ip4 != nil && !ip4.IsLoopback() {
-						c.IPv4 = append(c.IPv4, ip4)
-					}
+		up := s.Flags&net.FlagUp != 0 && s.Flags&net.FlagRunning != 0 && !info[s.Name].down
+		var ips []net.IP
+		var addrs []Address
+		isDefault := false
+		if list, err := s.Addrs(); err == nil && up {
+			for _, a := range list {
+				n, ok := a.(*net.IPNet)
+				if !ok {
+					continue
+				}
+				ip4 := n.IP.To4()
+				if ip4 == nil || ip4.IsLoopback() || ip4.IsLinkLocalUnicast() {
+					continue
+				}
+				ones, _ := n.Mask.Size()
+				ips = append(ips, ip4)
+				addrs = append(addrs, Address{IP: ip4.String(), Prefix: ones, Broadcast: broadcastOf(ip4, n.Mask)})
+				if routed != nil && ip4.Equal(routed) {
+					isDefault = true
 				}
 			}
 		}
-		out = append(out, c)
+		li := info[s.Name]
+		iface := Interface{
+			Name: s.Name, Kind: classify(s.Name, li.kind, ips), Up: up,
+			Default: isDefault, IPv4: addrs, Wake: li.wake,
+		}
+		hw := s.HardwareAddr
+		if !usableMAC(hw) {
+			hw, _ = net.ParseMAC(li.mac)
+		}
+		if usableMAC(hw) {
+			iface.MAC = strings.ToUpper(hw.String())
+			iface.PrivateMAC = isLocallyAdministered(hw)
+		}
+		// Disconnected virtual and unidentified ports are only noise.
+		if len(addrs) == 0 && (iface.Kind != KindEthernet && iface.Kind != KindWiFi) {
+			continue
+		}
+		out = append(out, iface)
 	}
 	return out
 }
 
 // PrimaryMAC returns the MAC of the adapter that should receive Wake-on-LAN
-// packets for this host, preferring the one routing to serverURL.
-func PrimaryMAC(serverURL string) string {
-	return selectPrimaryMAC(interfaceCandidates(), routedLocalIP(serverURL))
+// packets for this host.
+func PrimaryMAC(ctx context.Context) string {
+	return WakeMAC(Interfaces(ctx))
 }

@@ -103,3 +103,12 @@ export function sortDevices(list: Device[]): Device[] {
       a.name.localeCompare(b.name)
   );
 }
+
+/** Manual values win; otherwise what the agent's network report shows. */
+export function lanAddress(d: Device): string {
+  return d.lan_ip || d.detected_lan_ip || "";
+}
+
+export function tailnetAddress(d: Device): string {
+  return d.tailscale_ip || d.detected_tailscale_ip || "";
+}

@@ -362,15 +362,9 @@ type RemoteDesktopLauncher struct {
 // BuildRemoteDesktopLaunchers returns honest native launchers based on the device's
 // real Tailscale/LAN IP, OS, and v0.3 service probe status.
 func BuildRemoteDesktopLaunchers(dev model.Device) []RemoteDesktopLauncher {
-	host := strings.TrimSpace(dev.TailscaleIP)
-	hostSource := "Tailscale"
+	host, hostSource := dev.TailnetAddress(), "Tailscale"
 	if host == "" {
-		host = strings.TrimSpace(dev.LANIP)
-		hostSource = "LAN"
-	}
-	if host == "" && dev.Metrics != nil && len(dev.Metrics.IPAddresses) > 0 {
-		host = dev.Metrics.IPAddresses[0]
-		hostSource = "reported IP"
+		host, hostSource = dev.LANAddress(), "LAN"
 	}
 
 	sshStatus := serviceStatus(dev, "ssh")

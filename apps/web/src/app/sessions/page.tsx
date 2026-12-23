@@ -33,6 +33,7 @@ import {
 import { api } from "@/lib/api";
 import { useApp } from "@/components/app-provider";
 import { SshTerminal } from "@/components/ssh-terminal";
+import { lanAddress, tailnetAddress } from "@/lib/device";
 
 export default function SessionsPage() {
   const { devices, user, lastEvent, toast } = useApp();
@@ -80,12 +81,7 @@ export default function SessionsPage() {
 
   useEffect(() => {
     if (!selectedDevice) return;
-    setSshHost(
-      selectedDevice.tailscale_ip ||
-        selectedDevice.lan_ip ||
-        selectedDevice.metrics?.ip_addresses?.[0] ||
-        ""
-    );
+    setSshHost(tailnetAddress(selectedDevice) || lanAddress(selectedDevice));
   }, [selectedDevice]);
 
   const loadSessions = useCallback(async () => {

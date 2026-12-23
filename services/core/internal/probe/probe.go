@@ -46,11 +46,8 @@ func ProbeDevice(ctx context.Context, dev model.Device) DeviceProbe {
 		addr string
 	}
 	var specs []targetSpec
-	tsIP := strings.TrimSpace(dev.TailscaleIP)
-	lanIP := strings.TrimSpace(dev.LANIP)
-	if lanIP == "" && dev.Metrics != nil && len(dev.Metrics.IPAddresses) > 0 {
-		lanIP = strings.TrimSpace(dev.Metrics.IPAddresses[0])
-	}
+	tsIP := dev.TailnetAddress()
+	lanIP := dev.LANAddress()
 	if tsIP != "" {
 		specs = append(specs, targetSpec{kind: "tailscale", addr: tsIP})
 	}

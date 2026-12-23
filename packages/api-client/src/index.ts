@@ -144,11 +144,32 @@ export interface DeviceMetrics {
   battery_charging?: boolean;
   on_ac_power?: boolean;
   ip_addresses?: string[];
+  interfaces?: NetInterface[];
   mac_addresses?: string[];
   gpus?: Gpu[];
 }
 
+export interface NetInterface {
+  name: string;
+  kind: "ethernet" | "wifi" | "tailscale" | "virtual" | "other";
+  mac?: string;
+  up: boolean;
+  default_route?: boolean;
+  ipv4?: { ip: string; prefix: number; broadcast?: string }[];
+  private_mac?: boolean;
+  wake?: "enabled" | "disabled";
+}
+
+export interface WakeCheck {
+  id: string;
+  status: "ok" | "warn" | "fail";
+  title: string;
+  detail: string;
+}
+
 export interface Device {
+  detected_lan_ip?: string;
+  detected_tailscale_ip?: string;
   id: string;
   name: string;
   slug: string;
@@ -663,6 +684,10 @@ export class ComputeHubClient {
       method: "DELETE",
       body: JSON.stringify({ confirm: true }),
     });
+  }
+
+  wakeDiagnostics(id: string) {
+    return this.request<{ checks: WakeCheck[] }>(`/api/v1/devices/${encodeURIComponent(id)}/wake-diagnostics`);
   }
 
   wakeDevice(id: string) {

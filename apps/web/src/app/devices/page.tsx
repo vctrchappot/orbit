@@ -9,7 +9,7 @@ import { useApp } from "@/components/app-provider";
 import { DeviceFormModal, EnrollDeviceModal } from "@/components/device-modals";
 import { AgentUpdatesBanner } from "@/components/agent-updates";
 import { DeviceGlyph, WakeButton } from "@/components/device-ui";
-import { WOL_META, memPercent, platformLine, sortDevices } from "@/lib/device";
+import { WOL_META, lanAddress, memPercent, platformLine, sortDevices, tailnetAddress } from "@/lib/device";
 
 type Filter = "all" | "online" | "offline" | "enrolled" | "demo";
 
@@ -50,7 +50,7 @@ export default function DevicesPage() {
       if (filter === "enrolled" && !d.agent_enrolled) return false;
       if (filter === "demo" && !d.is_demo) return false;
       if (!q) return true;
-      return [d.name, d.hostname, d.cpu_model, d.gpu_model, d.os, d.os_version, d.mac_address, d.tailscale_ip, d.lan_ip]
+      return [d.name, d.hostname, d.cpu_model, d.gpu_model, d.os, d.os_version, d.mac_address, tailnetAddress(d), lanAddress(d)]
         .join(" ")
         .toLowerCase()
         .includes(q);
@@ -249,7 +249,7 @@ export default function DevicesPage() {
                         )}
                       </td>
                       <td className="hidden px-4 py-3 font-mono text-[11px] text-muted-foreground lg:table-cell">
-                        <div className="text-foreground">{d.tailscale_ip || d.lan_ip || d.metrics?.ip_addresses?.[0] || "—"}</div>
+                        <div className="text-foreground">{lanAddress(d) || tailnetAddress(d) || "—"}</div>
                         <div className="text-subtle-foreground">{d.mac_address || "no MAC"}</div>
                       </td>
                       <td className="px-4 py-3">

@@ -22,14 +22,16 @@ import (
 	"github.com/vctr/compute-hub/services/agent/internal/config"
 	"github.com/vctr/compute-hub/services/agent/internal/files"
 	"github.com/vctr/compute-hub/services/agent/internal/gpu"
+	"github.com/vctr/compute-hub/services/agent/internal/identity"
 	"github.com/vctr/compute-hub/services/agent/internal/metrics"
 	"github.com/vctr/compute-hub/services/agent/internal/services"
 	"github.com/vctr/compute-hub/services/agent/internal/update"
+	"github.com/vctr/compute-hub/services/agent/internal/wake"
 )
 
 // AgentVersion is a variable only so release tests can stamp another number
 // with -ldflags "-X .../client.AgentVersion=x.y.z".
-var AgentVersion = "0.5.0"
+var AgentVersion = "0.7.0"
 
 var ErrRevoked = errors.New("agent credentials revoked by control plane")
 
@@ -70,20 +72,22 @@ func BuildCapabilities(allowPower, allowService bool, browser *files.Browser) me
 		FileRoots:             fileRoots,
 		FileWriteEnabled:      browser != nil && browser.AllowWrite(),
 		Metrics:               fams,
+		WakeRelay:             true,
 	}
 }
 
 // Heartbeat is the wire payload: the base snapshot plus GPU and service state.
 type Heartbeat struct {
 	metrics.Snapshot
-	GPUs     []gpu.GPU          `json:"gpus"`
-	Services []services.Service `json:"services"`
+	MachineID string             `json:"machine_id,omitempty"`
+	GPUs      []gpu.GPU          `json:"gpus"`
+	Services  []services.Service `json:"services"`
 }
 
 // CollectHeartbeat gathers a full heartbeat. Service probes are cached for 30s
 // unless forceServices is set (after an action or an explicit refresh).
 func CollectHeartbeat(ctx context.Context, caps metrics.Capabilities, prober *services.Prober, forceServices bool) Heartbeat {
-	hb := Heartbeat{Snapshot: metrics.Collect(ctx, AgentVersion, caps), GPUs: gpu.Collect(ctx)}
+	hb := Heartbeat{Snapshot: metrics.Collect(ctx, AgentVersion, caps), MachineID: identity.MachineID(ctx), GPUs: gpu.Collect(ctx)}
 	if prober != nil {
 		hb.Services = prober.Snapshot(ctx, forceServices)
 	}
@@ -97,7 +101,7 @@ func Enroll(ctx context.Context, serverURL, token, deviceName string, allowPower
 
 	// The Wake-on-LAN target must be the NIC the LAN actually sees, not merely the
 	// first MAC in sort order (which is often a Hyper-V, Docker or randomized one).
-	mac := metrics.PrimaryMAC(serverURL)
+	mac := snap.WakeMAC
 	payload := map[string]any{
 		"token":         strings.TrimSpace(token),
 		"device_name":   strings.TrimSpace(deviceName),
@@ -112,6 +116,7 @@ func Enroll(ctx context.Context, serverURL, token, deviceName string, allowPower
 		"form_factor":   snap.FormFactor(),
 		"agent_version": AgentVersion,
 		"capabilities":  caps,
+		"machine_id":    identity.MachineID(ctx),
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -190,6 +195,7 @@ func (r *Runner) Run(parent context.Context) error {
 		if ctx.Err() != nil {
 			return nil
 		}
+		started := time.Now()
 		err := r.runOnce(ctx)
 		if r.restartRequested() {
 			return ErrRestart
@@ -200,6 +206,10 @@ func (r *Runner) Run(parent context.Context) error {
 		}
 		if ctx.Err() != nil {
 			return nil
+		}
+		// A connection that held for a while starts the backoff over.
+		if time.Since(started) > time.Minute {
+			attempt = 0
 		}
 		attempt++
 		delay := backoffDelay(attempt)
@@ -293,6 +303,8 @@ func (r *Runner) runOnce(ctx context.Context) error {
 	connCtx, connCancel := context.WithCancel(ctx)
 	defer connCancel()
 
+	go keepalive(connCtx, conn, connCancel)
+
 	interval := time.Duration(r.cfg.HeartbeatIntervalSeconds) * time.Second
 	if interval < 5*time.Second {
 		interval = 15 * time.Second
@@ -336,6 +348,17 @@ func (r *Runner) runOnce(ctx context.Context) error {
 				ID:        env.ID,
 				Timestamp: time.Now().UTC(),
 			})
+
+		case "wake_relay":
+			var req wake.Request
+			if err := json.Unmarshal(env.Payload, &req); err != nil {
+				continue
+			}
+			if err := wake.Send(req); err != nil {
+				r.logger.Warn("wake relay failed", "mac", req.MAC, "error", err)
+			} else {
+				r.logger.Info("relayed wake packet", "mac", req.MAC)
+			}
 
 		case "file_request":
 			var req files.Request

@@ -41,6 +41,9 @@ type Config struct {
 	ReleaseDir string
 }
 
+// Version is stamped at build time from the VERSION file.
+var Version = "0.7.0"
+
 func Load() Config {
 	env := getEnv("COMPUTE_HUB_ENV", "production")
 	defaultOrigins := "http://localhost:3000,http://127.0.0.1:3000"
@@ -71,7 +74,7 @@ func Load() Config {
 		SetupTokenFile:    getEnv("COMPUTE_HUB_SETUP_TOKEN_FILE", ""),
 		SeedDemo:          getBool("COMPUTE_HUB_SEED_DEMO", false),
 		LogFormat:         getEnv("COMPUTE_HUB_LOG_FORMAT", "text"),
-		Version:           "0.6.0",
+		Version:           Version,
 		MetricsRetention:  getDuration("COMPUTE_HUB_METRICS_RETENTION", 7*24*time.Hour),
 		SSHKeyPath:        strings.TrimSpace(os.Getenv("COMPUTE_HUB_SSH_KEY_PATH")),
 		SessionIdleTTL:    getDuration("COMPUTE_HUB_SESSION_IDLE_TTL", 15*time.Minute),

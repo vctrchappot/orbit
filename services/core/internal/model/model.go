@@ -73,6 +73,8 @@ type DeviceCapabilities struct {
 	FileRoots             []FileRootCapability `json:"file_roots,omitempty"`
 	FileWriteEnabled      bool                 `json:"file_write_enabled"`
 	Metrics               []string             `json:"metrics"`
+	// WakeRelay means the agent can send magic packets for its neighbours.
+	WakeRelay bool `json:"wake_relay,omitempty"`
 }
 
 // GPU is one adapter as reported by the agent. Absent values were not measurable.
@@ -121,67 +123,71 @@ type Container struct {
 }
 
 type DeviceMetrics struct {
-	AgentVersion     string   `json:"agent_version,omitempty"`
-	Hostname         string   `json:"hostname,omitempty"`
-	OS               string   `json:"os,omitempty"`
-	OSVersion        string   `json:"os_version,omitempty"`
-	Arch             string   `json:"arch,omitempty"`
-	UptimeSeconds    *int64   `json:"uptime_seconds,omitempty"`
-	BootTime         string   `json:"boot_time,omitempty"`
-	CPUModel         string   `json:"cpu_model,omitempty"`
-	CPUCores         *int     `json:"cpu_cores,omitempty"`
-	CPUUsagePercent  *float64 `json:"cpu_usage_percent,omitempty"`
-	LoadAvg1         *float64 `json:"load_avg_1,omitempty"`
-	LoadAvg5         *float64 `json:"load_avg_5,omitempty"`
-	LoadAvg15        *float64 `json:"load_avg_15,omitempty"`
-	MemoryTotalBytes *int64   `json:"memory_total_bytes,omitempty"`
-	MemoryUsedBytes  *int64   `json:"memory_used_bytes,omitempty"`
-	DiskTotalBytes   *int64   `json:"disk_total_bytes,omitempty"`
-	DiskUsedBytes    *int64   `json:"disk_used_bytes,omitempty"`
-	BatteryPercent   *float64 `json:"battery_percent,omitempty"`
-	BatteryCharging  *bool    `json:"battery_charging,omitempty"`
-	OnACPower        *bool    `json:"on_ac_power,omitempty"`
-	IPAddresses      []string `json:"ip_addresses,omitempty"`
-	MACAddresses     []string `json:"mac_addresses,omitempty"`
-	GPUs             []GPU    `json:"gpus,omitempty"`
+	AgentVersion     string         `json:"agent_version,omitempty"`
+	Hostname         string         `json:"hostname,omitempty"`
+	OS               string         `json:"os,omitempty"`
+	OSVersion        string         `json:"os_version,omitempty"`
+	Arch             string         `json:"arch,omitempty"`
+	UptimeSeconds    *int64         `json:"uptime_seconds,omitempty"`
+	BootTime         string         `json:"boot_time,omitempty"`
+	CPUModel         string         `json:"cpu_model,omitempty"`
+	CPUCores         *int           `json:"cpu_cores,omitempty"`
+	CPUUsagePercent  *float64       `json:"cpu_usage_percent,omitempty"`
+	LoadAvg1         *float64       `json:"load_avg_1,omitempty"`
+	LoadAvg5         *float64       `json:"load_avg_5,omitempty"`
+	LoadAvg15        *float64       `json:"load_avg_15,omitempty"`
+	MemoryTotalBytes *int64         `json:"memory_total_bytes,omitempty"`
+	MemoryUsedBytes  *int64         `json:"memory_used_bytes,omitempty"`
+	DiskTotalBytes   *int64         `json:"disk_total_bytes,omitempty"`
+	DiskUsedBytes    *int64         `json:"disk_used_bytes,omitempty"`
+	BatteryPercent   *float64       `json:"battery_percent,omitempty"`
+	BatteryCharging  *bool          `json:"battery_charging,omitempty"`
+	OnACPower        *bool          `json:"on_ac_power,omitempty"`
+	IPAddresses      []string       `json:"ip_addresses,omitempty"`
+	MACAddresses     []string       `json:"mac_addresses,omitempty"`
+	Interfaces       []NetInterface `json:"interfaces,omitempty"`
+	GPUs             []GPU          `json:"gpus,omitempty"`
 }
 
 type Device struct {
-	ID                string             `json:"id"`
-	Name              string             `json:"name"`
-	Slug              string             `json:"slug"`
-	Kind              string             `json:"kind"`
-	Hostname          string             `json:"hostname"`
-	OS                string             `json:"os"`
-	OSVersion         string             `json:"os_version"`
-	Arch              string             `json:"arch"`
-	CPUModel          string             `json:"cpu_model"`
-	CPUCores          *int               `json:"cpu_cores,omitempty"`
-	MemoryBytes       *int64             `json:"memory_bytes,omitempty"`
-	GPUModel          string             `json:"gpu_model"`
-	MACAddress        string             `json:"mac_address"`
-	BroadcastAddress  string             `json:"broadcast_address"`
-	WolPort           int                `json:"wol_port"`
-	WolSupported      WolSupport         `json:"wol_supported"`
-	WolNote           string             `json:"wol_note"`
-	TailscaleIP       string             `json:"tailscale_ip"`
-	LANIP             string             `json:"lan_ip"`
-	Status            DeviceStatus       `json:"status"`
-	AgentEnrolled     bool               `json:"agent_enrolled"`
-	AgentVersion      string             `json:"agent_version"`
-	AgentTokenPrefix  string             `json:"agent_token_prefix"`
-	AgentEnrolledAt   *time.Time         `json:"agent_enrolled_at,omitempty"`
-	AgentRevokedAt    *time.Time         `json:"agent_revoked_at,omitempty"`
-	Capabilities      DeviceCapabilities `json:"capabilities"`
-	Metrics           *DeviceMetrics     `json:"metrics,omitempty"`
-	Services          []Service          `json:"services"`
-	ServicesUpdatedAt *time.Time         `json:"services_updated_at,omitempty"`
-	Notes             string             `json:"notes"`
-	IsDemo            bool               `json:"is_demo"`
-	LastSeenAt        *time.Time         `json:"last_seen_at,omitempty"`
-	LastMetricsAt     *time.Time         `json:"last_metrics_at,omitempty"`
-	CreatedAt         time.Time          `json:"created_at"`
-	UpdatedAt         time.Time          `json:"updated_at"`
+	ID               string     `json:"id"`
+	Name             string     `json:"name"`
+	Slug             string     `json:"slug"`
+	Kind             string     `json:"kind"`
+	Hostname         string     `json:"hostname"`
+	OS               string     `json:"os"`
+	OSVersion        string     `json:"os_version"`
+	Arch             string     `json:"arch"`
+	CPUModel         string     `json:"cpu_model"`
+	CPUCores         *int       `json:"cpu_cores,omitempty"`
+	MemoryBytes      *int64     `json:"memory_bytes,omitempty"`
+	GPUModel         string     `json:"gpu_model"`
+	MACAddress       string     `json:"mac_address"`
+	BroadcastAddress string     `json:"broadcast_address"`
+	WolPort          int        `json:"wol_port"`
+	WolSupported     WolSupport `json:"wol_supported"`
+	WolNote          string     `json:"wol_note"`
+	TailscaleIP      string     `json:"tailscale_ip"`
+	LANIP            string     `json:"lan_ip"`
+	// Detected from the agent's network report; used when nothing was entered.
+	DetectedLANIP       string             `json:"detected_lan_ip,omitempty"`
+	DetectedTailscaleIP string             `json:"detected_tailscale_ip,omitempty"`
+	Status              DeviceStatus       `json:"status"`
+	AgentEnrolled       bool               `json:"agent_enrolled"`
+	AgentVersion        string             `json:"agent_version"`
+	AgentTokenPrefix    string             `json:"agent_token_prefix"`
+	AgentEnrolledAt     *time.Time         `json:"agent_enrolled_at,omitempty"`
+	AgentRevokedAt      *time.Time         `json:"agent_revoked_at,omitempty"`
+	Capabilities        DeviceCapabilities `json:"capabilities"`
+	Metrics             *DeviceMetrics     `json:"metrics,omitempty"`
+	Services            []Service          `json:"services"`
+	ServicesUpdatedAt   *time.Time         `json:"services_updated_at,omitempty"`
+	Notes               string             `json:"notes"`
+	IsDemo              bool               `json:"is_demo"`
+	LastSeenAt          *time.Time         `json:"last_seen_at,omitempty"`
+	LastMetricsAt       *time.Time         `json:"last_metrics_at,omitempty"`
+	CreatedAt           time.Time          `json:"created_at"`
+	UpdatedAt           time.Time          `json:"updated_at"`
 }
 
 type MetricPoint struct {
@@ -311,6 +317,9 @@ type HeartbeatPayload struct {
 	OnACPower        *bool              `json:"on_ac_power,omitempty"`
 	IPAddresses      []string           `json:"ip_addresses,omitempty"`
 	MACAddresses     []string           `json:"mac_addresses,omitempty"`
+	Interfaces       []NetInterface     `json:"interfaces,omitempty"`
+	WakeMAC          string             `json:"wake_mac,omitempty"`
+	MachineID        string             `json:"machine_id,omitempty"`
 	Capabilities     DeviceCapabilities `json:"capabilities"`
 	GPUs             []GPU              `json:"gpus,omitempty"`
 	// Services is nil when the agent predates v0.3 (state is then left untouched).

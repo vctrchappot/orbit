@@ -61,7 +61,8 @@ import { GpuCard, MetricHistoryCard } from "@/components/telemetry-ui";
 import { primaryGpu } from "@/lib/services";
 import { actorLabel, auditLabel, outcomeTone } from "@/lib/audit";
 import { ACTION_ICONS, actionStatusLabel, describeAction, actionTone, wakeStatusLabel, wakeTone } from "@/lib/jobs";
-import { WOL_META, absoluteTime, diskPercent, memPercent, osLabel, pendingWake, platformLine } from "@/lib/device";
+import { WOL_META, absoluteTime, diskPercent, lanAddress, memPercent, osLabel, pendingWake, platformLine, tailnetAddress } from "@/lib/device";
+import { WakeReadiness } from "@/components/wake-readiness";
 
 
 type HistoryTab = "wake" | "actions" | "audit";
@@ -221,7 +222,8 @@ export default function DeviceDetailPage() {
   const wake = pendingWake(d.id, [...detail.wake_requests, ...recentWakes]);
   const wol = WOL_META[d.wol_supported];
   const stale = !online && Boolean(m);
-  const lan = d.lan_ip || m?.ip_addresses?.[0] || "";
+  const lan = lanAddress(d);
+  const tailnet = tailnetAddress(d);
   const gpu = primaryGpu(d);
   const genericActions = (capabilities?.actions ?? []).filter((def) => !def.service_action);
   const newVersion = updateFor(d, release);
@@ -497,6 +499,7 @@ export default function DeviceDetailPage() {
           </Card>
 
         </div>
+        <div className="space-y-4">
           <Card>
             <CardHeader title="Network" />
             <dl className="divide-y divide-border px-4 pt-1 pb-2 sm:px-5">
@@ -505,8 +508,8 @@ export default function DeviceDetailPage() {
                 {d.hostname && <CopyButton value={d.hostname} label="Copy hostname" />}
               </DataRow>
               <DataRow label="Tailscale IP" mono>
-                {d.tailscale_ip || <span className="text-subtle-foreground">—</span>}
-                {d.tailscale_ip && <CopyButton value={d.tailscale_ip} label="Copy Tailscale IP" />}
+                {tailnet || <span className="text-subtle-foreground">—</span>}
+                {tailnet && <CopyButton value={tailnet} label="Copy Tailscale IP" />}
               </DataRow>
               <DataRow label="LAN IP" mono>
                 {lan || <span className="text-subtle-foreground">—</span>}
@@ -517,13 +520,15 @@ export default function DeviceDetailPage() {
                 {d.mac_address && <CopyButton value={d.mac_address} label="Copy MAC address" />}
               </DataRow>
               <DataRow label="Broadcast" mono>
-                {d.broadcast_address || "255.255.255.255"}:{d.wol_port || 9}
+                {d.broadcast_address || "Automatic"} · port {d.wol_port || 9}
               </DataRow>
               <DataRow label="Wake support">
                 <Badge tone={wol.tone}>{wol.label}</Badge>
               </DataRow>
             </dl>
           </Card>
+          <WakeReadiness device={d} />
+        </div>
 
       </div>
           </>

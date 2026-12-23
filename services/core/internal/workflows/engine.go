@@ -20,6 +20,7 @@ import (
 	"github.com/vctr/compute-hub/services/core/internal/hub"
 	"github.com/vctr/compute-hub/services/core/internal/model"
 	"github.com/vctr/compute-hub/services/core/internal/store"
+	"github.com/vctr/compute-hub/services/core/internal/wake"
 	"github.com/vctr/compute-hub/services/core/internal/wol"
 )
 
@@ -520,48 +521,11 @@ func (r *Runner) runStep(ctx context.Context, jobID string, stepIdx int, step mo
 		if err != nil {
 			return "", fmt.Errorf("device %s not found", step.DeviceID)
 		}
-		if dev.IsDemo {
-			return "", errors.New("wake_device is disabled for demo devices")
+		res, err := (&wake.Dispatcher{Store: r.store, Hub: r.hub, Sender: r.wol, Broadcast: r.cfg.WolBroadcast, Port: r.cfg.WolPort}).Wake(ctx, dev, userID, userEmail)
+		if err != nil {
+			return "", fmt.Errorf("wake %q: %w", dev.Name, err)
 		}
-		if strings.TrimSpace(dev.MACAddress) == "" {
-			return "", fmt.Errorf("device %q has no MAC address configured", dev.Name)
-		}
-		bcast := dev.BroadcastAddress
-		if bcast == "" {
-			bcast = r.cfg.WolBroadcast
-		}
-		port := dev.WolPort
-		if port < 1 || port > 65535 {
-			port = r.cfg.WolPort
-		}
-		normMAC, sendErr := r.wol.Send(dev.MACAddress, bcast, port)
-		wr := model.WakeRequest{
-			DeviceID:          dev.ID,
-			RequestedByUserID: userID,
-			RequestedByEmail:  userEmail,
-			MACAddress:        normMAC,
-			BroadcastAddress:  bcast,
-			Port:              port,
-			SentAt:            time.Now().UTC(),
-		}
-		if sendErr != nil {
-			wr.Status = "failed"
-			wr.ErrorMessage = sendErr.Error()
-			wr.MACAddress = dev.MACAddress
-			saved, _ := r.store.CreateWakeRequest(ctx, wr)
-			r.hub.Broadcast("wake.updated", saved)
-			return "", sendErr
-		}
-		wr.Status = "sent"
-		saved, _ := r.store.CreateWakeRequest(ctx, wr)
-		r.hub.Broadcast("wake.updated", saved)
-		if dev.Status != model.StatusOnline {
-			_ = r.store.SetDeviceStatus(ctx, dev.ID, model.StatusWaking, false)
-			if updated, err := r.store.GetDevice(ctx, dev.ID); err == nil {
-				r.hub.Broadcast("device.updated", updated)
-			}
-		}
-		return fmt.Sprintf("Magic packet sent to %s (%s -> %s:%d); awaiting reconnect", dev.Name, normMAC, bcast, port), nil
+		return fmt.Sprintf("Magic packet sent to %s (%s -> %s); awaiting reconnect", dev.Name, res.Request.MACAddress, res.Request.BroadcastAddress), nil
 
 	case "wait_for_online":
 		dev, err := r.store.GetDevice(ctx, step.DeviceID)
