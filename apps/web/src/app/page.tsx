@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ArrowRight, FlaskConical, KeyRound, Laptop, Plug, Power, ShieldAlert, Wifi } from "lucide-react";
 import { formatRelativeTime } from "@compute-hub/api-client";
 import { Badge, Button, Callout, Card, CardHeader, EmptyState, SectionHeader, StatGrid, StatTile, cn } from "@compute-hub/ui";
+import { NeedsAttention } from "@/components/needs-attention";
 import { useApp } from "@/components/app-provider";
 import { EnrollDeviceModal } from "@/components/device-modals";
 import { DeviceCard } from "@/components/device-ui";
@@ -114,6 +115,8 @@ export default function OverviewPage() {
           hint={stats.securityIssues > 0 ? "Review in the activity log" : "Nothing unusual"}
         />
       </StatGrid>
+
+      <NeedsAttention />
 
       <section className="space-y-3" aria-labelledby="devices-heading">
         <div className="flex items-center justify-between">

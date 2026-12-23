@@ -23,6 +23,7 @@ import (
 	"github.com/vctr/compute-hub/services/agent/internal/files"
 	"github.com/vctr/compute-hub/services/agent/internal/gpu"
 	"github.com/vctr/compute-hub/services/agent/internal/identity"
+	"github.com/vctr/compute-hub/services/agent/internal/logbuf"
 	"github.com/vctr/compute-hub/services/agent/internal/metrics"
 	"github.com/vctr/compute-hub/services/agent/internal/services"
 	"github.com/vctr/compute-hub/services/agent/internal/update"
@@ -175,10 +176,12 @@ type Runner struct {
 }
 
 func NewRunner(cfg config.Config, logger *slog.Logger) *Runner {
+	prober := services.NewProber(cfg.AllowServiceControl)
+	prober.SetApps(cfg.Apps)
 	return &Runner{
 		cfg:     cfg,
 		logger:  logger,
-		prober:  services.NewProber(cfg.AllowServiceControl),
+		prober:  prober,
 		browser: files.NewBrowser(cfg.FileRoots, cfg.AllowFileWrite),
 	}
 }
@@ -369,6 +372,18 @@ func (r *Runner) runOnce(ctx context.Context) error {
 				r.logger.Info("relayed wake packet", "mac", req.MAC)
 			}
 
+		case "info_request":
+			var req struct {
+				Kind string `json:"kind"`
+			}
+			if json.Unmarshal(env.Payload, &req) != nil {
+				continue
+			}
+			go func(id, kind string) {
+				raw, _ := json.Marshal(collectInfo(connCtx, kind))
+				_ = sendJSON(connCtx, envelope{Type: "info_response", ID: id, Timestamp: time.Now().UTC(), Payload: raw})
+			}(env.ID, req.Kind)
+
 		case "file_request":
 			var req files.Request
 			if err := json.Unmarshal(env.Payload, &req); err != nil {
@@ -452,4 +467,19 @@ func (r *Runner) runOnce(ctx context.Context) error {
 			}(req.ActionID, req.ActionType)
 		}
 	}
+}
+
+// collectInfo answers the fixed set of read-only questions the dashboard asks.
+func collectInfo(ctx context.Context, kind string) map[string]any {
+	switch kind {
+	case "processes":
+		procs, err := services.TopProcesses(ctx, 40)
+		if err != nil {
+			return map[string]any{"error": err.Error()}
+		}
+		return map[string]any{"processes": procs}
+	case "logs":
+		return map[string]any{"lines": logbuf.Lines()}
+	}
+	return map[string]any{"error": "unknown request"}
 }

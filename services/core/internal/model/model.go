@@ -109,7 +109,17 @@ type Service struct {
 	ControlNote string        `json:"control_note,omitempty"`
 	Models      []OllamaModel `json:"models,omitempty"`
 	Containers  []Container   `json:"containers,omitempty"`
+	Apps        []AppState    `json:"apps,omitempty"`
 	CheckedAt   *time.Time    `json:"checked_at,omitempty"`
+}
+
+// AppState is one locally registered program or system service.
+type AppState struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Kind  string `json:"kind"`
+	State string `json:"state"`
+	Port  int    `json:"port,omitempty"`
 }
 
 type OllamaModel struct {
@@ -152,10 +162,13 @@ type DeviceMetrics struct {
 	MACAddresses     []string       `json:"mac_addresses,omitempty"`
 	Interfaces       []NetInterface `json:"interfaces,omitempty"`
 	GPUs             []GPU          `json:"gpus,omitempty"`
+	UserIdleSeconds  *int64         `json:"user_idle_seconds,omitempty"`
 }
 
 type Device struct {
 	ID               string     `json:"id"`
+	Group            string     `json:"group"`
+	Tags             []string   `json:"tags"`
 	Name             string     `json:"name"`
 	Slug             string     `json:"slug"`
 	Kind             string     `json:"kind"`
@@ -325,6 +338,7 @@ type HeartbeatPayload struct {
 	Interfaces       []NetInterface     `json:"interfaces,omitempty"`
 	WakeMAC          string             `json:"wake_mac,omitempty"`
 	MachineID        string             `json:"machine_id,omitempty"`
+	UserIdleSeconds  *int64             `json:"user_idle_seconds,omitempty"`
 	Capabilities     DeviceCapabilities `json:"capabilities"`
 	GPUs             []GPU              `json:"gpus,omitempty"`
 	// Services is nil when the agent predates v0.3 (state is then left untouched).

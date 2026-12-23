@@ -18,6 +18,7 @@ import (
 	"github.com/vctr/compute-hub/services/agent/internal/client"
 	"github.com/vctr/compute-hub/services/agent/internal/config"
 	"github.com/vctr/compute-hub/services/agent/internal/files"
+	"github.com/vctr/compute-hub/services/agent/internal/logbuf"
 	"github.com/vctr/compute-hub/services/agent/internal/metrics"
 	"github.com/vctr/compute-hub/services/agent/internal/services"
 	"github.com/vctr/compute-hub/services/agent/internal/update"
@@ -37,6 +38,8 @@ func main() {
 		err = cmdRun(os.Args[2:])
 	case "status":
 		err = cmdStatus(os.Args[2:])
+	case "app":
+		err = cmdApp(os.Args[2:])
 	case "configure":
 		err = cmdConfigure(os.Args[2:])
 	case "metrics":
@@ -54,7 +57,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Println("Usage: compute-hub-agent <enroll|run|status|configure|metrics|version> [flags]")
+	fmt.Println("Usage: compute-hub-agent <enroll|run|status|configure|app|metrics|version> [flags]")
 }
 
 func cmdEnroll(args []string) error {
@@ -64,7 +67,7 @@ func cmdEnroll(args []string) error {
 	configPath := fs.String("config", config.DefaultPath(), "Path to write agent config (0600)")
 	name := fs.String("name", "", "Optional display name for this device")
 	allowPower := fs.Bool("allow-power-actions", false, "Allow sleep/restart/shutdown actions from control plane")
-	allowService := fs.Bool("allow-service-control", false, "Allow start/stop/restart of Ollama and Docker containers, and Ollama model unloading")
+	allowService := fs.Bool("allow-service-control", false, "Allow start/stop of Ollama, Docker containers, registered apps and own processes")
 	fileRootsRaw := fs.String("file-roots", "", "Comma-separated allowlisted directories for scoped file browsing (empty = disabled)")
 	allowFileWrite := fs.Bool("allow-file-write", false, "Allow file uploads inside allowlisted --file-roots directories")
 	updateKey := fs.String("update-key", "", "Release public key; enables signed self-updates from the control plane")
@@ -133,7 +136,7 @@ func cmdRun(args []string) error {
 	if err != nil {
 		return err
 	}
-	logger := slog.New(slog.NewTextHandler(out, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	logger := slog.New(slog.NewTextHandler(logbuf.Tee(out), &slog.HandlerOptions{Level: slog.LevelInfo}))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -189,7 +192,7 @@ func cmdConfigure(args []string) error {
 	fs := flag.NewFlagSet("configure", flag.ContinueOnError)
 	configPath := fs.String("config", config.DefaultPath(), "Path to agent config")
 	allowPower := fs.Bool("allow-power-actions", false, "Allow sleep/restart/shutdown actions from control plane")
-	allowService := fs.Bool("allow-service-control", false, "Allow Ollama/Docker lifecycle control and Ollama model unloading")
+	allowService := fs.Bool("allow-service-control", false, "Allow start/stop of Ollama, Docker containers, registered apps and own processes")
 	fileRootsRaw := fs.String("file-roots", "", "Comma-separated allowlisted directories for scoped file browsing (empty clears)")
 	allowFileWrite := fs.Bool("allow-file-write", false, "Allow file uploads inside allowlisted --file-roots directories")
 	allowUpdate := fs.Bool("allow-self-update", false, "Allow installing signed agent releases from the control plane")

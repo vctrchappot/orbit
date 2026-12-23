@@ -53,6 +53,7 @@ type Hub struct {
 	subscribers map[*subscriber]struct{}
 	pings       map[string]chan time.Time
 	fileReqs    map[string]pendingFileReq
+	infoReqs    sync.Map // request id -> pendingInfo
 
 	pendingStreams map[string]pendingStream
 	streams        map[string]*Stream

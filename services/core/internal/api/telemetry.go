@@ -18,6 +18,13 @@ import (
 // (container or model) is one the agent actually reported. It returns a
 // human-readable label for the audit log.
 func checkServiceTarget(dev model.Device, def actions.Definition, p actions.ServiceParams) (string, error) {
+	// Processes are not part of the report; the agent checks pid, name and owner.
+	if p.Service == "process" {
+		if !slices.Contains(dev.Capabilities.Actions, def.ID) {
+			return "", errors.New("service control is not enabled on this device")
+		}
+		return p.Target, nil
+	}
 	svc, ok := store.FindService(dev, p.Service)
 	if !ok || svc.Status == "not_installed" {
 		return "", fmt.Errorf("%s is not installed on %s", p.Service, dev.Name)
@@ -29,6 +36,13 @@ func checkServiceTarget(dev model.Device, def actions.Definition, p actions.Serv
 		return "", fmt.Errorf("the agent does not offer '%s' for %s", def.Control, svc.Name)
 	}
 	switch {
+	case p.Service == "app":
+		for _, a := range svc.Apps {
+			if a.ID == p.Target {
+				return a.Name, nil
+			}
+		}
+		return "", errors.New("that application is not registered on the device")
 	case p.Service == "docker":
 		for _, c := range svc.Containers {
 			if c.ID == p.Target || strings.HasPrefix(c.ID, p.Target) {

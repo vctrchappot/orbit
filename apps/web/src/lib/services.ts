@@ -1,4 +1,4 @@
-import { Boxes, BrainCircuit, Gamepad2, Terminal, type LucideIcon } from "lucide-react";
+import { AppWindow, Boxes, BrainCircuit, Gamepad2, Terminal, type LucideIcon } from "lucide-react";
 import type { Device, Gpu, ServiceId, ServiceInfo, ServiceStatus } from "@compute-hub/api-client";
 import type { Tone } from "@compute-hub/ui";
 
@@ -7,6 +7,8 @@ export const SERVICE_META: Record<ServiceId, { label: string; icon: LucideIcon; 
   docker: { label: "Docker", icon: Boxes, blurb: "Container engine" },
   sshd: { label: "SSH server", icon: Terminal, blurb: "Remote shell over Tailscale" },
   sunshine: { label: "Sunshine", icon: Gamepad2, blurb: "Game-streaming host for Moonlight" },
+  app: { label: "Applications", icon: AppWindow, blurb: "Programs and services registered on the device" },
+  process: { label: "Process", icon: Terminal, blurb: "" },
 };
 
 export const SERVICE_STATUS: Record<ServiceStatus, { label: string; tone: Tone }> = {

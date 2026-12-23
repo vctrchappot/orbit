@@ -13,7 +13,7 @@ import (
 
 // KnownServiceIDs are the adapters the control plane understands. Anything
 // else an agent reports is dropped rather than rendered.
-var KnownServiceIDs = []string{"ollama", "docker", "sshd", "sunshine"}
+var KnownServiceIDs = []string{"ollama", "docker", "sshd", "sunshine", "app"}
 
 var (
 	knownServiceStatus = []string{"running", "stopped", "not_installed", "unknown"}
@@ -129,6 +129,15 @@ func SanitizeServices(in []model.Service) []model.Service {
 			containers = append(containers, c)
 		}
 		s.Containers = containers
+		apps := []model.AppState{}
+		for _, a := range s.Apps {
+			if len(apps) >= 40 || a.ID == "" || len(a.ID) > 40 || (a.Kind != "app" && a.Kind != "unit") || !slices.Contains(knownServiceStatus, a.State) {
+				continue
+			}
+			a.Name = clip(a.Name, 60)
+			apps = append(apps, a)
+		}
+		s.Apps = apps
 		out = append(out, s)
 	}
 	return out

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 )
 
 // ServiceParams target one service adapter (and optionally one object in it).
@@ -15,6 +16,7 @@ type ServiceParams struct {
 
 var (
 	containerIDRe = regexp.MustCompile(`^[a-f0-9]{12,64}$`)
+	appIDRe       = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
 	modelNameRe   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$`)
 )
 
@@ -29,6 +31,15 @@ func ValidateServiceParams(actionID string, p ServiceParams) error {
 		case "docker":
 			if !containerIDRe.MatchString(p.Target) {
 				return errors.New("docker actions require a container ID")
+			}
+		case "app":
+			if !appIDRe.MatchString(p.Target) {
+				return errors.New("application actions require a registered application id")
+			}
+		case "process":
+			pid, name, ok := strings.Cut(p.Target, ":")
+			if actionID != "service_stop" || !ok || name == "" || len(name) > 200 || pid == "" || strings.Trim(pid, "0123456789") != "" {
+				return errors.New("processes can only be stopped, given as pid:name")
 			}
 		default:
 			return fmt.Errorf("service %q has no lifecycle control (it is read-only)", p.Service)

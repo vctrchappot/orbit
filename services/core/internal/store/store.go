@@ -245,7 +245,9 @@ const deviceColumns = `
 	gpu_model, mac_address, broadcast_address, wol_port, wol_supported, wol_note,
 	tailscale_ip, lan_ip, status, agent_version, agent_token_hash, agent_token_prefix,
 	agent_enrolled_at, agent_revoked_at, capabilities_json, metrics_json, notes, is_demo,
-	last_seen_at, last_metrics_at, created_at, updated_at, services_json, services_updated_at
+	last_seen_at, last_metrics_at, created_at, updated_at, services_json, services_updated_at,
+	COALESCE((SELECT group_name FROM device_labels l WHERE l.device_id = devices.id), ''),
+	COALESCE((SELECT tags_json FROM device_labels l WHERE l.device_id = devices.id), '[]')
 `
 
 func scanDevice(scanner interface{ Scan(dest ...any) error }) (model.Device, error) {
@@ -257,7 +259,7 @@ func scanDevice(scanner interface{ Scan(dest ...any) error }) (model.Device, err
 	var capsJSON, metricsJSON, servicesJSON string
 	var servicesAt sql.NullString
 	var isDemo int
-	var createdAt, updatedAt string
+	var createdAt, updatedAt, tagsJSON string
 
 	err := scanner.Scan(
 		&d.ID, &d.Name, &d.Slug, &d.Kind, &d.Hostname, &d.OS, &d.OSVersion, &d.Arch,
@@ -266,6 +268,7 @@ func scanDevice(scanner interface{ Scan(dest ...any) error }) (model.Device, err
 		&d.AgentVersion, &agentHash, &d.AgentTokenPrefix, &agentEnrolledAt, &agentRevokedAt,
 		&capsJSON, &metricsJSON, &d.Notes, &isDemo, &lastSeenAt, &lastMetricsAt,
 		&createdAt, &updatedAt, &servicesJSON, &servicesAt,
+		&d.Group, &tagsJSON,
 	)
 	if err != nil {
 		return model.Device{}, err
@@ -310,6 +313,8 @@ func scanDevice(scanner interface{ Scan(dest ...any) error }) (model.Device, err
 		_ = json.Unmarshal([]byte(servicesJSON), &d.Services)
 	}
 	d.ServicesUpdatedAt = parseNullTime(servicesAt)
+	d.Tags = []string{}
+	_ = json.Unmarshal([]byte(tagsJSON), &d.Tags)
 	return d, nil
 }
 
@@ -583,6 +588,7 @@ func (s *Store) RecordHeartbeat(ctx context.Context, deviceID string, hb model.H
 		MACAddresses:     hb.MACAddresses,
 		Interfaces:       SanitizeInterfaces(hb.Interfaces),
 		GPUs:             SanitizeGPUs(hb.GPUs),
+		UserIdleSeconds:  hb.UserIdleSeconds,
 	}
 	if len(metrics.GPUs) == 0 {
 		metrics.GPUs = nil

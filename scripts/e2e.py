@@ -210,6 +210,75 @@ def build(work):
         )
 
 
+DEMO_APP = """
+import http.server, os, sys
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200); self.end_headers()
+        if self.path == "/quit":
+            os._exit(0)
+    def log_message(self, *args):
+        pass
+http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()
+"""
+
+
+def register_demo_app(work, config):
+    """A small web server the agent may start, stop and keep running."""
+    script = work / "demo_app.py"
+    port = free_port()
+    script.write_text(f"#!{sys.executable}\n" + DEMO_APP)
+    script.chmod(0o755)
+    program = ["--path", sys.executable, "--arg", str(script)] if os.name == "nt" else ["--path", str(script)]
+    subprocess.run([str(work / ("agent" + EXE)), "app", "add", "--config", str(config), "--name", "Demo App",
+                    *program, "--arg", str(port), "--port", str(port)], check=True)
+    return port
+
+
+def listening(port):
+    with socket.socket() as s:
+        s.settimeout(1)
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+def fleet_care(api, device, port):
+    base = f"/devices/{device['id']}"
+
+    def state():
+        _, data = api.call("/devices")
+        for d in data["devices"]:
+            for service in d.get("services") or []:
+                if d["id"] == device["id"] and service["id"] == "app":
+                    return service["apps"][0]["state"]
+
+    wait("registered app reported", lambda: state() == "stopped")
+    params = {"service": "app", "target": "demo-app"}
+    status, body = api.call(base + "/actions", {"action_type": "service_start", "params": params})
+    check(status in (200, 202), f"start app accepted ({status} {body})")
+    wait("app is listening", lambda: listening(port), 60)
+    wait("app reported running", lambda: state() == "running", 60)
+    check(True, "registered app started through Orbit")
+    check(api.call(base + "/watches", {**params, "enabled": True}, method="PUT")[0] == 204, "app is kept running")
+    _, procs = api.call(base + "/processes")
+    check(procs.get("processes"), "process list from the device")
+    urllib.request.urlopen(f"http://127.0.0.1:{port}/quit", timeout=5).read()
+    wait("app gone", lambda: not listening(port), 10)
+    wait("app restarted on its own", lambda: listening(port), 90)
+    check(True, "stopped app was restored automatically")
+    wait("app reported running again", lambda: state() == "running", 60)
+    status, body = api.call(base + "/actions", {"action_type": "service_stop", "params": params, "confirm": True})
+    check(status in (200, 202), f"stop app accepted ({status} {body})")
+    wait("app stopped", lambda: not listening(port), 60)
+    wait("watch removed", lambda: api.call(base + "/watches")[1]["watches"] == [], 10)
+    check(True, "stopping by hand ends keep-running")
+    _, logs = api.call(base + "/agent-logs")
+    check(any("connected to control plane" in line for line in logs.get("lines", [])), "agent log readable")
+    status, labelled = api.call(base + "/labels", {"group": "Lab", "tags": ["GPU", "gpu", " x "]}, method="PUT")
+    check(status == 200 and labelled["device"]["group"] == "Lab" and labelled["device"]["tags"] == ["gpu", "x"], "group and tags saved")
+    status, diag = api.call("/diagnostics")
+    check(status == 200 and isinstance(diag["issues"], list), "diagnostics answer")
+
+
 def scenario(api, work, run_agent):
     status, body = api.call("/enrollment-tokens", {"label": "e2e"})
     check(status == 201, "enrollment token created")
@@ -219,9 +288,10 @@ def scenario(api, work, run_agent):
     subprocess.run(
         [str(work / ("agent" + EXE)), "enroll", "--server", api.base, "--token", body["token"],
          "--name", "E2E", "--config", str(config), "--file-roots", str(shared), "--allow-file-write",
-         "--allow-terminal", "--allow-tunnels"],
+         "--allow-terminal", "--allow-tunnels", "--allow-service-control"],
         check=True,
     )
+    port = register_demo_app(work, config)
     run_agent(config)
 
     def online():
@@ -240,6 +310,7 @@ def scenario(api, work, run_agent):
     status, action = api.call(f"/devices/{device['id']}/actions", {"action_type": "ping_agent"})
     check(status in (200, 202), f"ping action ({status})")
     remote_access(api, device, shared)
+    fleet_care(api, device, port)
     return device
 
 

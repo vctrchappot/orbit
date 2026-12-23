@@ -59,6 +59,7 @@ type Service struct {
 	ControlNote string        `json:"control_note,omitempty"`
 	Models      []OllamaModel `json:"models,omitempty"`
 	Containers  []Container   `json:"containers,omitempty"`
+	Apps        []AppState    `json:"apps,omitempty"`
 	CheckedAt   time.Time     `json:"checked_at"`
 }
 
@@ -86,6 +87,7 @@ type Params struct {
 
 type Prober struct {
 	allowControl bool
+	apps         []App
 	ttl          time.Duration
 	ollamaAddr   string
 	sshAddr      string
@@ -110,6 +112,9 @@ func NewProber(allowControl bool) *Prober {
 
 func (p *Prober) ControlEnabled() bool { return p.allowControl }
 
+// SetApps supplies the locally registered applications.
+func (p *Prober) SetApps(apps []App) { p.apps = apps }
+
 // Snapshot returns cached probe results, refreshing them when older than the
 // TTL or when force is set.
 func (p *Prober) Snapshot(ctx context.Context, force bool) []Service {
@@ -124,6 +129,9 @@ func (p *Prober) Snapshot(ctx context.Context, force bool) []Service {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	probes := []func(context.Context) Service{p.probeOllama, p.probeDocker, p.probeSSH, p.probeSunshine}
+	if len(p.apps) > 0 {
+		probes = append(probes, p.probeApps)
+	}
 	results := make([]Service, len(probes))
 	var wg sync.WaitGroup
 	for i, fn := range probes {
@@ -170,6 +178,15 @@ func ValidateParams(actionType string, p Params) error {
 			if !containerIDRe.MatchString(p.Target) {
 				return errors.New("docker actions require a container ID (12–64 lowercase hex characters)")
 			}
+		case "app":
+			if !appIDRe.MatchString(p.Target) {
+				return errors.New("application actions require a registered application id")
+			}
+		case "process":
+			pid, name, ok := strings.Cut(p.Target, ":")
+			if actionType != ActionStop || !ok || name == "" || len(name) > 200 || pid == "" || strings.Trim(pid, "0123456789") != "" {
+				return errors.New("processes can only be stopped, given as pid:name")
+			}
 		default:
 			return fmt.Errorf("service %q does not support lifecycle control", p.Service)
 		}
@@ -208,6 +225,10 @@ func (p *Prober) Execute(ctx context.Context, actionType string, params Params) 
 			return p.ollamaUnload(ctx, params.Target)
 		}
 		return p.ollamaLifecycle(ctx, actionType)
+	case "app":
+		return p.appLifecycle(ctx, actionType, params.Target)
+	case "process":
+		return stopProcess(ctx, params.Target)
 	case "docker":
 		return p.dockerLifecycle(ctx, actionType, params.Target)
 	}

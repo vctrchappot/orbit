@@ -271,3 +271,30 @@ func TestParseBrewServiceRunning(t *testing.T) {
 		}
 	}
 }
+
+func TestArgumentsKeepOtherInstancesSafe(t *testing.T) {
+	app := App{Path: "/usr/bin/python3", Args: []string{"/srv/server.py"}}
+	mine := Process{path: "/usr/bin/python3", args: []string{"/usr/bin/python3", "/srv/server.py"}}
+	other := Process{path: "/usr/bin/python3", args: []string{"/usr/bin/python3", "/home/me/notebook.py"}}
+	if !mine.matches(app) || other.matches(app) {
+		t.Fatal("arguments must decide which process belongs to the entry")
+	}
+	bundle := App{Path: "/Applications/T3 Code.app"}
+	if !(Process{path: "/Applications/T3 Code.app/Contents/MacOS/T3 Code"}).matches(bundle) {
+		t.Fatal("bundle process not matched")
+	}
+}
+
+func TestProcessTargetsAreStrict(t *testing.T) {
+	if err := ValidateParams(ActionStop, Params{Service: "process", Target: "123:node"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []Params{{Service: "process", Target: "node"}, {Service: "process", Target: "1;rm:x"}, {Service: "app", Target: "../x"}} {
+		if ValidateParams(ActionStop, bad) == nil {
+			t.Errorf("accepted %+v", bad)
+		}
+	}
+	if ValidateParams(ActionStart, Params{Service: "process", Target: "123:node"}) == nil {
+		t.Error("a process cannot be started by id")
+	}
+}

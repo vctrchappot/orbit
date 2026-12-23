@@ -54,6 +54,7 @@ type Snapshot struct {
 	MACAddresses     []string     `json:"mac_addresses,omitempty"`
 	Interfaces       []Interface  `json:"interfaces,omitempty"`
 	WakeMAC          string       `json:"wake_mac,omitempty"`
+	UserIdleSeconds  *int64       `json:"user_idle_seconds,omitempty"`
 	Capabilities     Capabilities `json:"capabilities"`
 
 	// batteryKnownAbsent is set by platform collectors that can positively detect
@@ -78,6 +79,7 @@ func Collect(ctx context.Context, agentVersion string, caps Capabilities) Snapsh
 		Capabilities: caps,
 	}
 	collectPlatform(ctx, &snap)
+	snap.UserIdleSeconds = userIdle(ctx)
 	return snap
 }
 

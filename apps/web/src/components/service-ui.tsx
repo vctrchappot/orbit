@@ -6,11 +6,14 @@ import {
   ApiError,
   formatBytes,
   formatRelativeTime,
+  type AppState,
   type Container,
   type Device,
   type ServiceActionParams,
   type ServiceActionType,
+  type ServiceId,
   type ServiceInfo,
+  type Watch,
 } from "@compute-hub/api-client";
 import { Badge, Button, Card, cn } from "@compute-hub/ui";
 import { api } from "@/lib/api";
@@ -89,6 +92,29 @@ export function useServiceActions(device: Device) {
 
   const isPending = useCallback((key: string) => Object.values(pending).some((p) => p.key === key), [pending]);
 
+  const [watches, setWatches] = useState<Watch[]>([]);
+  const loadWatches = useCallback(async () => {
+    try {
+      setWatches((await api.listWatches(device.id)).watches);
+    } catch {
+      setWatches([]);
+    }
+  }, [device.id]);
+  // Stopping by hand ends "keep running", so re-read after actions too.
+  useEffect(() => {
+    void loadWatches();
+  }, [loadWatches, recentActions]);
+
+  const watched = (service: ServiceId, target = "") => watches.some((w) => w.service === service && w.target === target);
+  const setWatch = async (service: ServiceId, target: string, on: boolean) => {
+    try {
+      await api.setWatch(device.id, service, target, on);
+    } catch (err) {
+      toast(err instanceof ApiError ? err.message : "Could not save", "error");
+    }
+    await loadWatches();
+  };
+
   const modal = (
     <ConfirmModal
       open={confirm !== null}
@@ -101,7 +127,7 @@ export function useServiceActions(device: Device) {
     />
   );
 
-  return { request, isPending, canOperate, online, modal };
+  return { request, isPending, canOperate, online, modal, watched, setWatch };
 }
 
 type Actions = ReturnType<typeof useServiceActions>;
@@ -150,7 +176,7 @@ function ContainerRow({ device, c, actions, controllable }: { device: Device; c:
   const key = (op: string) => `docker:${c.id}:${op}`;
   const params: ServiceActionParams = { service: "docker", target: c.id };
   return (
-    <li className="flex items-center gap-3 py-2 text-xs">
+    <li className="flex flex-wrap items-center gap-x-3 gap-y-1.5 py-2 text-xs">
       <span
         aria-hidden
         className={cn("h-1.5 w-1.5 shrink-0 rounded-full", running ? "bg-success" : c.state === "restarting" ? "bg-warning" : "bg-subtle-foreground/50")}
@@ -161,6 +187,7 @@ function ContainerRow({ device, c, actions, controllable }: { device: Device; c:
           <span className="font-mono">{c.image}</span> · {c.status}
         </p>
       </div>
+      {controllable && <KeepRunning actions={actions} service="docker" target={c.id} name={c.name} />}
       {controllable && (
         <div className="flex shrink-0 items-center gap-1">
           {!running && (
@@ -235,6 +262,71 @@ function ContainerRow({ device, c, actions, controllable }: { device: Device; c:
             </>
           )}
         </div>
+      )}
+    </li>
+  );
+}
+
+function KeepRunning({ actions, service, target, name }: { actions: Actions; service: ServiceId; target: string; name: string }) {
+  return (
+    <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-[11px] text-muted-foreground" title={`Restart ${name} when it stops`}>
+      <input
+        type="checkbox"
+        checked={actions.watched(service, target)}
+        disabled={!actions.canOperate}
+        onChange={(e) => void actions.setWatch(service, target, e.target.checked)}
+      />
+      Keep running
+    </label>
+  );
+}
+
+function AppRow({ device, a, actions, controllable }: { device: Device; a: AppState; actions: Actions; controllable: boolean }) {
+  const running = a.state === "running";
+  const blocked = blockedReason(actions, device);
+  const run = (op: "start" | "stop" | "restart") => {
+    const label = `${op[0].toUpperCase()}${op.slice(1)} ${a.name}`;
+    actions.request({
+      type: `service_${op}` as ServiceActionType,
+      params: { service: "app", target: a.id },
+      key: `app:${a.id}:${op}`,
+      label,
+      needsConfirm: op !== "start",
+      title: `${label}?`,
+      description: `${a.name} on ${device.name} will ${op}. Unsaved work in it may be lost.`,
+      confirmLabel: label,
+    });
+  };
+  const button = (op: "start" | "stop" | "restart", icon: React.ReactNode) => (
+    <ControlButton
+      icon={icon}
+      label={`${op[0].toUpperCase()}${op.slice(1)} ${a.name}`}
+      danger={op === "stop"}
+      pending={actions.isPending(`app:${a.id}:${op}`)}
+      blocked={blocked}
+      onClick={() => run(op)}
+    />
+  );
+  return (
+    <li className="flex flex-wrap items-center gap-x-3 gap-y-1.5 py-2 text-xs">
+      <span aria-hidden className={cn("h-1.5 w-1.5 shrink-0 rounded-full", running ? "bg-success" : "bg-subtle-foreground/50")} />
+      <div className="min-w-0 flex-1">
+        <p className="truncate font-medium text-foreground">{a.name}</p>
+        <p className="text-[11px] text-muted-foreground">
+          {SERVICE_STATUS[a.state]?.label ?? a.state}
+          {a.port ? ` · port ${a.port}` : ""}
+          {a.kind === "unit" ? " · system service" : ""}
+        </p>
+      </div>
+      {controllable && (
+        <>
+          <KeepRunning actions={actions} service="app" target={a.id} name={a.name} />
+          <div className="flex shrink-0 items-center gap-1">
+            {a.state === "stopped" && button("start", <CirclePlay className="h-3.5 w-3.5" />)}
+            {running && button("restart", <RotateCw className="h-3.5 w-3.5" />)}
+            {running && button("stop", <CircleStop className="h-3.5 w-3.5" />)}
+          </div>
+        </>
       )}
     </li>
   );
@@ -331,6 +423,14 @@ export function ServiceCard({ device, service, actions }: { device: Device; serv
         </ul>
       )}
 
+      {service.id === "app" && (
+        <ul className="mx-4 mb-3 divide-y divide-border rounded-lg border border-border px-3">
+          {(service.apps ?? []).map((a) => (
+            <AppRow key={a.id} device={device} a={a} actions={actions} controllable={controls.length > 0} />
+          ))}
+        </ul>
+      )}
+
       {service.id === "docker" && service.status === "running" && (
         <div className="mx-4 mb-3">
           {containers.length === 0 ? (
@@ -368,6 +468,7 @@ export function ServiceCard({ device, service, actions }: { device: Device; serv
         </p>
         {service.id === "ollama" && (
           <div className="flex shrink-0 items-center gap-1">
+            {controls.includes("start") && <KeepRunning actions={actions} service="ollama" target="" name="Ollama" />}
             {controls.includes("start") && service.status !== "running" && (
               <ControlButton
                 icon={<CirclePlay className="h-3.5 w-3.5" />}

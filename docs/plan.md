@@ -28,6 +28,6 @@ protocol additions stay backward compatible with agent 0.5.0.
 - [x] 1. CI/releases, network detection, wake diagnostics, agent reliability
 - [x] 2. Streams: terminal, tunnels, file transfer, VNC/RDP
 - [x] 3. Fleet updates (server + agents), offline queue, progress, rollback
-- [ ] 4. Groups/tags, readiness, processes/services, monitoring/logs
+- [x] 4. Groups/tags, readiness, processes/services, monitoring/logs
 - [ ] 5. On-demand sessions, automations
 - [ ] 6. CLI, API docs, backup/recovery, migration guide, release

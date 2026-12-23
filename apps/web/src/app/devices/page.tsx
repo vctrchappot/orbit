@@ -19,6 +19,7 @@ export default function DevicesPage() {
   const [filter, setFilter] = useState<Filter>("all");
   const [enrollOpen, setEnrollOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
+  const [label, setLabel] = useState("");
 
   const canEdit = user?.role === "admin" || user?.role === "operator";
   const isAdmin = user?.role === "admin";
@@ -42,6 +43,8 @@ export default function DevicesPage() {
     [devices]
   );
 
+  const labels = useMemo(() => [...new Set(devices.flatMap((d) => [d.group, ...(d.tags ?? [])]).filter(Boolean))].sort(), [devices]);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return sortDevices(devices).filter((d) => {
@@ -49,13 +52,14 @@ export default function DevicesPage() {
       if (filter === "offline" && d.status === "online") return false;
       if (filter === "enrolled" && !d.agent_enrolled) return false;
       if (filter === "demo" && !d.is_demo) return false;
+      if (label && d.group !== label && !d.tags?.includes(label)) return false;
       if (!q) return true;
-      return [d.name, d.hostname, d.cpu_model, d.gpu_model, d.os, d.os_version, d.mac_address, tailnetAddress(d), lanAddress(d)]
+      return [d.name, d.hostname, d.cpu_model, d.gpu_model, d.os, d.os_version, d.mac_address, tailnetAddress(d), lanAddress(d), d.group, ...(d.tags ?? [])]
         .join(" ")
         .toLowerCase()
         .includes(q);
     });
-  }, [devices, query, filter]);
+  }, [devices, query, filter, label]);
 
   const filterOptions = (["all", "online", "offline", "enrolled", "demo"] as Filter[])
     .filter((f) => f !== "demo" || counts.demo > 0)
@@ -111,6 +115,22 @@ export default function DevicesPage() {
         <SegmentedControl label="Filter devices" value={filter} onChange={setFilter} options={filterOptions} />
       </div>
 
+      {labels.length > 0 && (
+        <div role="group" aria-label="Filter by group or tag" className="-mt-2 flex gap-1.5 overflow-x-auto">
+          {labels.map((l) => (
+            <button
+              key={l}
+              type="button"
+              aria-pressed={label === l}
+              onClick={() => setLabel(label === l ? "" : l)}
+              className={`h-7 shrink-0 rounded-full border px-3 text-xs ${label === l ? "border-foreground bg-foreground text-background" : "border-border text-muted-foreground hover:text-foreground"}`}
+            >
+              {l}
+            </button>
+          ))}
+        </div>
+      )}
+
       {filtered.length === 0 ? (
         <EmptyState
           icon={<Laptop />}
@@ -128,6 +148,7 @@ export default function DevicesPage() {
                 onClick={() => {
                   setQuery("");
                   setFilter("all");
+                  setLabel("");
                 }}
               >
                 Clear filters

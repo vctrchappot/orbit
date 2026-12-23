@@ -57,7 +57,37 @@ export interface Gpu {
   source: "ioreg" | "nvidia-smi" | "sysfs" | "registry" | string;
 }
 
-export type ServiceId = "ollama" | "docker" | "sshd" | "sunshine";
+export type ServiceId = "ollama" | "docker" | "sshd" | "sunshine" | "app" | "process";
+
+/** A program or system service the device's owner registered on the device. */
+export interface AppState {
+  id: string;
+  name: string;
+  kind: "app" | "unit";
+  state: ServiceStatus;
+  port?: number;
+}
+
+export interface Watch {
+  service: ServiceId;
+  target: string;
+  attempts: number;
+}
+
+export interface ProcessInfo {
+  pid: number;
+  name: string;
+  own: boolean;
+  memory_bytes?: number;
+  cpu_percent?: number;
+}
+
+export interface Issue {
+  severity: "error" | "warning" | "info";
+  device_id?: string;
+  title: string;
+  detail: string;
+}
 export type ServiceStatus = "running" | "stopped" | "not_installed" | "unknown";
 export type ServiceControl = "start" | "stop" | "restart" | "unload_model";
 
@@ -89,6 +119,7 @@ export interface ServiceInfo {
   models?: OllamaModel[];
   containers?: Container[];
   checked_at?: string;
+  apps?: AppState[];
 }
 
 export type ServiceActionType = "service_start" | "service_stop" | "service_restart" | "model_unload";
@@ -126,6 +157,7 @@ export interface MetricHistoryResponse {
 }
 
 export interface DeviceMetrics {
+  user_idle_seconds?: number;
   agent_version?: string;
   hostname?: string;
   os?: string;
@@ -183,6 +215,8 @@ export interface WakeCheck {
 }
 
 export interface Device {
+  group: string;
+  tags: string[];
   detected_lan_ip?: string;
   detected_tailscale_ip?: string;
   id: string;
@@ -746,6 +780,37 @@ export class ComputeHubClient {
       method: "POST",
       body: JSON.stringify({ password, kind }),
     });
+  }
+
+  // Fleet care
+  setDeviceLabels(id: string, group: string, tags: string[]) {
+    return this.request<{ device: Device }>(`/api/v1/devices/${encodeURIComponent(id)}/labels`, {
+      method: "PUT",
+      body: JSON.stringify({ group, tags }),
+    });
+  }
+
+  listWatches(id: string) {
+    return this.request<{ watches: Watch[] }>(`/api/v1/devices/${encodeURIComponent(id)}/watches`);
+  }
+
+  setWatch(id: string, service: ServiceId, target: string, enabled: boolean) {
+    return this.request<void>(`/api/v1/devices/${encodeURIComponent(id)}/watches`, {
+      method: "PUT",
+      body: JSON.stringify({ service, target, enabled }),
+    });
+  }
+
+  listProcesses(id: string) {
+    return this.request<{ processes?: ProcessInfo[]; error?: string }>(`/api/v1/devices/${encodeURIComponent(id)}/processes`);
+  }
+
+  getAgentLogs(id: string) {
+    return this.request<{ lines?: string[]; error?: string }>(`/api/v1/devices/${encodeURIComponent(id)}/agent-logs`);
+  }
+
+  getDiagnostics() {
+    return this.request<{ issues: Issue[] }>("/api/v1/diagnostics");
   }
 
   // Fleet updates (admin, browser session only)

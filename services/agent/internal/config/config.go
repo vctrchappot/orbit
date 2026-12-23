@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/vctr/compute-hub/services/agent/internal/services"
 )
 
 type Config struct {
@@ -25,6 +27,8 @@ type Config struct {
 	// AllowSelfUpdate permits installing releases signed with UpdatePublicKey.
 	AllowSelfUpdate bool   `json:"allow_self_update"`
 	UpdatePublicKey string `json:"update_public_key,omitempty"`
+	// Apps are programs and services that may be started and stopped by id.
+	Apps []services.App `json:"apps,omitempty"`
 }
 
 // DefaultPath is ~/.config/compute-hub/agent.json on macOS/Linux and

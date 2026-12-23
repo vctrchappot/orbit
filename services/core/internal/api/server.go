@@ -97,6 +97,7 @@ func (s *Server) Handler() http.Handler {
 func (s *Server) routes() {
 	s.registerRemoteRoutes()
 	s.registerUpdateRoutes()
+	s.registerFleetRoutes()
 
 	// Health
 	s.mux.HandleFunc("GET /healthz", s.handleHealthz)
@@ -969,6 +970,9 @@ func (s *Server) handleDeviceAction(w http.ResponseWriter, r *http.Request) {
 		}
 		params, _ = json.Marshal(p)
 		auditDetails = map[string]any{"service": p.Service, "target": p.Target, "target_label": label}
+		if def.ID == "service_stop" {
+			_ = s.store.SetWatch(r.Context(), dev.ID, p.Service, p.Target, false)
+		}
 	} else if req.Params != nil {
 		writeError(w, http.StatusBadRequest, "invalid_params", "This action takes no params")
 		return
@@ -1392,6 +1396,10 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 			}
 			s.hub.Broadcast("device.updated", updated)
 			s.dispatchQueuedUpdate(r.Context(), updated)
+			s.restoreWatched(r.Context(), updated)
+
+		case "info_response":
+			s.hub.ResolveInfo(dev.ID, env.ID, env.Payload)
 
 		case "action_progress":
 			var p struct {

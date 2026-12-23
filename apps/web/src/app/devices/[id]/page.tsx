@@ -64,6 +64,8 @@ import { ACTION_ICONS, actionStatusLabel, describeAction, actionTone, wakeStatus
 import { WOL_META, absoluteTime, diskPercent, lanAddress, memPercent, osLabel, pendingWake, platformLine, tailnetAddress } from "@/lib/device";
 import { RemotePanel } from "@/components/remote-panel";
 import { WakeReadiness } from "@/components/wake-readiness";
+import { DeviceInsights } from "@/components/device-insights";
+import { DeviceLabels } from "@/components/device-labels";
 
 
 type HistoryTab = "wake" | "actions" | "audit";
@@ -553,6 +555,12 @@ export default function DeviceDetailPage() {
                   </Badge>
                 )}
               </div>
+              {d.services.length > 0 && !d.services.some((x) => x.id === "app") && (
+                <p className="text-xs text-muted-foreground">
+                  To start and watch your own programs, register them on the device:{" "}
+                  <code className="rounded bg-muted px-1 py-0.5 break-all">compute-hub-agent app add --name &quot;T3 Code&quot; --path …</code>
+                </p>
+              )}
               {d.services.length > 0 ? (
                 <DeviceServices device={d} />
               ) : (
@@ -563,6 +571,7 @@ export default function DeviceDetailPage() {
               )}
             </section>
           )}
+          {d.agent_enrolled && <DeviceInsights device={d} />}
 
           </>
         )}
@@ -730,6 +739,7 @@ export default function DeviceDetailPage() {
               <DataRow label="Wake MAC" mono>{d.mac_address || "—"}</DataRow>
             </dl>
           </Card>
+          <DeviceLabels key={d.id} device={d} onSaved={() => load()} />
           {isAdmin && (
             <Card className="border-danger/20">
               <CardHeader title="Danger zone" description="These take effect immediately." />
