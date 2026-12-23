@@ -125,3 +125,16 @@ type pendingStream struct {
 	deviceID string
 	ch       chan *Stream
 }
+
+// ActiveStreams counts open terminals, screen views and transfers of a device.
+func (h *Hub) ActiveStreams(deviceID string) int {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	n := 0
+	for _, s := range h.streams {
+		if s.DeviceID == deviceID {
+			n++
+		}
+	}
+	return n
+}

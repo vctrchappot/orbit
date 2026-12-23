@@ -414,6 +414,24 @@ type WorkflowStep struct {
 	TimeoutSeconds int    `json:"timeout_seconds,omitempty"`
 	DelaySeconds   int    `json:"delay_seconds,omitempty"`
 	Message        string `json:"message,omitempty"`
+	IdleMinutes    int    `json:"idle_minutes,omitempty"`
+}
+
+// Trigger starts a workflow on its own: at a time of day or on a device event.
+type Trigger struct {
+	Type     string `json:"type"`           // "daily" | "device_online" | "device_offline" | "service_stopped"
+	Time     string `json:"time,omitempty"` // "HH:MM", server local time
+	DeviceID string `json:"device_id,omitempty"`
+	Service  string `json:"service,omitempty"`
+	Target   string `json:"target,omitempty"`
+}
+
+// Conditions narrow when a trigger may start the workflow. Manual runs ignore them.
+type Conditions struct {
+	Days         []int  `json:"days,omitempty"` // 0 = Sunday
+	From         string `json:"from,omitempty"` // "HH:MM", window may cross midnight
+	To           string `json:"to,omitempty"`
+	DeviceOnline string `json:"device_online,omitempty"`
 }
 
 type Workflow struct {
@@ -424,6 +442,8 @@ type Workflow struct {
 	Steps                   []WorkflowStep `json:"steps"`
 	ScheduleKind            string         `json:"schedule_kind"` // "manual" | "interval"
 	ScheduleIntervalMinutes *int           `json:"schedule_interval_minutes,omitempty"`
+	Trigger                 *Trigger       `json:"trigger,omitempty"`
+	Conditions              *Conditions    `json:"conditions,omitempty"`
 	NextRunAt               *time.Time     `json:"next_run_at,omitempty"`
 	LastRunAt               *time.Time     `json:"last_run_at,omitempty"`
 	RequiresConfirm         bool           `json:"requires_confirm"`

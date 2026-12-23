@@ -342,3 +342,32 @@ func (s *Store) CompleteAgentAction(ctx context.Context, deviceID, id, status, m
 	}
 	return s.GetDeviceAction(ctx, id)
 }
+
+// ServiceState says whether a service, container or app runs, and whether that is
+// known at all.
+func ServiceState(dev model.Device, service, target string) (running, known bool) {
+	svc, ok := FindService(dev, service)
+	if !ok {
+		return false, false
+	}
+	switch service {
+	case "docker":
+		if svc.Status != "running" {
+			return false, false // the engine is down; starting a container cannot work
+		}
+		for _, c := range svc.Containers {
+			if c.ID == target {
+				return c.State == "running", true
+			}
+		}
+		return false, false
+	case "app":
+		for _, a := range svc.Apps {
+			if a.ID == target {
+				return a.State == "running", a.State == "running" || a.State == "stopped"
+			}
+		}
+		return false, false
+	}
+	return svc.Status == "running", svc.Status == "running" || svc.Status == "stopped"
+}

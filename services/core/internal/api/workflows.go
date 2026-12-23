@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -27,6 +28,8 @@ func (s *Server) handleListWorkflows(w http.ResponseWriter, r *http.Request) {
 		"workflows":   items,
 		"templates":   workflows.Templates(devs),
 		"webhook_set": s.cfg.NotifyWebhookURL != "",
+		// Daily triggers and time windows use the server's clock.
+		"server_timezone": time.Now().Format("MST"),
 	})
 }
 
@@ -39,6 +42,9 @@ func (s *Server) handleCreateWorkflow(w http.ResponseWriter, r *http.Request) {
 		Steps                   []model.WorkflowStep `json:"steps"`
 		ScheduleKind            string               `json:"schedule_kind"`
 		ScheduleIntervalMinutes *int                 `json:"schedule_interval_minutes"`
+		Trigger                 *model.Trigger       `json:"trigger"`
+		Conditions              *model.Conditions    `json:"conditions"`
+		Confirm                 bool                 `json:"confirm"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_body", "Invalid JSON payload")
@@ -54,7 +60,7 @@ func (s *Server) handleCreateWorkflow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Verify referenced devices exist and are not demo records.
-	for _, stp := range req.Steps {
+	for _, stp := range withAutomationDevices(req.Steps, req.Trigger, req.Conditions) {
 		if stp.DeviceID != "" {
 			dev, err := s.store.GetDevice(r.Context(), stp.DeviceID)
 			if errors.Is(err, store.ErrNotFound) {
@@ -77,8 +83,8 @@ func (s *Server) handleCreateWorkflow(w http.ResponseWriter, r *http.Request) {
 	if schedKind == "" {
 		schedKind = "manual"
 	}
-	if err := workflows.ValidateSchedule(schedKind, req.ScheduleIntervalMinutes, reqConfirm); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_schedule", err.Error())
+	if code, err := checkAutomation(schedKind, req.ScheduleIntervalMinutes, req.Steps, req.Trigger, req.Conditions, reqConfirm, req.Confirm); err != nil {
+		writeError(w, http.StatusBadRequest, code, err.Error())
 		return
 	}
 
@@ -101,6 +107,8 @@ func (s *Server) handleCreateWorkflow(w http.ResponseWriter, r *http.Request) {
 		ScheduleIntervalMinutes: req.ScheduleIntervalMinutes,
 		NextRunAt:               nextRun,
 		CreatedByUserID:         &u.ID,
+		Trigger:                 req.Trigger,
+		Conditions:              req.Conditions,
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to create workflow")
@@ -143,10 +151,39 @@ func (s *Server) handleUpdateWorkflow(w http.ResponseWriter, r *http.Request) {
 		Steps                   *[]model.WorkflowStep `json:"steps"`
 		ScheduleKind            *string               `json:"schedule_kind"`
 		ScheduleIntervalMinutes *int                  `json:"schedule_interval_minutes"`
+		// Absent keeps the value, null removes it.
+		Trigger    json.RawMessage `json:"trigger"`
+		Conditions json.RawMessage `json:"conditions"`
+		Confirm    bool            `json:"confirm"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_body", "Invalid JSON payload")
 		return
+	}
+
+	nextTrigger, nextConditions := cur.Trigger, cur.Conditions
+	if req.Trigger != nil {
+		nextTrigger = nil
+		if err := json.Unmarshal(req.Trigger, &nextTrigger); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_trigger", "Invalid trigger")
+			return
+		}
+	}
+	if req.Conditions != nil {
+		nextConditions = nil
+		if err := json.Unmarshal(req.Conditions, &nextConditions); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_trigger", "Invalid conditions")
+			return
+		}
+	}
+	for _, stp := range withAutomationDevices(nil, nextTrigger, nextConditions) {
+		if req.Trigger == nil && req.Conditions == nil {
+			break
+		}
+		if dev, err := s.store.GetDevice(r.Context(), stp.DeviceID); err != nil || dev.IsDemo {
+			writeError(w, http.StatusBadRequest, "device_not_found", "Trigger device not found or a demo device")
+			return
+		}
 	}
 
 	nextSteps := cur.Steps
@@ -184,8 +221,10 @@ func (s *Server) handleUpdateWorkflow(w http.ResponseWriter, r *http.Request) {
 	if req.ScheduleIntervalMinutes != nil {
 		nextInterval = req.ScheduleIntervalMinutes
 	}
-	if err := workflows.ValidateSchedule(nextKind, nextInterval, reqConfirm); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_schedule", err.Error())
+	// Pausing and renaming an armed automation needs no new confirmation.
+	confirmed := req.Confirm || (req.Steps == nil && req.Trigger == nil && req.ScheduleKind == nil && req.ScheduleIntervalMinutes == nil)
+	if code, err := checkAutomation(nextKind, nextInterval, nextSteps, nextTrigger, nextConditions, reqConfirm, confirmed); err != nil {
+		writeError(w, http.StatusBadRequest, code, err.Error())
 		return
 	}
 	nextEnabled := cur.Enabled
@@ -200,6 +239,9 @@ func (s *Server) handleUpdateWorkflow(w http.ResponseWriter, r *http.Request) {
 		Steps:                   req.Steps,
 		ScheduleKind:            req.ScheduleKind,
 		ScheduleIntervalMinutes: req.ScheduleIntervalMinutes,
+		SetAutomation:           true,
+		Trigger:                 nextTrigger,
+		Conditions:              nextConditions,
 	}
 	if nextEnabled && nextKind == "interval" && nextInterval != nil {
 		t := time.Now().UTC().Add(time.Duration(*nextInterval) * time.Minute)
@@ -394,4 +436,38 @@ func (s *Server) handleCancelJob(w http.ResponseWriter, r *http.Request) {
 		UserAgent:    r.UserAgent(),
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"job": cancelled})
+}
+
+// withAutomationDevices adds the devices a trigger refers to, so the same
+// existence and demo checks cover them.
+func withAutomationDevices(steps []model.WorkflowStep, tr *model.Trigger, c *model.Conditions) []model.WorkflowStep {
+	out := append([]model.WorkflowStep{}, steps...)
+	if tr != nil && tr.DeviceID != "" {
+		out = append(out, model.WorkflowStep{DeviceID: tr.DeviceID})
+	}
+	if c != nil && c.DeviceOnline != "" {
+		out = append(out, model.WorkflowStep{DeviceID: c.DeviceOnline})
+	}
+	return out
+}
+
+func checkAutomation(kind string, interval *int, steps []model.WorkflowStep, tr *model.Trigger, c *model.Conditions, needsConfirm, confirmed bool) (string, error) {
+	unattended := workflows.UnattendedAllowed(steps)
+	if err := workflows.ValidateSchedule(kind, interval, !unattended); err != nil {
+		return "invalid_schedule", err
+	}
+	if err := workflows.ValidateTrigger(tr, c); err != nil {
+		return "invalid_trigger", err
+	}
+	automatic := tr != nil || kind == "interval"
+	if tr != nil && kind == "interval" {
+		return "invalid_trigger", errors.New("choose either an interval or a trigger")
+	}
+	if tr != nil && !unattended {
+		return "invalid_trigger", errors.New("automations cannot contain steps that need confirmation on each run")
+	}
+	if automatic && needsConfirm && !confirmed {
+		return "confirmation_required", errors.New("this puts a device to sleep on its own: send confirm: true")
+	}
+	return "", nil
 }

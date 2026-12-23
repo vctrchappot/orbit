@@ -279,6 +279,35 @@ def fleet_care(api, device, port):
     check(status == 200 and isinstance(diag["issues"], list), "diagnostics answer")
 
 
+def session(api, device, port):
+    """An on-demand session plus an automation that reacts to the program stopping."""
+    dev, app = device["id"], {"service": "app", "target": "demo-app"}
+    status, body = api.call("/workflows", {"name": "Dev session", "steps": [
+        {"type": "wake_device", "device_id": dev},
+        {"type": "wait_for_online", "device_id": dev},
+        {"type": "service_action", "device_id": dev, "action_type": "service_start", **app},
+        {"type": "wait_for_service", "device_id": dev, **app},
+    ]})
+    check(status == 201, f"session saved ({status} {body})")
+    session_id = body["workflow"]["id"]
+    status, body = api.call("/workflows", {"name": "On stop", "trigger": {"type": "service_stopped", "device_id": dev, **app},
+                                           "steps": [{"type": "notify", "message": "stopped"}]})
+    check(status == 201, f"automation saved ({status} {body})")
+    automation_id = body["workflow"]["id"]
+
+    def job(workflow_id):
+        jobs = api.call(f"/jobs?workflow_id={workflow_id}")[1]["jobs"]
+        return jobs[0] if jobs and jobs[0]["status"] in ("succeeded", "failed") else None
+
+    check(api.call(f"/workflows/{session_id}/run", {})[0] == 202, "session started")
+    done = wait("session finished", lambda: job(session_id), 180)
+    check(done["status"] == "succeeded" and listening(port), f"session started the app and saw it run ({done.get('error_message')})")
+    time.sleep(7)  # one heartbeat with the app running
+    urllib.request.urlopen(f"http://127.0.0.1:{port}/quit", timeout=5).read()
+    done = wait("automation ran", lambda: job(automation_id), 90)
+    check(done["status"] == "succeeded", "stopping the program started the automation")
+
+
 def scenario(api, work, run_agent):
     status, body = api.call("/enrollment-tokens", {"label": "e2e"})
     check(status == 201, "enrollment token created")
@@ -311,6 +340,7 @@ def scenario(api, work, run_agent):
     check(status in (200, 202), f"ping action ({status})")
     remote_access(api, device, shared)
     fleet_care(api, device, port)
+    session(api, device, port)
     return device
 
 

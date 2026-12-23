@@ -69,6 +69,26 @@ func ValidateSteps(steps []model.WorkflowStep) error {
 			}); err != nil {
 				return fmt.Errorf("step %d (service_action): %w", i+1, err)
 			}
+		case "wait_for_service":
+			if strings.TrimSpace(s.DeviceID) == "" {
+				return fmt.Errorf("step %d (wait_for_service): device_id is required", i+1)
+			}
+			if err := actions.ValidateServiceParams("service_start", actions.ServiceParams{Service: s.Service, Target: s.Target}); err != nil {
+				return fmt.Errorf("step %d (wait_for_service): %w", i+1, err)
+			}
+			if s.TimeoutSeconds != 0 && (s.TimeoutSeconds < 5 || s.TimeoutSeconds > 900) {
+				return fmt.Errorf("step %d (wait_for_service): timeout_seconds must be between 5 and 900", i+1)
+			}
+		case "sleep_when_idle":
+			if strings.TrimSpace(s.DeviceID) == "" {
+				return fmt.Errorf("step %d (sleep_when_idle): device_id is required", i+1)
+			}
+			if s.IdleMinutes < 1 || s.IdleMinutes > 240 {
+				return fmt.Errorf("step %d (sleep_when_idle): idle_minutes must be between 1 and 240", i+1)
+			}
+			if i != len(steps)-1 {
+				return fmt.Errorf("step %d (sleep_when_idle): must be the last step", i+1)
+			}
 		case "delay":
 			if s.DelaySeconds < 1 || s.DelaySeconds > 300 {
 				return fmt.Errorf("step %d (delay): delay_seconds must be between 1 and 300", i+1)
@@ -89,8 +109,12 @@ func ValidateSteps(steps []model.WorkflowStep) error {
 func AssessRisk(steps []model.WorkflowStep) (requiresConfirm bool, minRole model.Role) {
 	minRole = model.RoleOperator
 	for _, s := range steps {
-		if s.Type == "device_action" || s.Type == "service_action" {
-			if def, ok := actions.Lookup(s.ActionType); ok {
+		actionType := s.ActionType
+		if s.Type == "sleep_when_idle" {
+			actionType = "sleep"
+		}
+		if s.Type == "device_action" || s.Type == "service_action" || s.Type == "sleep_when_idle" {
+			if def, ok := actions.Lookup(actionType); ok {
 				if def.RequiresConfirm {
 					requiresConfirm = true
 				}
@@ -107,12 +131,12 @@ func EnrichWorkflow(wf *model.Workflow) {
 	wf.RequiresConfirm, wf.MinRole = AssessRisk(wf.Steps)
 }
 
-func ValidateSchedule(kind string, intervalMin *int, requiresConfirm bool) error {
+func ValidateSchedule(kind string, intervalMin *int, needsPerson bool) error {
 	switch kind {
 	case "", "manual":
 		return nil
 	case "interval":
-		if requiresConfirm {
+		if needsPerson {
 			return errors.New("scheduled workflows cannot contain destructive or confirmation-gated steps")
 		}
 		if intervalMin == nil || *intervalMin < 5 || *intervalMin > 10080 {
@@ -249,8 +273,32 @@ type Runner struct {
 	wol    wol.Sender
 	logger *slog.Logger
 
-	mu     sync.Mutex
-	active map[string]context.CancelFunc
+	mu      sync.Mutex
+	active  map[string]context.CancelFunc
+	jobs    map[string]string // running job -> workflow
+	offline map[string]*time.Timer
+	running map[string]bool // last seen state of watched services
+	started time.Time
+
+	// RemoteUse counts open terminals, screen views and tunnel connections.
+	RemoteUse func(deviceID string) int
+	// Timings, shortened by tests.
+	IdleUnit     time.Duration
+	SampleEvery  time.Duration
+	Settle       time.Duration
+	OfflineAfter time.Duration
+	servicePoll  time.Duration
+}
+
+func (r *Runner) isRunning(workflowID string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, id := range r.jobs {
+		if id == workflowID {
+			return true
+		}
+	}
+	return false
 }
 
 func NewRunner(cfg config.Config, st *store.Store, h *hub.Hub, aud *audit.Recorder, wolSender wol.Sender, logger *slog.Logger) *Runner {
@@ -262,6 +310,16 @@ func NewRunner(cfg config.Config, st *store.Store, h *hub.Hub, aud *audit.Record
 		wol:    wolSender,
 		logger: logger,
 		active: make(map[string]context.CancelFunc),
+
+		jobs:         map[string]string{},
+		offline:      map[string]*time.Timer{},
+		running:      map[string]bool{},
+		started:      time.Now(),
+		IdleUnit:     time.Minute,
+		SampleEvery:  30 * time.Second,
+		Settle:       settle,
+		OfflineAfter: offlineAfter,
+		servicePoll:  2 * time.Second,
 	}
 }
 
@@ -309,6 +367,7 @@ func (r *Runner) EnqueueWorkflow(ctx context.Context, wf model.Workflow, trigger
 	runCtx, cancel := context.WithCancel(context.Background())
 	r.mu.Lock()
 	r.active[job.ID] = cancel
+	r.jobs[job.ID] = wf.ID
 	r.mu.Unlock()
 
 	go r.execute(runCtx, job, wf.Steps, userID, userEmail)
@@ -359,6 +418,7 @@ func (r *Runner) RunScheduler(ctx context.Context) {
 			return
 		case <-ticker.C:
 			r.tickSchedules(ctx)
+			r.tickDaily(ctx)
 		}
 	}
 }
@@ -371,17 +431,19 @@ func (r *Runner) tickSchedules(ctx context.Context) {
 		return
 	}
 	for _, wf := range due {
-		reqConfirm, _ := AssessRisk(wf.Steps)
 		var next time.Time
 		if wf.ScheduleIntervalMinutes != nil && *wf.ScheduleIntervalMinutes > 0 {
 			next = now.Add(time.Duration(*wf.ScheduleIntervalMinutes) * time.Minute)
 		}
-		if reqConfirm {
+		if !UnattendedAllowed(wf.Steps) {
 			r.logger.Warn("skipping scheduled destructive workflow", "workflow_id", wf.ID)
 			_ = r.store.MarkWorkflowTriggered(ctx, wf.ID, now, &next)
 			continue
 		}
 		_ = r.store.MarkWorkflowTriggered(ctx, wf.ID, now, &next)
+		if r.isRunning(wf.ID) {
+			continue
+		}
 		job, err := r.EnqueueWorkflow(ctx, wf, "schedule", nil, "scheduler")
 		if err != nil {
 			r.logger.Warn("scheduled workflow enqueue failed", "workflow_id", wf.ID, "error", err)
@@ -403,6 +465,7 @@ func (r *Runner) execute(ctx context.Context, job model.Job, steps []model.Workf
 	defer func() {
 		r.mu.Lock()
 		delete(r.active, job.ID)
+		delete(r.jobs, job.ID)
 		r.mu.Unlock()
 	}()
 
@@ -521,6 +584,9 @@ func (r *Runner) runStep(ctx context.Context, jobID string, stepIdx int, step mo
 		if err != nil {
 			return "", fmt.Errorf("device %s not found", step.DeviceID)
 		}
+		if r.hub.IsAgentConnected(dev.ID) {
+			return dev.Name + " is already online", nil
+		}
 		res, err := (&wake.Dispatcher{Store: r.store, Hub: r.hub, Sender: r.wol, Broadcast: r.cfg.WolBroadcast, Port: r.cfg.WolPort}).Wake(ctx, dev, userID, userEmail)
 		if err != nil {
 			return "", fmt.Errorf("wake %q: %w", dev.Name, err)
@@ -559,6 +625,12 @@ func (r *Runner) runStep(ctx context.Context, jobID string, stepIdx int, step mo
 				}
 			}
 		}
+
+	case "wait_for_service":
+		return r.waitForService(ctx, step)
+
+	case "sleep_when_idle":
+		return r.sleepWhenIdle(ctx, jobID, stepIdx, step, userID, userEmail)
 
 	case "device_action", "service_action":
 		return r.runAgentAction(ctx, step, userID, userEmail)

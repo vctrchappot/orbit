@@ -444,7 +444,26 @@ export type WorkflowStepType =
   | "device_action"
   | "service_action"
   | "delay"
-  | "notify";
+  | "notify"
+  | "wait_for_service"
+  | "sleep_when_idle";
+
+/** Starts a workflow on its own. Times are the server's local time. */
+export interface WorkflowTrigger {
+  type: "daily" | "device_online" | "device_offline" | "service_stopped";
+  time?: string;
+  device_id?: string;
+  service?: string;
+  target?: string;
+}
+
+/** Narrows when a trigger may start the workflow. Days: 0 = Sunday. */
+export interface WorkflowConditions {
+  days?: number[];
+  from?: string;
+  to?: string;
+  device_online?: string;
+}
 
 export interface WorkflowStep {
   type: WorkflowStepType;
@@ -456,6 +475,7 @@ export interface WorkflowStep {
   timeout_seconds?: number;
   delay_seconds?: number;
   message?: string;
+  idle_minutes?: number;
 }
 
 export interface Workflow {
@@ -466,6 +486,8 @@ export interface Workflow {
   steps: WorkflowStep[];
   schedule_kind: "manual" | "interval";
   schedule_interval_minutes?: number;
+  trigger?: WorkflowTrigger;
+  conditions?: WorkflowConditions;
   next_run_at?: string;
   last_run_at?: string;
   requires_confirm: boolean;
@@ -1086,7 +1108,7 @@ export class ComputeHubClient {
 
   // Workflows & Persistent Jobs (v0.5)
   listWorkflows() {
-    return this.request<{ workflows: Workflow[]; templates: WorkflowTemplate[]; webhook_set: boolean }>(
+    return this.request<{ workflows: Workflow[]; templates: WorkflowTemplate[]; webhook_set: boolean; server_timezone: string }>(
       "/api/v1/workflows"
     );
   }
@@ -1098,6 +1120,10 @@ export class ComputeHubClient {
     steps: WorkflowStep[];
     schedule_kind?: "manual" | "interval";
     schedule_interval_minutes?: number;
+    trigger?: WorkflowTrigger;
+    conditions?: WorkflowConditions;
+    /** Required to arm an automation that puts a device to sleep. */
+    confirm?: boolean;
   }) {
     return this.request<{ workflow: Workflow }>("/api/v1/workflows", {
       method: "POST",
@@ -1114,6 +1140,10 @@ export class ComputeHubClient {
       steps?: WorkflowStep[];
       schedule_kind?: "manual" | "interval";
       schedule_interval_minutes?: number;
+      /** null removes it, leaving it out keeps it. */
+      trigger?: WorkflowTrigger | null;
+      conditions?: WorkflowConditions | null;
+      confirm?: boolean;
     }
   ) {
     return this.request<{ workflow: Workflow }>(`/api/v1/workflows/${encodeURIComponent(id)}`, {

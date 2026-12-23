@@ -199,7 +199,7 @@ export default function JobsPage() {
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="truncate text-sm font-medium text-foreground">{j.title}</span>
-                          <Badge tone="neutral">{j.triggered_by}</Badge>
+                          <Badge tone="neutral">{j.triggered_by === "schedule" ? "automatic" : j.triggered_by}</Badge>
                           <span className="text-xs tabular-nums text-muted-foreground">
                             Step {j.current_step}/{j.total_steps}
                           </span>

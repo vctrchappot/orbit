@@ -115,34 +115,6 @@ func (s *Server) handleSetWatch(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// serviceState reports whether a watched item runs, and whether it is known.
-func serviceState(dev model.Device, service, target string) (running, known bool) {
-	svc, ok := store.FindService(dev, service)
-	if !ok {
-		return false, false
-	}
-	switch service {
-	case "docker":
-		if svc.Status != "running" {
-			return false, false // the engine is down; starting a container cannot work
-		}
-		for _, c := range svc.Containers {
-			if c.ID == target {
-				return c.State == "running", true
-			}
-		}
-		return false, false
-	case "app":
-		for _, a := range svc.Apps {
-			if a.ID == target {
-				return a.State == "running", a.State == "running" || a.State == "stopped"
-			}
-		}
-		return false, false
-	}
-	return svc.Status == "running", svc.Status == "running" || svc.Status == "stopped"
-}
-
 // restoreWatched starts watched services that stopped, a few times at most, so a
 // broken program is not restarted forever.
 func (s *Server) restoreWatched(ctx context.Context, dev model.Device) {
@@ -155,7 +127,7 @@ func (s *Server) restoreWatched(ctx context.Context, dev model.Device) {
 	}
 	now := time.Now().UTC()
 	for _, w := range watches {
-		running, known := serviceState(dev, w.Service, w.Target)
+		running, known := store.ServiceState(dev, w.Service, w.Target)
 		if !known {
 			continue
 		}
@@ -276,7 +248,7 @@ func (s *Server) deviceIssues(ctx context.Context, d model.Device, release strin
 				}
 			}
 		}
-		if running, known := serviceState(d, w.Service, w.Target); online && known && !running {
+		if running, known := store.ServiceState(d, w.Service, w.Target); online && known && !running {
 			detail := "It is being restarted."
 			if w.Attempts >= restoreAttempts {
 				detail = fmt.Sprintf("%d restarts did not help. Check it on the device.", restoreAttempts)

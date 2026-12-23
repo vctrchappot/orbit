@@ -33,6 +33,14 @@ import {
 import { api } from "@/lib/api";
 import { useApp } from "@/components/app-provider";
 import { ConfirmModal, Modal } from "@/components/modal";
+import {
+  AutomationFields,
+  ServiceFields,
+  SessionModal,
+  automationPayload,
+  emptyAutomation,
+  type Automation,
+} from "@/components/workflow-fields";
 
 const STEP_TYPES: Array<{ value: WorkflowStepType; label: string }> = [
   { value: "device_action", label: "Device Action" },
@@ -41,6 +49,8 @@ const STEP_TYPES: Array<{ value: WorkflowStepType; label: string }> = [
   { value: "wait_for_online", label: "Wait for Agent Online" },
   { value: "delay", label: "Delay" },
   { value: "notify", label: "Send Notification" },
+  { value: "wait_for_service", label: "Wait Until Running" },
+  { value: "sleep_when_idle", label: "Sleep When Idle" },
 ];
 
 const DEVICE_ACTIONS = [
@@ -51,6 +61,15 @@ const DEVICE_ACTIONS = [
   { value: "restart", label: "Restart (Admin, Confirm)" },
   { value: "shutdown", label: "Shut Down (Admin, Confirm)" },
 ];
+
+function triggerLabel(wf: Workflow, name: (id?: string) => string) {
+  const t = wf.trigger;
+  if (!t) return "";
+  if (t.type === "daily") return `Daily ${t.time}`;
+  if (t.type === "device_online") return `When ${name(t.device_id)} comes online`;
+  if (t.type === "device_offline") return `When ${name(t.device_id)} goes offline`;
+  return `When a program stops on ${name(t.device_id)}`;
+}
 
 const SERVICE_ACTIONS = [
   { value: "service_start", label: "Start Service" },
@@ -76,8 +95,9 @@ export default function WorkflowsPage() {
   const [editing, setEditing] = useState<Workflow | null>(null);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
-  const [scheduleKind, setScheduleKind] = useState<"manual" | "interval">("manual");
-  const [intervalMin, setIntervalMin] = useState(60);
+  const [auto, setAuto] = useState<Automation>(emptyAutomation);
+  const [timezone, setTimezone] = useState("server time");
+  const [sessionOpen, setSessionOpen] = useState(false);
   const [steps, setSteps] = useState<WorkflowStep[]>([]);
   const [saving, setSaving] = useState(false);
   const [formErr, setFormErr] = useState("");
@@ -98,6 +118,7 @@ export default function WorkflowsPage() {
       setWorkflows(res.workflows);
       setTemplates(res.templates);
       setWebhookSet(res.webhook_set);
+      setTimezone(res.server_timezone);
     } catch {
       // handled gracefully
     } finally {
@@ -126,8 +147,7 @@ export default function WorkflowsPage() {
     if (tpl) {
       setName(tpl.name);
       setDescription(tpl.description);
-      setScheduleKind("manual");
-      setIntervalMin(60);
+      setAuto(emptyAutomation);
       setSteps(
         tpl.steps.map((s) => ({
           ...s,
@@ -137,8 +157,7 @@ export default function WorkflowsPage() {
     } else {
       setName("");
       setDescription("");
-      setScheduleKind("manual");
-      setIntervalMin(60);
+      setAuto(emptyAutomation);
       setSteps([
         {
           type: "device_action",
@@ -161,8 +180,12 @@ export default function WorkflowsPage() {
     setFormErr("");
     setName(wf.name);
     setDescription(wf.description);
-    setScheduleKind(wf.schedule_kind);
-    setIntervalMin(wf.schedule_interval_minutes ?? 60);
+    setAuto({
+      mode: wf.trigger?.type ?? wf.schedule_kind,
+      intervalMin: wf.schedule_interval_minutes ?? 60,
+      trigger: wf.trigger ?? emptyAutomation.trigger,
+      conditions: wf.conditions ?? {},
+    });
     setSteps(wf.steps.map((s) => ({ ...s })));
     setBuilderOpen(true);
   };
@@ -179,9 +202,11 @@ export default function WorkflowsPage() {
               : patch.type === "service_action"
                 ? "service_start"
                 : undefined;
-          next.service = patch.type === "service_action" ? "ollama" : undefined;
+          next.service = patch.type === "service_action" || patch.type === "wait_for_service" ? "ollama" : undefined;
           next.target = undefined;
-          next.timeout_seconds = patch.type === "wait_for_online" ? 90 : undefined;
+          next.timeout_seconds =
+            patch.type === "wait_for_online" ? 90 : patch.type === "wait_for_service" ? 120 : undefined;
+          next.idle_minutes = patch.type === "sleep_when_idle" ? 20 : undefined;
           next.delay_seconds = patch.type === "delay" ? 5 : undefined;
           next.message = patch.type === "notify" ? "Workflow step complete." : undefined;
           next.device_id =
@@ -206,6 +231,23 @@ export default function WorkflowsPage() {
     setSteps((prev) => prev.filter((_, i) => i !== idx));
   };
 
+  const armsSleep = auto.mode !== "manual" && steps.some((s) => s.type === "sleep_when_idle");
+
+  const createSession = async (sessionName: string, sessionSteps: WorkflowStep[]) => {
+    setSaving(true);
+    setFormErr("");
+    try {
+      await api.createWorkflow({ name: sessionName, steps: sessionSteps });
+      toast("Session created. Press Run to start it.", "success");
+      setSessionOpen(false);
+      await load();
+    } catch (err) {
+      setFormErr(err instanceof ApiError ? err.message : "Failed to create session");
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const saveWorkflow = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
@@ -215,7 +257,9 @@ export default function WorkflowsPage() {
       if (s.label?.trim()) out.label = s.label.trim();
       if (s.type !== "delay" && s.type !== "notify" && s.device_id) out.device_id = s.device_id;
       if (s.type === "device_action" || s.type === "service_action") out.action_type = s.action_type;
-      if (s.type === "service_action") {
+      if (s.type === "sleep_when_idle") out.idle_minutes = s.idle_minutes || 20;
+      if (s.type === "wait_for_service") out.timeout_seconds = s.timeout_seconds || 120;
+      if (s.type === "service_action" || s.type === "wait_for_service") {
         out.service = s.service || "ollama";
         if (s.target?.trim()) out.target = s.target.trim();
       }
@@ -230,14 +274,19 @@ export default function WorkflowsPage() {
         name: name.trim(),
         description: description.trim(),
         steps: cleanedSteps,
-        schedule_kind: scheduleKind,
-        schedule_interval_minutes: scheduleKind === "interval" ? intervalMin : undefined,
+        ...automationPayload(auto),
+        // The note under the form says what saving arms.
+        confirm: armsSleep,
       };
       if (editing) {
         await api.updateWorkflow(editing.id, payload);
         toast("Workflow updated", "success");
       } else {
-        await api.createWorkflow(payload);
+        await api.createWorkflow({
+          ...payload,
+          trigger: payload.trigger ?? undefined,
+          conditions: payload.conditions ?? undefined,
+        });
         toast("Workflow created", "success");
       }
       setBuilderOpen(false);
@@ -311,9 +360,21 @@ export default function WorkflowsPage() {
               </Button>
             )}
             {canOperate && (
-              <Button size="sm" onClick={() => openNew()}>
-                <Plus className="h-3.5 w-3.5" /> New Workflow
-              </Button>
+              <>
+                <Button
+                  size="sm"
+                  disabled={realDevices.length === 0}
+                  onClick={() => {
+                    setFormErr("");
+                    setSessionOpen(true);
+                  }}
+                >
+                  <Play className="h-3.5 w-3.5" /> New Session
+                </Button>
+                <Button variant="outline" size="sm" onClick={() => openNew()}>
+                  <Plus className="h-3.5 w-3.5" /> New Workflow
+                </Button>
+              </>
             )}
           </>
         }
@@ -365,6 +426,12 @@ export default function WorkflowsPage() {
                             Every {wf.schedule_interval_minutes}m
                           </Badge>
                         )}
+                        {wf.trigger && (
+                          <Badge tone={wf.enabled ? "info" : "neutral"}>
+                            <Clock className="h-3 w-3" />
+                            {triggerLabel(wf, (id) => (id && deviceMap.get(id)?.name) || "a device")}
+                          </Badge>
+                        )}
                       </div>
                       {wf.description && (
                         <p className="mt-0.5 text-xs text-muted-foreground">{wf.description}</p>
@@ -409,7 +476,7 @@ export default function WorkflowsPage() {
                         <Button variant="outline" size="xs" onClick={() => openEdit(wf)}>
                           Edit
                         </Button>
-                        {wf.schedule_kind === "interval" && (
+                        {(wf.schedule_kind === "interval" || wf.trigger) && (
                           <Button variant="ghost" size="xs" onClick={() => toggleEnabled(wf)}>
                             {wf.enabled ? "Pause" : "Resume"}
                           </Button>
@@ -478,7 +545,7 @@ export default function WorkflowsPage() {
         open={builderOpen}
         onClose={() => setBuilderOpen(false)}
         title={editing ? "Edit Workflow" : "Create Workflow"}
-        description="Compose allowlisted steps. Destructive workflows require manual confirmation and cannot run on a schedule."
+        description="Compose allowlisted steps. Steps that need confirmation cannot run on their own."
         className="max-w-2xl"
       >
         <form onSubmit={saveWorkflow} className="space-y-4">
@@ -494,41 +561,17 @@ export default function WorkflowsPage() {
               />
             </div>
             <div className="space-y-1">
-              <Label htmlFor="wf-sched">Trigger</Label>
-              <div className="flex gap-2">
-                <select
-                  id="wf-sched"
-                  value={scheduleKind}
-                  onChange={(e) => setScheduleKind(e.target.value as "manual" | "interval")}
-                  className="flex h-9 flex-1 rounded-lg border border-border bg-background px-2.5 text-sm text-foreground"
-                >
-                  <option value="manual">Manual only</option>
-                  <option value="interval">Interval (safe steps only)</option>
-                </select>
-                {scheduleKind === "interval" && (
-                  <Input
-                    type="number"
-                    min={5}
-                    max={10080}
-                    value={intervalMin}
-                    onChange={(e) => setIntervalMin(Number(e.target.value) || 60)}
-                    className="w-24"
-                    title="Minutes"
-                  />
-                )}
-              </div>
+              <Label htmlFor="wf-desc">Description</Label>
+              <Input
+                id="wf-desc"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Optional summary"
+              />
             </div>
           </div>
 
-          <div className="space-y-1">
-            <Label htmlFor="wf-desc">Description</Label>
-            <Input
-              id="wf-desc"
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Optional summary"
-            />
-          </div>
+          <AutomationFields value={auto} devices={realDevices} timezone={timezone} onChange={setAuto} />
 
           <div className="space-y-2">
             <div className="flex items-center justify-between">
@@ -598,39 +641,43 @@ export default function WorkflowsPage() {
                     )}
 
                     {s.type === "service_action" && (
-                      <>
-                        <select
-                          value={s.action_type ?? "service_start"}
-                          onChange={(e) => updateStep(idx, { action_type: e.target.value })}
-                          className="flex h-8 rounded-lg border border-border bg-background px-2 text-xs text-foreground"
-                        >
-                          {SERVICE_ACTIONS.map((a) => (
-                            <option key={a.value} value={a.value}>
-                              {a.label}
-                            </option>
-                          ))}
-                        </select>
-                        <select
-                          value={s.service ?? "ollama"}
-                          onChange={(e) => updateStep(idx, { service: e.target.value })}
-                          className="flex h-8 rounded-lg border border-border bg-background px-2 text-xs text-foreground"
-                        >
-                          <option value="ollama">ollama</option>
-                          <option value="docker">docker</option>
-                        </select>
-                        {(s.service === "docker" || s.action_type === "model_unload") && (
-                          <Input
-                            value={s.target ?? ""}
-                            onChange={(e) => updateStep(idx, { target: e.target.value })}
-                            placeholder={
-                              s.action_type === "model_unload"
-                                ? "Model tag (e.g. llama3.2:3b)"
-                                : "Container ID (12–64 hex chars)"
-                            }
-                            className="h-8 text-xs sm:col-span-2"
-                          />
-                        )}
-                      </>
+                      <select
+                        aria-label="Service action"
+                        value={s.action_type ?? "service_start"}
+                        onChange={(e) => updateStep(idx, { action_type: e.target.value })}
+                        className="flex h-9 rounded-lg border border-border bg-background px-2 text-xs text-foreground"
+                      >
+                        {SERVICE_ACTIONS.map((a) => (
+                          <option key={a.value} value={a.value}>
+                            {a.label}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+
+                    {(s.type === "service_action" || s.type === "wait_for_service") && (
+                      <ServiceFields
+                        device={deviceMap.get(s.device_id ?? "")}
+                        value={s}
+                        needsModel={s.action_type === "model_unload"}
+                        onChange={(patch) => updateStep(idx, patch)}
+                      />
+                    )}
+
+                    {s.type === "sleep_when_idle" && (
+                      <div className="flex items-center gap-2 text-xs text-muted-foreground sm:col-span-2">
+                        after
+                        <Input
+                          type="number"
+                          aria-label="Idle minutes"
+                          min={1}
+                          max={240}
+                          value={s.idle_minutes ?? 20}
+                          onChange={(e) => updateStep(idx, { idle_minutes: Number(e.target.value) || 20 })}
+                          className="h-8 w-20 text-xs"
+                        />
+                        idle minutes (last step only)
+                      </div>
                     )}
 
                     {s.type === "wait_for_online" && (
@@ -671,6 +718,12 @@ export default function WorkflowsPage() {
             </div>
           </div>
 
+          {armsSleep && (
+            <p className="rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning-foreground">
+              Saving arms this: it will put the device to sleep on its own once it is unused.
+            </p>
+          )}
+
           {formErr && (
             <p className="rounded-lg border border-danger/25 bg-danger/10 px-3 py-2 text-xs text-danger">
               {formErr}
@@ -688,12 +741,25 @@ export default function WorkflowsPage() {
         </form>
       </Modal>
 
+      <SessionModal
+        open={sessionOpen}
+        devices={realDevices}
+        busy={saving}
+        error={formErr}
+        onClose={() => setSessionOpen(false)}
+        onCreate={createSession}
+      />
+
       <ConfirmModal
         open={Boolean(confirmRun)}
         onClose={() => setConfirmRun(null)}
         onConfirm={() => confirmRun && runWorkflow(confirmRun, true)}
         title={`Confirm "${confirmRun?.name ?? ""}"`}
-        description="This workflow includes destructive or service-interrupting steps. Confirm you want to execute it now."
+        description={
+          confirmRun?.steps.some((s) => s.type === "sleep_when_idle")
+            ? "This session puts the device to sleep once it is unused. Cancel its job to keep the device awake."
+            : "This workflow includes destructive or service-interrupting steps. Confirm you want to execute it now."
+        }
         confirmLabel="Run Workflow"
         busy={busyId === confirmRun?.id}
       />

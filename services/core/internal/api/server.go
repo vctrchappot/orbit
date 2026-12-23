@@ -81,6 +81,15 @@ func NewServer(cfg config.Config, st *store.Store, h *hub.Hub, aud *audit.Record
 	if s.tunnels.Host == "" {
 		s.tunnels.Host = tunnel.DefaultHost()
 	}
+	s.workflows.RemoteUse = func(deviceID string) int {
+		n := s.hub.ActiveStreams(deviceID)
+		for _, t := range s.tunnels.List() {
+			if t.DeviceID == deviceID {
+				n += t.Active
+			}
+		}
+		return n
+	}
 	s.routes()
 	return s
 }
@@ -1341,6 +1350,7 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 			"server_version":             s.cfg.Version,
 		},
 	})
+	s.workflows.DeviceConnected(context.WithoutCancel(r.Context()), dev.ID)
 
 	prepareSleep := false
 	defer func() {
@@ -1351,6 +1361,7 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 				nextStatus = model.StatusSleeping
 			}
 			_ = s.store.SetDeviceStatus(context.Background(), dev.ID, nextStatus, false)
+			s.workflows.DeviceDisconnected(dev.ID)
 			if updated, err := s.store.GetDevice(context.Background(), dev.ID); err == nil {
 				s.hub.Broadcast("device.updated", updated)
 			}
@@ -1397,6 +1408,7 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 			s.hub.Broadcast("device.updated", updated)
 			s.dispatchQueuedUpdate(r.Context(), updated)
 			s.restoreWatched(r.Context(), updated)
+			s.workflows.ObserveHeartbeat(context.WithoutCancel(r.Context()), updated)
 
 		case "info_response":
 			s.hub.ResolveInfo(dev.ID, env.ID, env.Payload)

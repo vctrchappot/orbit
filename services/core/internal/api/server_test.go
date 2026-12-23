@@ -37,6 +37,9 @@ func (f *fakeWolSender) Send(mac, _ string, _ int) (string, error) {
 // testReleaseDir is the release directory of the most recent test server.
 var testReleaseDir string
 
+// testServer is the most recent test server, for shortening its timings.
+var testServer *Server
+
 func newTestServer(t *testing.T) (*httptest.Server, *http.Client, *fakeWolSender, *store.Store) {
 	t.Helper()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -66,6 +69,7 @@ func newTestServer(t *testing.T) (*httptest.Server, *http.Client, *fakeWolSender
 	}
 	testReleaseDir = cfg.ReleaseDir
 	srv := NewServer(cfg, st, h, aud, wolFake, auth.NewSetupTokenGate("setup-token-123"), logger)
+	testServer = srv
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 

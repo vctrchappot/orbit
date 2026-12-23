@@ -23,6 +23,8 @@ type CreateWorkflowInput struct {
 	ScheduleIntervalMinutes *int
 	NextRunAt               *time.Time
 	CreatedByUserID         *string
+	Trigger                 *model.Trigger
+	Conditions              *model.Conditions
 }
 
 type UpdateWorkflowInput struct {
@@ -34,6 +36,32 @@ type UpdateWorkflowInput struct {
 	ScheduleIntervalMinutes *int
 	NextRunAt               *time.Time
 	ClearNextRun            bool
+	// SetAutomation replaces Trigger and Conditions, nil meaning none.
+	SetAutomation bool
+	Trigger       *model.Trigger
+	Conditions    *model.Conditions
+}
+
+func jsonColumn[T any](v *T) string {
+	if v == nil {
+		return ""
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+func parseColumn[T any](s string) *T {
+	if s == "" {
+		return nil
+	}
+	v := new(T)
+	if json.Unmarshal([]byte(s), v) != nil {
+		return nil
+	}
+	return v
 }
 
 func (s *Store) CreateWorkflow(ctx context.Context, in CreateWorkflowInput) (model.Workflow, error) {
@@ -62,11 +90,12 @@ func (s *Store) CreateWorkflow(ctx context.Context, in CreateWorkflowInput) (mod
 	_, err = s.db.ExecContext(ctx, `
 		INSERT INTO workflows (
 			id, name, description, enabled, steps_json, schedule_kind,
-			schedule_interval_minutes, next_run_at, created_by_user_id, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			schedule_interval_minutes, next_run_at, created_by_user_id, created_at, updated_at,
+			trigger_json, conditions_json
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, id, strings.TrimSpace(in.Name), strings.TrimSpace(in.Description), enabled,
 		string(stepsJSON), schedKind, interval, nextRun, in.CreatedByUserID,
-		formatTime(now), formatTime(now))
+		formatTime(now), formatTime(now), jsonColumn(in.Trigger), jsonColumn(in.Conditions))
 	if err != nil {
 		return model.Workflow{}, err
 	}
@@ -77,7 +106,7 @@ func (s *Store) GetWorkflow(ctx context.Context, id string) (model.Workflow, err
 	row := s.db.QueryRowContext(ctx, `
 		SELECT id, name, description, enabled, steps_json, schedule_kind,
 		       schedule_interval_minutes, next_run_at, last_run_at,
-		       created_by_user_id, created_at, updated_at
+		       created_by_user_id, created_at, updated_at, trigger_json, conditions_json
 		FROM workflows WHERE id = ?
 	`, id)
 	wf, err := scanWorkflow(row)
@@ -91,7 +120,7 @@ func (s *Store) ListWorkflows(ctx context.Context) ([]model.Workflow, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, name, description, enabled, steps_json, schedule_kind,
 		       schedule_interval_minutes, next_run_at, last_run_at,
-		       created_by_user_id, created_at, updated_at
+		       created_by_user_id, created_at, updated_at, trigger_json, conditions_json
 		FROM workflows ORDER BY enabled DESC, name ASC
 	`)
 	if err != nil {
@@ -136,6 +165,9 @@ func (s *Store) UpdateWorkflow(ctx context.Context, id string, in UpdateWorkflow
 		cur.ScheduleIntervalMinutes = nil
 		cur.NextRunAt = nil
 	}
+	if in.SetAutomation {
+		cur.Trigger, cur.Conditions = in.Trigger, in.Conditions
+	}
 	if in.ClearNextRun {
 		cur.NextRunAt = nil
 	} else if in.NextRunAt != nil {
@@ -161,10 +193,12 @@ func (s *Store) UpdateWorkflow(ctx context.Context, id string, in UpdateWorkflow
 	_, err = s.db.ExecContext(ctx, `
 		UPDATE workflows
 		SET name = ?, description = ?, enabled = ?, steps_json = ?, schedule_kind = ?,
-		    schedule_interval_minutes = ?, next_run_at = ?, updated_at = ?
+		    schedule_interval_minutes = ?, next_run_at = ?, updated_at = ?,
+		    trigger_json = ?, conditions_json = ?
 		WHERE id = ?
 	`, cur.Name, cur.Description, enabled, string(stepsJSON), cur.ScheduleKind,
-		interval, nextRun, formatTime(time.Now().UTC()), id)
+		interval, nextRun, formatTime(time.Now().UTC()),
+		jsonColumn(cur.Trigger), jsonColumn(cur.Conditions), id)
 	if err != nil {
 		return model.Workflow{}, err
 	}
@@ -186,7 +220,7 @@ func (s *Store) ListDueScheduledWorkflows(ctx context.Context, now time.Time) ([
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, name, description, enabled, steps_json, schedule_kind,
 		       schedule_interval_minutes, next_run_at, last_run_at,
-		       created_by_user_id, created_at, updated_at
+		       created_by_user_id, created_at, updated_at, trigger_json, conditions_json
 		FROM workflows
 		WHERE enabled = 1 AND schedule_kind = 'interval'
 		  AND schedule_interval_minutes IS NOT NULL
@@ -226,15 +260,17 @@ func scanWorkflow(scanner interface{ Scan(dest ...any) error }) (model.Workflow,
 	var stepsJSON string
 	var interval sql.NullInt64
 	var nextRun, lastRun, createdBy sql.NullString
-	var createdAt, updatedAt string
+	var createdAt, updatedAt, trigger, conditions string
 	err := scanner.Scan(
 		&wf.ID, &wf.Name, &wf.Description, &enabled, &stepsJSON, &wf.ScheduleKind,
-		&interval, &nextRun, &lastRun, &createdBy, &createdAt, &updatedAt,
+		&interval, &nextRun, &lastRun, &createdBy, &createdAt, &updatedAt, &trigger, &conditions,
 	)
 	if err != nil {
 		return model.Workflow{}, err
 	}
 	wf.Enabled = enabled == 1
+	wf.Trigger = parseColumn[model.Trigger](trigger)
+	wf.Conditions = parseColumn[model.Conditions](conditions)
 	_ = json.Unmarshal([]byte(stepsJSON), &wf.Steps)
 	if wf.Steps == nil {
 		wf.Steps = []model.WorkflowStep{}
@@ -446,4 +482,19 @@ func scanJob(scanner interface{ Scan(dest ...any) error }) (model.Job, error) {
 	j.StartedAt = parseNullTime(startedAt)
 	j.CompletedAt = parseNullTime(completedAt)
 	return j, nil
+}
+
+// ListTriggeredWorkflows returns enabled workflows that start on their own.
+func (s *Store) ListTriggeredWorkflows(ctx context.Context) ([]model.Workflow, error) {
+	all, err := s.ListWorkflows(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := all[:0]
+	for _, wf := range all {
+		if wf.Enabled && wf.Trigger != nil {
+			out = append(out, wf)
+		}
+	}
+	return out, nil
 }
