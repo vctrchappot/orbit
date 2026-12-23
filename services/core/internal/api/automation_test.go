@@ -126,6 +126,13 @@ func TestSessionSleepsOnlyWhenIdle(t *testing.T) {
 	}
 }
 
+// eventually gives an asynchronous effect up to five seconds to show.
+func eventually(ok func() bool) {
+	for i := 0; i < 250 && !ok(); i++ {
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
 func TestEventAutomations(t *testing.T) {
 	ts, client, _, _ := newTestServer(t)
 	loginAsOwner(t, ts, client)
@@ -197,12 +204,15 @@ func TestEventAutomations(t *testing.T) {
 	ollama("stopped")
 	ollama("running")
 	ollama("stopped") // within the cooldown
+	// The last heartbeat may still be on its way on a slow machine.
+	eventually(func() bool { return runs()["service_stopped"] == 1 })
 	if n := runs()["service_stopped"]; n != 1 {
 		t.Fatalf("service_stopped runs = %d, want 1", n)
 	}
 
 	_ = box.conn.Close(1000, "bye")
-	time.Sleep(300 * time.Millisecond)
+	eventually(func() bool { return runs()["device_offline"] == 1 })
+	time.Sleep(300 * time.Millisecond) // nothing else may follow
 	got := runs()
 	if got["device_offline"] != 1 || got["never today"] != 0 {
 		t.Fatalf("runs after disconnect: %v", got)

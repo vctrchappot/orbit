@@ -20,11 +20,11 @@ jobs:
         with:
           go-version-file: services/core/go.mod
           cache-dependency-path: services/*/go.sum
-      - uses: pnpm/action-setup@v4
+      # Node first: a self-hosted runner image has none for pnpm's installer.
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: pnpm
+      - uses: pnpm/action-setup@v4
       - name: Tag must match the VERSION file
         run: test "v$(cat VERSION)" = "$GITHUB_REF_NAME"
       - name: Test

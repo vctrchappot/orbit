@@ -37,7 +37,9 @@ jobs:
           go vet ./...
           go test ./...
       - name: End-to-end (real control plane and agent)
-        run: python scripts/e2e.py
+        shell: bash
+        # Linux images often have only python3, Windows only python.
+        run: $(command -v python3 || command -v python) scripts/e2e.py
       - name: Fleet update and rollback (real updater)
         if: runner.os != 'Windows'
         run: python3 scripts/e2e_update.py
@@ -60,11 +62,11 @@ jobs:
     runs-on: ${{ fromJSON(vars.ORBIT_RUNS_ON || '"ubuntu-latest"') }}
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      # Node first: a self-hosted runner image has none for pnpm's installer.
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: pnpm
+      - uses: pnpm/action-setup@v4
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm build
