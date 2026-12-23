@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { GeistSans } from "geist/font/sans";
+import "@fontsource-variable/inter";
 import { GeistMono } from "geist/font/mono";
 import "./globals.css";
 import { AppProvider } from "@/components/app-provider";
@@ -29,7 +29,7 @@ const THEME_INIT = `(function(){try{var p=localStorage.getItem("ch-theme");var d
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${GeistSans.variable} ${GeistMono.variable}`} suppressHydrationWarning>
+    <html lang="en" className={GeistMono.variable} suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT }} />
       </head>

@@ -10,6 +10,7 @@ import { api } from "@/lib/api";
 import { configureCommand, platformFor, screenSharingHelp } from "@/lib/agent-commands";
 import { useApp } from "./app-provider";
 import { Modal } from "./modal";
+import { CodeBlock } from "./code-block";
 import { RemoteScreen } from "./remote-screen";
 
 const RemoteTerminal = dynamic(() => import("./remote-terminal").then((m) => m.RemoteTerminal), { ssr: false });
@@ -103,8 +104,7 @@ export function RemotePanel({ device }: { device: Device }) {
           <CardHeader title="Switch on remote access" />
           <div className="space-y-2 px-4 pt-1 pb-4 sm:px-5">
             <p className="text-xs text-muted-foreground">Not everything is allowed on this device yet. Run this once on it:</p>
-            <pre className="overflow-auto rounded-lg border border-border bg-muted/50 p-3 font-mono text-[11.5px] break-all whitespace-pre-wrap text-foreground select-all">{setup}</pre>
-            <CopyButton value={setup} label="Copy command" />
+            <CodeBlock value={setup} title={platform === "windows" ? "PowerShell on the device" : "Terminal on the device"} />
           </div>
         </Card>
       )}

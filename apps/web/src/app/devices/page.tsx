@@ -2,16 +2,19 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { ChevronRight, KeyRound, Laptop, Plus, Search, X } from "lucide-react";
+import { ChevronRight, KeyRound, Laptop, LayoutGrid, List, Plus, Search, X } from "lucide-react";
 import { formatBytes, formatRelativeTime } from "@compute-hub/api-client";
 import { Badge, Button, Card, EmptyState, Input, Meter, SectionHeader, SegmentedControl, StatusBadge } from "@compute-hub/ui";
 import { useApp } from "@/components/app-provider";
 import { DeviceFormModal, EnrollDeviceModal } from "@/components/device-modals";
 import { AgentUpdatesBanner } from "@/components/agent-updates";
-import { DeviceGlyph, WakeButton } from "@/components/device-ui";
+import { DeviceCard, DeviceGlyph, WakeButton } from "@/components/device-ui";
 import { WOL_META, lanAddress, memPercent, platformLine, sortDevices, tailnetAddress } from "@/lib/device";
 
 type Filter = "all" | "online" | "offline" | "enrolled" | "demo";
+type View = "cards" | "list";
+
+const VIEW_KEY = "orbit-devices-view";
 
 export default function DevicesPage() {
   const { devices, user } = useApp();
@@ -20,6 +23,17 @@ export default function DevicesPage() {
   const [enrollOpen, setEnrollOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [label, setLabel] = useState("");
+  const [view, setView] = useState<View>("cards");
+
+  // Read after mount: the server render has no access to the browser's storage.
+  useEffect(() => {
+    if (window.localStorage.getItem(VIEW_KEY) === "list") setView("list");
+  }, []);
+
+  const chooseView = (next: View) => {
+    setView(next);
+    window.localStorage.setItem(VIEW_KEY, next);
+  };
 
   const canEdit = user?.role === "admin" || user?.role === "operator";
   const isAdmin = user?.role === "admin";
@@ -112,7 +126,18 @@ export default function DevicesPage() {
             </button>
           )}
         </div>
-        <SegmentedControl label="Filter devices" value={filter} onChange={setFilter} options={filterOptions} />
+        <div className="flex items-center justify-between gap-2 md:justify-end">
+          <SegmentedControl label="Filter devices" value={filter} onChange={setFilter} options={filterOptions} className="min-w-0" />
+          <SegmentedControl
+            label="Layout"
+            value={view}
+            onChange={chooseView}
+            options={[
+              { value: "cards", label: <><LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" /><span className="sr-only">Cards</span></> },
+              { value: "list", label: <><List className="h-3.5 w-3.5" aria-hidden="true" /><span className="sr-only">List</span></> },
+            ]}
+          />
+        </div>
       </div>
 
       {labels.length > 0 && (
@@ -158,9 +183,17 @@ export default function DevicesPage() {
             ) : undefined
           }
         />
+      ) : view === "cards" ? (
+        <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          {filtered.map((d) => (
+            <li key={d.id} className="flex min-w-0 [&>*]:flex-1">
+              <DeviceCard device={d} />
+            </li>
+          ))}
+        </ul>
       ) : (
         <>
-          {/* Phone & tablet: tappable cards */}
+          {/* Phone & tablet: compact rows */}
           <ul className="space-y-2 md:hidden">
             {filtered.map((d) => (
               <li key={d.id}>

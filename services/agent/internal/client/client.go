@@ -34,7 +34,7 @@ import (
 
 // AgentVersion is a variable only so release tests can stamp another number
 // with -ldflags "-X .../client.AgentVersion=x.y.z".
-var AgentVersion = "0.8.1"
+var AgentVersion = "0.8.3"
 
 var ErrRevoked = errors.New("agent credentials revoked by control plane")
 

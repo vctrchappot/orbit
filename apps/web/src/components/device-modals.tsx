@@ -1,42 +1,15 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Check, Clock, Copy, KeyRound, Laptop, Monitor, Terminal } from "lucide-react";
+import { KeyRound, Laptop, Monitor, Terminal } from "lucide-react";
 import { ApiError, type Device, type WolSupport } from "@compute-hub/api-client";
-import { Button, Callout, Field, Input, SegmentedControl, Select } from "@compute-hub/ui";
+import { Button, Field, Input, SegmentedControl, Select } from "@compute-hub/ui";
 import { api } from "@/lib/api";
+import { CodeBlock } from "@/components/code-block";
+import { EnrollProgress } from "@/components/enroll-progress";
 import { type AgentPlatform, enrollCommand, platformFor } from "@/lib/agent-commands";
 import { useApp } from "@/components/app-provider";
 import { Modal } from "@/components/modal";
-
-function CopyField({ value, label }: { value: string; label: string }) {
-  const [copied, setCopied] = useState(false);
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1600);
-    } catch {
-      /* clipboard needs a secure context; the text stays selectable */
-    }
-  };
-  return (
-    <div className="relative rounded-lg border border-border bg-muted/50">
-      <pre className="max-h-40 overflow-auto p-3 pr-11 font-mono text-[11.5px] leading-relaxed break-all whitespace-pre-wrap text-foreground select-all">
-        {value}
-      </pre>
-      <Button
-        variant="outline"
-        size="icon-sm"
-        onClick={copy}
-        aria-label={copied ? `${label} copied` : `Copy ${label}`}
-        className="absolute top-1.5 right-1.5 h-7 w-7"
-      >
-        {copied ? <Check className="h-3.5 w-3.5 text-success" /> : <Copy className="h-3.5 w-3.5" />}
-      </Button>
-    </div>
-  );
-}
 
 export function EnrollDeviceModal({
   open,
@@ -56,6 +29,7 @@ export function EnrollDeviceModal({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [issuedToken, setIssuedToken] = useState<string | null>(null);
+  const [issued, setIssued] = useState<{ id: string; expiresAt: string } | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -74,6 +48,7 @@ export function EnrollDeviceModal({
 
   const resetAndClose = () => {
     setIssuedToken(null);
+    setIssued(null);
     setError("");
     onClose();
   };
@@ -89,6 +64,7 @@ export function EnrollDeviceModal({
         expires_in_minutes: minutes,
       });
       setIssuedToken(res.token);
+      setIssued({ id: res.enrollment_token.id, expiresAt: res.enrollment_token.expires_at });
       toast("Single-use enrollment token created", "success");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to create enrollment token");
@@ -119,7 +95,7 @@ export function EnrollDeviceModal({
       title={targetDevice ? `Enroll agent for ${targetDevice.name}` : "Enroll a device"}
       description={
         issuedToken
-          ? "Run this on the device. The token works once and is never shown again."
+          ? "Paste the command on the device. It works once and is shown only now."
           : "Creates a single-use, time-limited token that the agent exchanges for its own revocable credential."
       }
       footer={
@@ -197,22 +173,18 @@ export function EnrollDeviceModal({
         </form>
       ) : (
         <div className="space-y-4">
-          <Callout tone="warning" icon={<Clock />}>
-            Shown <strong>once</strong>. Expires in {minutes >= 60 ? `${minutes / 60} h` : `${minutes} min`} and cannot be reused.
-          </Callout>
+          {platformControl}
           <div className="space-y-1.5">
-            <p className="text-xs font-medium text-foreground/90">Platform</p>
-            {platformControl}
+            <CodeBlock value={command} title={platform === "windows" ? "PowerShell on the device" : "Terminal on the device"} />
+            <p className="text-xs leading-relaxed text-muted-foreground">{hint}</p>
           </div>
-          <div className="space-y-1.5">
-            <p className="text-xs font-medium text-foreground/90">Install command</p>
-            <CopyField value={command} label="install command" />
-            <p className="text-[11px] leading-relaxed text-muted-foreground">{hint}</p>
-          </div>
-          <div className="space-y-1.5">
-            <p className="text-xs font-medium text-foreground/90">Token only</p>
-            <CopyField value={issuedToken} label="enrollment token" />
-          </div>
+          {issued && <EnrollProgress tokenId={issued.id} expiresAt={issued.expiresAt} onOpenDevice={resetAndClose} />}
+          <details>
+            <summary className="cursor-pointer text-xs text-muted-foreground hover:text-foreground">Show the token alone</summary>
+            <div className="pt-2">
+              <CodeBlock value={issuedToken} title="Enrollment token" />
+            </div>
+          </details>
         </div>
       )}
     </Modal>

@@ -743,18 +743,28 @@ export default function DeviceDetailPage() {
           {isAdmin && (
             <Card className="border-danger/20">
               <CardHeader title="Danger zone" description="These take effect immediately." />
-              <div className="space-y-2 p-4 pt-3 sm:px-5 sm:pb-5">
+              <ul className="divide-y divide-border px-4 pb-1 sm:px-5">
                 {d.agent_enrolled && (
-                  <Button variant="outline" size="sm" className="w-full justify-start" onClick={() => setRevokeOpen(true)}>
-                    <Unplug className="h-3.5 w-3.5" />
-                    Revoke agent credentials
-                  </Button>
+                  <li className="flex flex-wrap items-center justify-between gap-3 py-3">
+                    <div className="min-w-0 flex-1 basis-56">
+                      <p className="text-[13px] font-medium text-foreground">Revoke agent credentials</p>
+                      <p className="text-xs text-muted-foreground">Disconnects the agent. The device and its history stay.</p>
+                    </div>
+                    <Button variant="outline" size="sm" onClick={() => setRevokeOpen(true)}>
+                      <Unplug className="h-3.5 w-3.5" /> Revoke
+                    </Button>
+                  </li>
                 )}
-                <Button variant="outline" size="sm" className="w-full justify-start text-danger hover:border-danger/40 hover:bg-danger/10" onClick={() => setDeleteOpen(true)}>
-                  <Trash2 className="h-3.5 w-3.5" />
-                  Delete device
-                </Button>
-              </div>
+                <li className="flex flex-wrap items-center justify-between gap-3 py-3">
+                  <div className="min-w-0 flex-1 basis-56">
+                    <p className="text-[13px] font-medium text-foreground">Delete device</p>
+                    <p className="text-xs text-muted-foreground">Removes it with all metrics, wake history and actions.</p>
+                  </div>
+                  <Button variant="outline" size="sm" className="text-danger hover:border-danger/40 hover:bg-danger/10" onClick={() => setDeleteOpen(true)}>
+                    <Trash2 className="h-3.5 w-3.5" /> Delete
+                  </Button>
+                </li>
+              </ul>
             </Card>
           )}
           </>
