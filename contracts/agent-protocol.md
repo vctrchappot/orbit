@@ -220,6 +220,22 @@ Capabilities add `terminal`, `tunnels` and `self_update`.
 | `info_response` | `processes[]` or `lines[]`, or `error` |
 | `action_progress` | `action_id`, `message` (at most 200 characters), for long actions such as self-update |
 
+## Added in 0.8 (CI)
+
+Agents with `allow_ci` report `capabilities.ci` (`runtime`, `rootless`, `arch` x64|arm64,
+`cpus`, `memory_mb`, `max_jobs`, `running[]`, `problem`) with every heartbeat. The server
+schedules within these; the agent enforces them again.
+
+| Direction | Type | Payload | Meaning |
+| --- | --- | --- | --- |
+| server → agent | `ci_run` | `name`, `jit_config`, `cpus`, `memory_mb`, `max_minutes`, `primary` | Run one single-use GitHub runner in a container. `jit_config` is a secret. The image and isolation flags are local settings and cannot be sent. |
+| server → agent | `ci_cancel` | `name` | Remove that runner's container. Also sent for runners the server no longer tracks. |
+| agent → server | `ci_status` | `name`, `state` running\|exited\|failed, `message` | Undelivered results are sent after reconnecting. |
+| agent → server | `ci_log` | `name`, `lines[]` | Output in batches of at most 200 lines. |
+
+Containers survive a dropped connection and are removed when the agent stops. An agent with
+running jobs refuses `update_agent`.
+
 ## Reconnect Policy
 
 - Exponential backoff starting at 2s, multiplier 1.8, max 60s, ±20% jitter.

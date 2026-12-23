@@ -17,6 +17,7 @@ import (
 	"github.com/vctr/compute-hub/services/core/internal/actions"
 	"github.com/vctr/compute-hub/services/core/internal/audit"
 	"github.com/vctr/compute-hub/services/core/internal/auth"
+	"github.com/vctr/compute-hub/services/core/internal/ci"
 	"github.com/vctr/compute-hub/services/core/internal/config"
 	"github.com/vctr/compute-hub/services/core/internal/extensions"
 	"github.com/vctr/compute-hub/services/core/internal/hub"
@@ -39,6 +40,7 @@ type Server struct {
 	setupGate  *auth.SetupTokenGate
 	sessions   *sessions.Broker
 	workflows  *workflows.Runner
+	ci         *ci.Manager
 	ticketMu   sync.Mutex
 	sshTickets map[string]pendingSSHTicket
 	logger     *slog.Logger
@@ -90,6 +92,7 @@ func NewServer(cfg config.Config, st *store.Store, h *hub.Hub, aud *audit.Record
 		}
 		return n
 	}
+	s.ci = s.newCI()
 	s.routes()
 	return s
 }
@@ -97,6 +100,8 @@ func NewServer(cfg config.Config, st *store.Store, h *hub.Hub, aud *audit.Record
 // StartBackground launches background control-plane workers (workflow scheduler).
 func (s *Server) StartBackground(ctx context.Context) {
 	go s.workflows.RunScheduler(ctx)
+	go s.ci.Run(ctx)
+	go s.runDeployments(ctx)
 }
 
 func (s *Server) Handler() http.Handler {
@@ -106,6 +111,7 @@ func (s *Server) Handler() http.Handler {
 func (s *Server) routes() {
 	s.registerRemoteRoutes()
 	s.registerUpdateRoutes()
+	s.registerCIRoutes()
 	s.registerFleetRoutes()
 
 	// Health
@@ -1406,9 +1412,31 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			s.hub.Broadcast("device.updated", updated)
+			if c := updated.Capabilities.CI; c != nil {
+				s.ci.Reconcile(r.Context(), updated.ID, c.Running)
+			}
 			s.dispatchQueuedUpdate(r.Context(), updated)
 			s.restoreWatched(r.Context(), updated)
 			s.workflows.ObserveHeartbeat(context.WithoutCancel(r.Context()), updated)
+
+		case "ci_status":
+			var p struct {
+				Name    string `json:"name"`
+				State   string `json:"state"`
+				Message string `json:"message"`
+			}
+			if json.Unmarshal(env.Payload, &p) == nil {
+				s.ci.Status(r.Context(), dev.ID, p.Name, p.State, p.Message)
+			}
+
+		case "ci_log":
+			var p struct {
+				Name  string   `json:"name"`
+				Lines []string `json:"lines"`
+			}
+			if json.Unmarshal(env.Payload, &p) == nil {
+				s.ci.Log(r.Context(), dev.ID, p.Name, p.Lines)
+			}
 
 		case "info_response":
 			s.hub.ResolveInfo(dev.ID, env.ID, env.Payload)

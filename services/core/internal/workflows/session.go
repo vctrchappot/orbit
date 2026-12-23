@@ -129,3 +129,12 @@ func (r *Runner) sleepWhenIdle(ctx context.Context, jobID string, stepIdx int, s
 		}
 	}
 }
+
+// SleepWhenIdle starts a job that puts a device to sleep once it is unused.
+// Orbit uses it for devices it woke itself; the job can be cancelled.
+func (r *Runner) SleepWhenIdle(ctx context.Context, deviceID string, minutes int) error {
+	_, err := r.EnqueueWorkflow(ctx, model.Workflow{Name: "Sleep after CI", Steps: []model.WorkflowStep{{
+		Type: "sleep_when_idle", Label: fmt.Sprintf("Sleep after %d idle min", minutes), DeviceID: deviceID, IdleMinutes: minutes,
+	}}}, "schedule", nil, "ci")
+	return err
+}

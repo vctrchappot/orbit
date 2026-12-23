@@ -27,6 +27,14 @@ type Config struct {
 	// AllowSelfUpdate permits installing releases signed with UpdatePublicKey.
 	AllowSelfUpdate bool   `json:"allow_self_update"`
 	UpdatePublicKey string `json:"update_public_key,omitempty"`
+	// AllowCI permits running GitHub Actions jobs in limited containers, within
+	// the ceilings below (0 means half of what the container runtime has).
+	AllowCI     bool   `json:"allow_ci"`
+	CICPUs      int    `json:"ci_cpus,omitempty"`
+	CIMemoryMB  int    `json:"ci_memory_mb,omitempty"`
+	CIMaxJobs   int    `json:"ci_max_jobs,omitempty"`
+	CIImage     string `json:"ci_image,omitempty"`
+	CIAllowSudo bool   `json:"ci_allow_sudo,omitempty"`
 	// Apps are programs and services that may be started and stopped by id.
 	Apps []services.App `json:"apps,omitempty"`
 }

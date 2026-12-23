@@ -12,6 +12,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"net/url"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/vctr/compute-hub/services/agent/internal/actions"
+	"github.com/vctr/compute-hub/services/agent/internal/ci"
 	"github.com/vctr/compute-hub/services/agent/internal/config"
 	"github.com/vctr/compute-hub/services/agent/internal/files"
 	"github.com/vctr/compute-hub/services/agent/internal/gpu"
@@ -32,7 +34,7 @@ import (
 
 // AgentVersion is a variable only so release tests can stamp another number
 // with -ldflags "-X .../client.AgentVersion=x.y.z".
-var AgentVersion = "0.7.0"
+var AgentVersion = "0.8.0"
 
 var ErrRevoked = errors.New("agent credentials revoked by control plane")
 
@@ -173,6 +175,7 @@ type Runner struct {
 	prober  *services.Prober
 	browser *files.Browser
 	upd     selfUpdate
+	ci      *ci.Manager // outlives a connection: jobs keep running across one
 }
 
 func NewRunner(cfg config.Config, logger *slog.Logger) *Runner {
@@ -183,6 +186,8 @@ func NewRunner(cfg config.Config, logger *slog.Logger) *Runner {
 		logger:  logger,
 		prober:  prober,
 		browser: files.NewBrowser(cfg.FileRoots, cfg.AllowFileWrite),
+		ci: ci.New(ci.Options{Enabled: cfg.AllowCI, CPUs: cfg.CICPUs, MemoryMB: cfg.CIMemoryMB,
+			MaxJobs: cfg.CIMaxJobs, Image: cfg.CIImage, AllowSudo: cfg.CIAllowSudo}, logger),
 	}
 }
 
@@ -191,6 +196,7 @@ func (r *Runner) Run(parent context.Context) error {
 	defer cancel()
 	r.upd.stop = cancel // ends the connection and any backoff wait for a restart
 	r.resumeUpdate()
+	defer r.ci.Close() // also before an update restarts the agent
 	attempt := 0
 	for {
 		if r.restartRequested() {
@@ -284,7 +290,9 @@ func (r *Runner) runOnce(ctx context.Context) error {
 	caps := r.capabilities()
 	caps.Terminal, caps.Tunnels = r.cfg.AllowTerminal, r.cfg.AllowTunnels
 	sendHeartbeatForce := func(hbCtx context.Context, force bool) error {
-		hb := CollectHeartbeat(hbCtx, caps, r.prober, force)
+		now := caps
+		now.CI = r.ci.Capability(hbCtx, runtime.GOARCH)
+		hb := CollectHeartbeat(hbCtx, now, r.prober, force)
 		raw, err := json.Marshal(hb)
 		if err != nil {
 			return err
@@ -309,6 +317,15 @@ func (r *Runner) runOnce(ctx context.Context) error {
 	defer connCancel()
 
 	go keepalive(connCtx, conn, connCancel)
+
+	r.ci.SetSender(func(typ string, payload any) error {
+		raw, err := json.Marshal(payload)
+		if err != nil {
+			return err
+		}
+		return sendJSON(connCtx, envelope{Type: typ, Timestamp: time.Now().UTC(), Payload: raw})
+	})
+	defer r.ci.SetSender(nil)
 
 	interval := time.Duration(r.cfg.HeartbeatIntervalSeconds) * time.Second
 	if interval < 5*time.Second {
@@ -360,6 +377,21 @@ func (r *Runner) runOnce(ctx context.Context) error {
 				continue
 			}
 			go r.serveStream(connCtx, env.ID, req)
+
+		case "ci_run":
+			var req ci.Request
+			if err := json.Unmarshal(env.Payload, &req); err != nil {
+				continue
+			}
+			go r.ci.Start(connCtx, req)
+
+		case "ci_cancel":
+			var req struct {
+				Name string `json:"name"`
+			}
+			if json.Unmarshal(env.Payload, &req) == nil {
+				r.ci.Cancel(req.Name)
+			}
 
 		case "wake_relay":
 			var req wake.Request

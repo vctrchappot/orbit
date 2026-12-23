@@ -24,12 +24,17 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 usage() {
   cat >&2 <<USAGE
-Usage: $0 --server <URL> --token <ENROLLMENT_TOKEN> [--name <NAME>] [--allow-power-actions] [--allow-service-control] [--allow-terminal] [--allow-tunnels] [--update-key <KEY>] [--binary <path>] [--linger]
+Usage: $0 --server <URL> --token <ENROLLMENT_TOKEN> [--name <NAME>] [--allow-power-actions] [--allow-service-control] [--allow-terminal] [--allow-tunnels] [--allow-ci] [--update-key <KEY>] [--binary <path>] [--linger]
        $0 --uninstall
 
   --linger   Start the agent at boot before you log in (runs 'loginctl enable-linger' for your user).
 USAGE
 }
+
+ALLOW_CI=""
+# Rootless podman starts its containers through the setuid helpers newuidmap and
+# newgidmap, so CI is the one case where the service may gain privileges.
+NO_NEW_PRIVILEGES=yes
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -41,6 +46,7 @@ while [[ $# -gt 0 ]]; do
     --allow-service-control) ALLOW_SERVICE="--allow-service-control"; shift ;;
     --allow-terminal) ALLOW_TERMINAL="--allow-terminal"; shift ;;
     --allow-tunnels) ALLOW_TUNNELS="--allow-tunnels"; shift ;;
+    --allow-ci) ALLOW_CI="--allow-ci"; NO_NEW_PRIVILEGES=no; shift ;;
     --update-key) UPDATE_KEY="$2"; shift 2 ;;
     --linger) LINGER=1; shift ;;
     --uninstall) UNINSTALL=1; shift ;;
@@ -99,6 +105,7 @@ echo "Enrolling agent with ${SERVER}..."
   ${ALLOW_SERVICE} \
   ${ALLOW_TERMINAL} \
   ${ALLOW_TUNNELS} \
+  ${ALLOW_CI} \
   --update-key "${UPDATE_KEY}"
 chmod 600 "${CONFIG_PATH}"
 
@@ -114,7 +121,7 @@ Type=simple
 ExecStart=${INSTALL_DIR}/compute-hub-agent run --config ${CONFIG_PATH}
 Restart=always
 RestartSec=5
-NoNewPrivileges=yes
+NoNewPrivileges=${NO_NEW_PRIVILEGES}
 
 [Install]
 WantedBy=default.target

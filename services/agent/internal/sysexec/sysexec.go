@@ -71,6 +71,7 @@ func extraDirs() []string {
 			"/opt/homebrew/bin",
 			"/usr/local/bin",
 			"/Applications/Docker.app/Contents/Resources/bin",
+			"/opt/podman/bin",
 			filepath.Join(home, ".docker", "bin"),
 			"/Applications/Ollama.app/Contents/Resources",
 		}

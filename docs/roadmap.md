@@ -67,9 +67,15 @@
 - [x] Registered apps, processes, keep-running, groups, tags, diagnostics
 - [x] On-demand sessions and event automations
 - [x] `orbit` command line, complete OpenAPI document, backup/restore without extra tools
-- [ ] Upgrade the VIVO laptop to 0.7 (see `docs/upgrade-0.7.md`)
+- [ ] Upgrade the VIVO laptop to 0.8 (see `docs/upgrade-0.8.md`)
 - [ ] Restore tested on the VIVO laptop
 - [ ] Enroll and verify all real devices
+
+## v0.8 — Distributed CI/CD
+- [x] GitHub Actions jobs on own devices: queue, sizes, scheduling, wake and suspend (see `docs/ci.md`)
+- [x] One-job runners in limited containers, live output, opt-in automatic deployment
+- [ ] Verified with a real GitHub token, repository and container runtime
+- [ ] Verified on the VIVO laptop, including priority of the control plane under load
 
 ## Open
 - [ ] GitHub billing: CI and release workflows do not start until it is fixed

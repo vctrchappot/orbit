@@ -1,11 +1,11 @@
-# Umstieg auf Orbit 0.7
+# Umstieg auf Orbit 0.8
 
 Gilt für eine bestehende Installation (Server auf dem VIVO, Agent auf dem Mac). Geräte,
 Konten, Verlauf und Einstellungen bleiben erhalten. Niemand muss neu eingeschrieben werden.
 
 ## Was sich an den Daten ändert
 
-Beim ersten Start wendet der Server die Migrationen `0006` bis `0009` an. Sie ergänzen nur
+Beim ersten Start wendet der Server die Migrationen `0006` bis `0010` an. Sie ergänzen nur
 Spalten und Tabellen. Ein älterer Server soll diese Datenbank trotzdem nicht öffnen: Der Weg
 zurück führt über die Sicherung aus Schritt 1.
 
@@ -13,9 +13,9 @@ zurück führt über die Sicherung aus Schritt 1.
 
 ```bash
 systemctl --user stop orbit-core
-mkdir -p ~/orbit-before-0.7
-cp -p ~/.local/share/orbit/data/compute-hub.db* ~/orbit-before-0.7/
-cp -p ~/.config/orbit/orbit.env ~/orbit-before-0.7/
+mkdir -p ~/orbit-before-0.8
+cp -p ~/.local/share/orbit/data/compute-hub.db* ~/orbit-before-0.8/
+cp -p ~/.config/orbit/orbit.env ~/orbit-before-0.8/
 systemctl --user start orbit-core
 ```
 
@@ -29,10 +29,10 @@ tailscale file cp bin/orbit-server-linux-amd64.tar.gz <vivo-name>:
 ## 3. Auf dem VIVO: einmal von Hand installieren
 
 ```bash
-mkdir -p ~/orbit-0.7
-tailscale file get ~/orbit-0.7
-tar -xzf ~/orbit-0.7/orbit-server-linux-amd64.tar.gz -C ~/orbit-0.7
-~/orbit-0.7/orbit-server/install.sh
+mkdir -p ~/orbit-0.8
+tailscale file get ~/orbit-0.8
+tar -xzf ~/orbit-0.8/orbit-server-linux-amd64.tar.gz -C ~/orbit-0.8
+~/orbit-0.8/orbit-server/install.sh
 ```
 
 Der Installer verschiebt die alte Programmversion nach
@@ -66,10 +66,12 @@ Windows und Linux: neues Paket mit `make dist-agent` bauen und den Installer ern
 wie in [agent-windows-linux.md](agent-windows-linux.md), oder das Update aus dem Dashboard
 anstossen, sobald `--allow-self-update` gesetzt ist.
 
+Für CI/CD auf eigenen Geräten danach [ci.md](ci.md) folgen.
+
 ## 5. Prüfen
 
 - Dashboard öffnen, alle Geräte sind da und das laufende ist online.
-- **Settings → Updates** zeigt Version 0.7.0.
+- **Settings → Updates** zeigt Version 0.8.0.
 - Geräteseite → Wake-Diagnose ansehen.
 - **Settings → Updates → Backup** herunterladen.
 
@@ -78,8 +80,8 @@ anstossen, sobald `--allow-self-update` gesetzt ist.
 ```bash
 systemctl --user stop orbit-core orbit-web orbit-gateway
 cd ~/.local/share/orbit
-mkdir -p data/failed-0.7 && mv data/compute-hub.db* data/failed-0.7/
-cp -p ~/orbit-before-0.7/compute-hub.db* data/
+mkdir -p data/failed-0.8 && mv data/compute-hub.db* data/failed-0.8/
+cp -p ~/orbit-before-0.8/compute-hub.db* data/
 ```
 
 Danach das alte Paket erneut mit seinem `install.sh` installieren. Hast du es nicht mehr,

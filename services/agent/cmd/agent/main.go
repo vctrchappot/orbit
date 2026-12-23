@@ -73,6 +73,7 @@ func cmdEnroll(args []string) error {
 	updateKey := fs.String("update-key", "", "Release public key; enables signed self-updates from the control plane")
 	allowTerminal := fs.Bool("allow-terminal", false, "Allow an interactive shell as this user from the dashboard")
 	allowTunnels := fs.Bool("allow-tunnels", false, "Allow forwarding this machine's TCP ports (also VNC and RDP)")
+	ciFlags := addCIFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -105,6 +106,7 @@ func cmdEnroll(args []string) error {
 		AllowSelfUpdate:          *updateKey != "",
 		UpdatePublicKey:          *updateKey,
 	}
+	ciFlags.apply(fs, &cfg)
 	if err := config.Save(*configPath, cfg); err != nil {
 		return err
 	}
@@ -199,6 +201,7 @@ func cmdConfigure(args []string) error {
 	allowTerminal := fs.Bool("allow-terminal", false, "Allow an interactive shell as this user from the dashboard")
 	allowTunnels := fs.Bool("allow-tunnels", false, "Allow forwarding this machine's TCP ports (also VNC and RDP)")
 	updateKey := fs.String("update-key", "", "Release public key that signed updates must match")
+	ciFlags := addCIFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -206,7 +209,7 @@ func cmdConfigure(args []string) error {
 	if err != nil {
 		return err
 	}
-	changed := false
+	changed := ciFlags.apply(fs, &cfg)
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
 		case "allow-power-actions":
@@ -228,7 +231,7 @@ func cmdConfigure(args []string) error {
 		}
 	})
 	if !changed {
-		return fmt.Errorf("nothing to change: pass --allow-terminal, --allow-tunnels, --allow-power-actions, --allow-service-control, --file-roots, --allow-file-write, --allow-self-update and/or --update-key")
+		return fmt.Errorf("nothing to change: pass --allow-terminal, --allow-tunnels, --allow-power-actions, --allow-service-control, --file-roots, --allow-file-write, --allow-self-update, --update-key and/or --allow-ci")
 	}
 	if cfg.AllowSelfUpdate {
 		if _, err := update.ParsePublicKey(cfg.UpdatePublicKey); err != nil {
@@ -239,6 +242,7 @@ func cmdConfigure(args []string) error {
 		return err
 	}
 	fmt.Printf("  Terminal: %v, port forwarding: %v\n", cfg.AllowTerminal, cfg.AllowTunnels)
+	printCI(cfg)
 	fmt.Printf("Updated %s\n  Power actions enabled: %v\n  Service control enabled: %v\n  File roots: %v (write=%v)\nSelf-update enabled: %v\nRestart the agent for the change to take effect.\n",
 		*configPath, cfg.AllowPowerActions, cfg.AllowServiceControl, cfg.FileRoots, cfg.AllowFileWrite, cfg.AllowSelfUpdate)
 	return nil

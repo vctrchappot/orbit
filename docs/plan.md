@@ -31,3 +31,4 @@ protocol additions stay backward compatible with agent 0.5.0.
 - [x] 4. Groups/tags, readiness, processes/services, monitoring/logs
 - [x] 5. On-demand sessions, automations
 - [x] 6. CLI, API docs, backup/recovery, migration guide, release bundle
+- [x] 7. Distributed CI/CD (`docs/ci.md`); real-runtime verification is open

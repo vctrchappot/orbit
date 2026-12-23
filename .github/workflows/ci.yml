@@ -21,7 +21,10 @@ jobs:
         # Windows and macOS minutes are expensive on private repositories, so
         # they run for releases and on demand ("Run workflow").
         os: ${{ fromJSON((github.event_name == 'workflow_dispatch' || github.ref_type == 'tag') && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest"]') }}
-    runs-on: ${{ matrix.os }}
+    # Set the repository variable ORBIT_RUNS_ON, for example to
+    # ["self-hosted","orbit","orbit-m"], to run the Linux jobs on your own
+    # devices instead of GitHub's (see docs/ci.md).
+    runs-on: ${{ fromJSON(matrix.os == 'ubuntu-latest' && vars.ORBIT_RUNS_ON || format('"{0}"', matrix.os)) }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -40,7 +43,7 @@ jobs:
         run: python3 scripts/e2e_update.py
 
   core:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.ORBIT_RUNS_ON || '"ubuntu-latest"') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -54,7 +57,7 @@ jobs:
           done
 
   web:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.ORBIT_RUNS_ON || '"ubuntu-latest"') }}
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4

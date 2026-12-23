@@ -357,16 +357,102 @@ def database_backup(api, work):
     check(out.returncode != 0, "no restore while the server runs")
 
 
-def scenario(api, work, run_agent):
+# Stands in for docker so the real agent can be driven without one. It proves
+# the protocol between server and agent, not the isolation of a container.
+CONTAINER_SHIM = """#!/bin/sh
+case "$1" in
+  info) case "$0" in
+    *podman) echo '{"host":{"cpus":8,"memTotal":17179869184,"cgroupControllers":["cpu","memory"],"security":{"rootless":false}}}' ;;
+    *) echo '{"NCPU":8,"MemTotal":17179869184,"OSType":"linux","MemoryLimit":true,"CpuCfsQuota":true}' ;;
+  esac ;;
+  run) echo "job output from the runner"; [ "$ORBIT_JITCONFIG" = ZTJl ] && echo "configured"; sleep 2 ;;
+esac
+"""
+
+
+class FakeGitHub:
+    """One queued job in a private repository."""
+
+    def __init__(self):
+        self.runners, self.done = [], False
+        fake = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def reply(self, status, body):
+                data = json.dumps(body).encode()
+                self.send_response(status)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def job(self):
+                state = "completed" if fake.done else "in_progress" if fake.runners else "queued"
+                return {"id": 7, "run_id": 1, "name": "build", "workflow_name": "CI", "head_branch": "main",
+                        "labels": ["self-hosted", "orbit", "orbit-s"], "status": state,
+                        "conclusion": "success" if fake.done else None,
+                        "runner_name": fake.runners[0] if fake.runners else None}
+
+            def do_GET(self):
+                path, _, query = self.path.partition("?")
+                if path == "/repos/me/app":
+                    return self.reply(200, {"private": True})
+                if path == "/repos/me/app/actions/runs":
+                    runs = [{"id": 1}] if not fake.done and "status=queued" in query else []
+                    return self.reply(200, {"workflow_runs": runs})
+                if path == "/repos/me/app/actions/runs/1/jobs":
+                    return self.reply(200, {"jobs": [self.job()]})
+                if path == "/repos/me/app/actions/jobs/7":
+                    return self.reply(200, self.job())
+                self.reply(404, {})
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                fake.runners.append(body["name"])
+                self.reply(201, {"runner": {"id": 9}, "encoded_jit_config": "ZTJl"})
+
+            def do_DELETE(self):
+                self.reply(204, {})
+
+            def log_message(self, *args):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+
+
+def ci_job(api, device, github):
+    """A queued GitHub job runs on the agent and its output reaches the server."""
+    status, body = api.call("/ci/settings", {"repo": "me/app", "token": "gh-token", "enabled": True,
+                                             "suspend_minutes": 0, "password": PASSWORD}, method="PUT")
+    check(status == 204, f"repository connected ({status} {body})")
+    # The agent runs next to the server here; treat it as a separate node.
+    check(api.call(f"/ci/nodes/{device['id']}", {"enabled": True, "primary": False}, method="PUT")[0] == 204, "node set up")
+
+    def runner():
+        found = api.call("/ci")[1]["runners"]
+        return found[0] if found and found[0]["status"] in ("done", "failed") else None
+
+    done = wait("CI job ran on the agent", runner, 90)
+    check(done["status"] == "done", f"runner finished ({done.get('message')})")
+    lines = api.call(f"/ci/runners/{done['name']}/log")[1]["lines"]
+    check("job output from the runner" in lines and "configured" in lines, f"live output stored ({lines})")
+    github.done = True
+    wait("job completed", lambda: api.call("/ci")[1]["jobs"][0]["status"] == "completed", 60)
+    check(len(github.runners) == 1, "exactly one runner for one job")
+
+
+def scenario(api, work, run_agent, github=None):
     status, body = api.call("/enrollment-tokens", {"label": "e2e"})
     check(status == 201, "enrollment token created")
     config = work / "agent.json"
     shared = work / "shared"
     shared.mkdir()
+    ci = ["--allow-ci", "--ci-image", "local/runner:test"] if github else []
     subprocess.run(
         [str(work / ("agent" + EXE)), "enroll", "--server", api.base, "--token", body["token"],
          "--name", "E2E", "--config", str(config), "--file-roots", str(shared), "--allow-file-write",
-         "--allow-terminal", "--allow-tunnels", "--allow-service-control"],
+         "--allow-terminal", "--allow-tunnels", "--allow-service-control", *ci],
         check=True,
     )
     port = register_demo_app(work, config)
@@ -391,6 +477,8 @@ def scenario(api, work, run_agent):
     fleet_care(api, device, port)
     session(api, device, port)
     cli(api, work, device)
+    if github:
+        ci_job(api, device, github)
     database_backup(api, work)
     return device
 
@@ -414,6 +502,15 @@ def main():
             COMPUTE_HUB_TUNNEL_HOST="127.0.0.1",
         )
         procs, logs = [], []
+        github, agent_env = None, dict(os.environ)
+        if os.name != "nt":
+            github = FakeGitHub()
+            env["COMPUTE_HUB_GITHUB_API"] = github.url
+            (work / "bin").mkdir()
+            for name in ("docker", "podman"):
+                (work / "bin" / name).write_text(CONTAINER_SHIM)
+                (work / "bin" / name).chmod(0o755)
+            agent_env["PATH"] = f"{work / 'bin'}{os.pathsep}{agent_env['PATH']}"
 
         def start(name, args, environment=None):
             log = open(work / f"{name}.log", "w")
@@ -426,7 +523,8 @@ def main():
             api = API(base)
             wait("control plane", lambda: api.call("/auth/status")[0] == 200)
             check(api.call("/auth/login", {"email": "e2e@example.com", "password": PASSWORD})[0] == 200, "sign in")
-            scenario(api, work, lambda cfg: start("agent", [str(work / ("agent" + EXE)), "run", "--config", str(cfg)]))
+            scenario(api, work, lambda cfg: start("agent", [str(work / ("agent" + EXE)), "run", "--config", str(cfg)], agent_env),
+                     github)
             print("\nend-to-end test passed")
         except BaseException:
             for name, log in logs:

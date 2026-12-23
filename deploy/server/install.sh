@@ -106,13 +106,19 @@ $4
 WantedBy=default.target
 UNIT
 }
+# Orbit goes first: CI jobs on this machine get what is left.
+PRIORITY="CPUWeight=900
+IOWeight=900"
 UPDATER_ENV="Environment=COMPUTE_HUB_UPDATER_UNIT=orbit-update.service COMPUTE_HUB_APP_DIR=${APP}"
 unit orbit-core "Orbit control plane" "${APP}/compute-hub-core" "EnvironmentFile=${ENV_FILE}
 ${UPDATER_ENV}
 StandardOutput=append:${DATA}/core.log
-StandardError=append:${DATA}/core.log"
-unit orbit-web "Orbit web app" "${NODE} ${APP}/web/apps/web/server.js" "Environment=NODE_ENV=production HOSTNAME=127.0.0.1 PORT=3000"
-unit orbit-gateway "Orbit gateway" "${NODE} ${APP}/gateway.mjs" ""
+StandardError=append:${DATA}/core.log
+MemoryLow=384M
+${PRIORITY}"
+unit orbit-web "Orbit web app" "${NODE} ${APP}/web/apps/web/server.js" "Environment=NODE_ENV=production HOSTNAME=127.0.0.1 PORT=3000
+${PRIORITY}"
+unit orbit-gateway "Orbit gateway" "${NODE} ${APP}/gateway.mjs" "${PRIORITY}"
 
 # Runs apart from the control plane, so it can restart it and roll back.
 cat > "${UNITS}/orbit-update.service" <<UNIT

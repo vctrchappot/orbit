@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Orbit Control Plane API
-  version: 0.7.0
+  version: 0.8.0
   description: |
     Self-hosted personal infrastructure control plane API.
     All management endpoints require authentication and role-based authorization.
@@ -690,3 +690,56 @@ paths:
       summary: Probe private Tailscale/LAN reachability across all real registered devices concurrently (operator+)
       responses:
         "200": { description: Probe results }
+  /ci:
+    get:
+      summary: 'CI queue, runners, devices and settings (the token is never returned)'
+      description: 'viewer+.'
+      responses:
+        "200": { description: '{settings, error, polled_at?, jobs[], runners[], nodes[], sizes[]}' }
+  /ci/runners/{name}/log:
+    get:
+      summary: 'Output of one runner, at most 5000 lines'
+      description: 'Browser session, operator+.'
+      responses:
+        "200": { description: '{runner, lines[]}' }
+        "404": { description: 'Unknown runner' }
+  /ci/runners/{name}/cancel:
+    post:
+      summary: 'Stop a runner; GitHub then fails its job'
+      description: 'Browser session, operator+.'
+      responses:
+        "204": { description: 'Stopped' }
+  /ci/settings:
+    put:
+      summary: 'Connect a private GitHub repository'
+      description: 'Browser session, admin. Public repositories are refused. An empty token keeps the stored one for the same repository.'
+      requestBody:
+        description: '{repo, token?, enabled, suspend_minutes, password}'
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "204": { description: 'Saved' }
+        "422": { description: 'The repository is public' }
+  /ci/nodes/{id}:
+    put:
+      summary: 'Use a device for CI or not, and mark the primary node'
+      description: 'Browser session, admin. primary null means detect by hostname.'
+      requestBody:
+        description: '{enabled, primary?}'
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "204": { description: 'Saved' }
+  /system/updates/policy:
+    put:
+      summary: 'Turn automatic deployment of signed releases on or off'
+      description: 'Browser session, admin.'
+      requestBody:
+        description: '{auto_install, password}'
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200": { description: 'OK' }

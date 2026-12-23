@@ -50,7 +50,8 @@ Or run manually — see [docs/local-development.md](docs/local-development.md).
 - [Sessions & files](docs/sessions-and-files.md)
 - [On-demand sessions & automations](docs/sessions-and-automations.md)
 - [Command line](docs/cli.md)
-- [Upgrading to 0.7 (German)](docs/upgrade-0.7.md)
+- [CI/CD on your own devices (German)](docs/ci.md)
+- [Upgrading to 0.8 (German)](docs/upgrade-0.8.md)
 - [Agent self-updates](docs/agent-updates.md)
 - [MCP server](services/mcp/README.md)
 - [OpenAPI Contract](contracts/openapi.yaml)
@@ -62,6 +63,7 @@ Or run manually — see [docs/local-development.md](docs/local-development.md).
 - Zero cloud dependencies (no Firebase, Vercel, or paid SaaS).
 - No hardcoded credentials; passwords hashed with Argon2id, tokens stored as SHA-256 hashes.
 - No unrestricted shell execution endpoint.
+- CI jobs (opt-in per device, private repositories only) run in limited, unprivileged, single-use containers.
 - Tailscale-only remote access recommended (loopback bind by default).
 - FileVault, SIP, BitLocker, UAC, and OS firewalls are never weakened; agents run per-user, never as root/SYSTEM.
 - Clearly labeled demo devices (`is_demo: true`) — real hardware status is never simulated.

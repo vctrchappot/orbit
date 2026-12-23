@@ -343,10 +343,15 @@ func (r *Runner) EnqueueWorkflow(ctx context.Context, wf model.Workflow, trigger
 		}
 	}
 
-	wfID := wf.ID
+	// Jobs Orbit creates itself belong to no stored workflow.
+	var wfID *string
+	if wf.ID != "" {
+		id := wf.ID
+		wfID = &id
+	}
 	job, err := r.store.CreateJob(ctx, model.Job{
 		Kind:              "workflow",
-		WorkflowID:        &wfID,
+		WorkflowID:        wfID,
 		WorkflowName:      wf.Name,
 		DeviceID:          firstDevice,
 		Title:             wf.Name,

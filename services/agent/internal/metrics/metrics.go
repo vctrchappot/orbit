@@ -27,6 +27,21 @@ type Capabilities struct {
 	FileStream bool `json:"file_stream"`
 	// WakeRelay means this agent can send magic packets for its neighbours.
 	WakeRelay bool `json:"wake_relay"`
+	// CI is set when this device may run GitHub Actions jobs.
+	CI *CICapability `json:"ci,omitempty"`
+}
+
+// CICapability is what this device grants to CI right now.
+type CICapability struct {
+	Runtime  string   `json:"runtime,omitempty"`
+	Rootless bool     `json:"rootless"`
+	Arch     string   `json:"arch"` // of the Linux containers: x64 or arm64
+	CPUs     int      `json:"cpus"`
+	MemoryMB int      `json:"memory_mb"`
+	MaxJobs  int      `json:"max_jobs"`
+	Running  []string `json:"running"`
+	// Problem says why CI cannot run although it is allowed.
+	Problem string `json:"problem,omitempty"`
 }
 
 type Snapshot struct {

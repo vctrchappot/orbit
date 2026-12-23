@@ -29,6 +29,7 @@ func (s *Server) registerUpdateRoutes() {
 		s.mux.Handle(pattern, s.requireSession(model.RoleAdmin, fn))
 	}
 	handle("POST /api/v1/system/backup", s.handleBackupDownload)
+	handle("PUT /api/v1/system/updates/policy", s.handleUpdatePolicy)
 	handle("GET /api/v1/system/updates", s.handleUpdateOverview)
 	handle("POST /api/v1/system/updates/check", s.handleUpdateCheck)
 	handle("PUT /api/v1/system/updates/source", s.handleUpdateSource)
@@ -161,7 +162,8 @@ func (s *Server) handleUpdateOverview(w http.ResponseWriter, r *http.Request) {
 		"server": map[string]any{
 			"version": s.cfg.Version, "installable": reason == "", "reason": reason,
 			"status": status, "busy": status.Busy(), "downloaded": staged,
-			"source": map[string]any{"repo": src.Repo, "has_token": src.Token != ""},
+			"source":       map[string]any{"repo": src.Repo, "has_token": src.Token != ""},
+			"auto_install": s.autoInstall(),
 		},
 		"agents": map[string]any{"release_version": rel.Version, "devices": rows},
 	})
@@ -292,53 +294,64 @@ func (s *Server) handleUpdateInstall(w http.ResponseWriter, r *http.Request) {
 	if !s.confirmPassword(w, r, req.Password) {
 		return
 	}
+	u := userFromCtx(r)
+	from := s.cfg.Version
+	version, fail := s.installRelease(r.Context(), req.Version, req.UpdateAgents, &u.ID, u.Email)
+	if fail != nil {
+		writeError(w, fail.status, fail.code, fail.message)
+		return
+	}
+	s.auditUpdate(r, "system.update.install", "success", "", map[string]any{"from_version": from, "to_version": version, "update_agents": req.UpdateAgents})
+	writeJSON(w, http.StatusAccepted, map[string]any{"status": selfupdate.ReadStatus(s.cfg.UpdatesDir)})
+}
+
+type installError struct {
+	status        int
+	code, message string
+}
+
+// installRelease hands a verified, newer release to the updater, which checks
+// health and rolls back by itself. Both the dashboard and automatic
+// deployments go through here.
+func (s *Server) installRelease(ctx context.Context, want string, updateAgents bool, userID *string, email string) (string, *installError) {
 	pub, err := selfupdate.LoadPublicKey(s.cfg.UpdateKeyPath)
 	if err != nil || s.cfg.UpdaterUnit == "" {
-		writeError(w, http.StatusConflict, "not_installable", "This server has no updater set up. Run the installer of the release once.")
-		return
+		return "", &installError{http.StatusConflict, "not_installable", "This server has no updater set up. Run the installer of the release once."}
 	}
 	s.updateMu.Lock()
 	defer s.updateMu.Unlock()
 	if selfupdate.ReadStatus(s.cfg.UpdatesDir).Busy() {
-		writeError(w, http.StatusConflict, "update_in_progress", "A server update is already running")
-		return
+		return "", &installError{http.StatusConflict, "update_in_progress", "A server update is already running"}
 	}
-	m, _, err := selfupdate.OpenStaged(s.cfg.UpdatesDir, req.Version, pub)
+	m, _, err := selfupdate.OpenStaged(s.cfg.UpdatesDir, want, pub)
 	if err != nil {
-		writeError(w, http.StatusUnprocessableEntity, "invalid_release", err.Error())
-		return
+		return "", &installError{http.StatusUnprocessableEntity, "invalid_release", err.Error()}
 	}
 	// Refuses replaying an older signed release.
 	if !releases.Newer(m.Version, s.cfg.Version) {
-		writeError(w, http.StatusConflict, "not_newer", "Only newer versions can be installed")
-		return
+		return "", &installError{http.StatusConflict, "not_newer", "Only newer versions can be installed"}
 	}
-	if req.UpdateAgents {
+	if updateAgents {
 		// Queued now, sent once the new release is being served. If the server
 		// rolls back, the release never appears and nothing is sent.
-		rows, _, err := s.agentRows(r.Context())
+		rows, _, err := s.agentRows(ctx)
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, "internal_error", "Failed to load devices")
-			return
+			return "", &installError{http.StatusInternalServerError, "internal_error", "Failed to load devices"}
 		}
-		u := userFromCtx(r)
 		for _, row := range rows {
 			if releases.Newer(m.Version, row.Version) && row.Reason == "" {
-				_ = s.store.EnqueueUpdate(r.Context(), store.QueuedUpdate{DeviceID: row.DeviceID, TargetVersion: m.Version, UserID: &u.ID, Email: u.Email})
+				_ = s.store.EnqueueUpdate(ctx, store.QueuedUpdate{DeviceID: row.DeviceID, TargetVersion: m.Version, UserID: userID, Email: email})
 			}
 		}
 	}
 	if err := selfupdate.Request(s.cfg.UpdatesDir, s.cfg.Version, m.Version); err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to record the update request")
-		return
+		return "", &installError{http.StatusInternalServerError, "internal_error", "Failed to record the update request"}
 	}
-	if err := s.startUpdater(r.Context(), s.cfg.UpdaterUnit); err != nil {
+	if err := s.startUpdater(ctx, s.cfg.UpdaterUnit); err != nil {
 		selfupdate.Abort(s.cfg.UpdatesDir, "Could not start the updater: "+err.Error())
-		writeError(w, http.StatusInternalServerError, "updater_failed", "Could not start the updater")
-		return
+		return "", &installError{http.StatusInternalServerError, "updater_failed", "Could not start the updater"}
 	}
-	s.auditUpdate(r, "system.update.install", "success", "", map[string]any{"from_version": s.cfg.Version, "to_version": m.Version, "update_agents": req.UpdateAgents})
-	writeJSON(w, http.StatusAccepted, map[string]any{"status": selfupdate.ReadStatus(s.cfg.UpdatesDir)})
+	return m.Version, nil
 }
 
 func (s *Server) handleQueueAgentUpdates(w http.ResponseWriter, r *http.Request) {
@@ -406,6 +419,10 @@ func (s *Server) dispatchQueuedUpdate(ctx context.Context, dev model.Device) {
 	defer s.queueMu.Unlock()
 	q, ok, err := s.store.QueuedUpdate(ctx, dev.ID)
 	if err != nil || !ok || q.ActionID != "" || !s.hub.IsAgentConnected(dev.ID) || !slices.Contains(dev.Capabilities.Actions, updateAction) {
+		return
+	}
+	// A queued update waits until CI jobs on the device are done.
+	if ci := dev.Capabilities.CI; ci != nil && len(ci.Running) > 0 {
 		return
 	}
 	rel, ok := releases.Load(s.cfg.ReleaseDir)

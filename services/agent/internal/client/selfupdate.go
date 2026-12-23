@@ -146,6 +146,11 @@ func (r *Runner) startUpdate(ctx context.Context, actionID string, caps metrics.
 		fail("failed", err.Error())
 		return
 	}
+	// Restarting would kill the containers of running jobs.
+	if len(r.ci.Running()) > 0 {
+		fail("failed", "CI jobs are running on this device; update it when they are done")
+		return
+	}
 	r.upd.mu.Lock()
 	if r.upd.busy {
 		r.upd.mu.Unlock()

@@ -26,7 +26,71 @@ export interface FileRootCapability {
   read_only: boolean;
 }
 
+/** What a device with --allow-ci grants to CI jobs. */
+export interface CICapability {
+  runtime: string;
+  rootless: boolean;
+  arch: "x64" | "arm64";
+  cpus: number;
+  memory_mb: number;
+  max_jobs: number;
+  running?: string[];
+  problem?: string;
+}
+
+export interface CIJob {
+  id: number;
+  repo: string;
+  run_id: number;
+  name: string;
+  workflow: string;
+  branch: string;
+  url: string;
+  labels: string[];
+  status: "queued" | "in_progress" | "completed";
+  conclusion?: string;
+  runner_name?: string;
+  /** Why the job is still waiting. */
+  note?: string;
+  queued_at: string;
+  updated_at: string;
+}
+
+export interface CIRunner {
+  name: string;
+  device_id: string;
+  repo: string;
+  labels: string[];
+  cpus: number;
+  memory_mb: number;
+  status: "starting" | "running" | "done" | "failed";
+  message?: string;
+  created_at: string;
+  finished_at?: string;
+}
+
+export interface CINode {
+  device_id: string;
+  name: string;
+  online: boolean;
+  primary: boolean;
+  enabled: boolean;
+  ci: CICapability;
+  active_jobs: number;
+}
+
+export interface CIOverview {
+  settings: { repo: string; has_token: boolean; enabled: boolean; suspend_minutes: number };
+  error: string;
+  polled_at?: string;
+  jobs: CIJob[];
+  runners: CIRunner[];
+  nodes: CINode[];
+  sizes: { name: string; cpus: number; memory_mb: number; max_minutes: number }[];
+}
+
 export interface DeviceCapabilities {
+  ci?: CICapability;
   actions: string[];
   power_actions_enabled: boolean;
   /** Mirrors the agent's local --allow-service-control opt-in (v0.3+). */
@@ -588,6 +652,8 @@ export interface LiveEvent<T = unknown> {
     | "job.updated"
     | "job.log"
     | "notification.created"
+    | "ci.updated"
+    | "ci.log"
     | "device.probed";
   timestamp: string;
   payload: T;
@@ -696,6 +762,7 @@ export interface UpdateOverview {
     busy: boolean;
     downloaded: { version: string; created_at: string }[];
     source: { repo: string; has_token: boolean };
+    auto_install: boolean;
   };
   agents: { release_version: string; devices: AgentUpdateRow[] };
 }
@@ -836,6 +903,30 @@ export class ComputeHubClient {
   }
 
   // Fleet updates (admin, browser session only)
+  getCI() {
+    return this.request<CIOverview>("/api/v1/ci");
+  }
+
+  getCILog(runner: string) {
+    return this.request<{ runner: CIRunner; lines: string[] }>(`/api/v1/ci/runners/${encodeURIComponent(runner)}/log`);
+  }
+
+  cancelCIRunner(runner: string) {
+    return this.request<void>(`/api/v1/ci/runners/${encodeURIComponent(runner)}/cancel`, { method: "POST", body: "{}" });
+  }
+
+  setCISettings(payload: { repo: string; token: string; enabled: boolean; suspend_minutes: number; password: string }) {
+    return this.request<void>("/api/v1/ci/settings", { method: "PUT", body: JSON.stringify(payload) });
+  }
+
+  setCINode(deviceId: string, enabled: boolean, primary: boolean | null) {
+    return this.request<void>(`/api/v1/ci/nodes/${encodeURIComponent(deviceId)}`, { method: "PUT", body: JSON.stringify({ enabled, primary }) });
+  }
+
+  setUpdatePolicy(autoInstall: boolean, password: string) {
+    return this.request<{ auto_install: boolean }>("/api/v1/system/updates/policy", { method: "PUT", body: JSON.stringify({ auto_install: autoInstall, password }) });
+  }
+
   getUpdates() {
     return this.request<UpdateOverview>("/api/v1/system/updates");
   }

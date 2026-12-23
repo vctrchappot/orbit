@@ -45,6 +45,7 @@ type Config struct {
 	// Server self-update. UpdaterUnit is empty unless the installer set it up.
 	UpdaterUnit   string
 	UpdatesDir    string
+	CIDir         string // holds the CI settings and GitHub token
 	UpdateKeyPath string
 	// AppDir is the version link the services run from.
 	AppDir string
@@ -55,7 +56,7 @@ type Config struct {
 }
 
 // Version is stamped at build time from the VERSION file.
-var Version = "0.7.0"
+var Version = "0.8.0"
 
 func Load() Config {
 	env := getEnv("COMPUTE_HUB_ENV", "production")
@@ -95,6 +96,7 @@ func Load() Config {
 		NotifyWebhookURL:  strings.TrimSpace(os.Getenv("COMPUTE_HUB_NOTIFY_WEBHOOK_URL")),
 		TunnelHost:        strings.TrimSpace(os.Getenv("COMPUTE_HUB_TUNNEL_HOST")),
 		UpdaterUnit:       strings.TrimSpace(os.Getenv("COMPUTE_HUB_UPDATER_UNIT")),
+		CIDir:             getEnv("COMPUTE_HUB_CI_DIR", filepath.Join(filepath.Dir(getEnv("COMPUTE_HUB_DB_PATH", "./data/compute-hub.db")), "ci")),
 		UpdatesDir:        getEnv("COMPUTE_HUB_UPDATES_DIR", filepath.Join(filepath.Dir(getEnv("COMPUTE_HUB_DB_PATH", "./data/compute-hub.db")), "updates")),
 		UpdateKeyPath:     getEnv("COMPUTE_HUB_UPDATE_KEY", filepath.Join(filepath.Dir(getEnv("COMPUTE_HUB_DB_PATH", "./data/compute-hub.db")), "update.pub")),
 		AppDir:            strings.TrimSpace(os.Getenv("COMPUTE_HUB_APP_DIR")),

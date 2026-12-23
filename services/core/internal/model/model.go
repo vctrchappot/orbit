@@ -80,6 +80,8 @@ type DeviceCapabilities struct {
 	FileStream bool `json:"file_stream,omitempty"`
 	// WakeRelay means the agent can send magic packets for its neighbours.
 	WakeRelay bool `json:"wake_relay,omitempty"`
+	// CI is set when the agent was started with --allow-ci.
+	CI *CICapability `json:"ci,omitempty"`
 }
 
 // GPU is one adapter as reported by the agent. Absent values were not measurable.

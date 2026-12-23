@@ -16,7 +16,7 @@ test-go:
 # Platform code is behind build tags; vet and compile tests for every target OS.
 vet-agent-cross:
 	cd $(AGENT_SRC) && for os in darwin linux windows; do \
-		GOOS=$$os GOARCH=amd64 go vet ./... && GOOS=$$os GOARCH=amd64 go test -c -o /dev/null ./internal/metrics ./internal/actions ./internal/config ./internal/gpu ./internal/services ./internal/files ./internal/update || exit 1; \
+		GOOS=$$os GOARCH=amd64 go vet ./... && GOOS=$$os GOARCH=amd64 go test -c -o /dev/null ./internal/metrics ./internal/actions ./internal/config ./internal/gpu ./internal/services ./internal/files ./internal/update ./internal/ci || exit 1; \
 	done
 
 # Real control plane and agent on this machine.

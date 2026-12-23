@@ -1,5 +1,6 @@
 import {
   Activity,
+  Boxes,
   FolderOpen,
   GitBranch,
   Laptop,
@@ -40,6 +41,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { label: "Workflows", href: "/workflows", icon: GitBranch },
       { label: "Sessions", href: "/sessions", icon: Terminal },
       { label: "Files", href: "/files", icon: FolderOpen },
+      { label: "CI/CD", href: "/ci", icon: Boxes },
       { label: "Jobs", href: "/jobs", icon: ListChecks },
       { label: "Activity", href: "/activity", icon: Activity },
     ],

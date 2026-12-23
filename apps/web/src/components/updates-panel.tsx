@@ -34,6 +34,7 @@ export function UpdatesPanel() {
   const [progress, setProgress] = useState(0);
   const [installing, setInstalling] = useState<string | null>(null);
   const [sourceOpen, setSourceOpen] = useState(false);
+  const [policyOpen, setPolicyOpen] = useState(false);
   const [password, setPassword] = useState("");
   const [updateAgents, setUpdateAgents] = useState(true);
   const [repo, setRepo] = useState("");
@@ -108,6 +109,7 @@ export function UpdatesPanel() {
   const close = () => {
     setInstalling(null);
     setSourceOpen(false);
+    setPolicyOpen(false);
     setPassword("");
     setToken("");
     setError("");
@@ -201,6 +203,22 @@ export function UpdatesPanel() {
               </div>
             ))}
 
+          {server.installable && server.source.repo && (
+            <div className="flex items-center justify-between gap-3 border-t border-border pt-3">
+              <div className="min-w-0">
+                <p className="text-sm font-medium">Automatic deployment</p>
+                <p className="text-xs text-muted-foreground">
+                  {server.auto_install
+                    ? "New signed releases install on their own, never while CI jobs run."
+                    : "Off. New releases wait for you."}
+                </p>
+              </div>
+              <Button size="sm" variant="outline" onClick={() => setPolicyOpen(true)}>
+                {server.auto_install ? "Turn off" : "Turn on"}
+              </Button>
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center gap-3 border-t border-border pt-3">
             <Button size="sm" variant="outline" loading={working === "upload"} onClick={() => files.current?.click()}>
               <Upload className="h-3.5 w-3.5" /> {working === "upload" ? `${Math.round(progress * 100)} %` : "Upload release"}
@@ -279,6 +297,30 @@ export function UpdatesPanel() {
           {error && <p role="alert" className="text-xs text-danger">{error}</p>}
           <Button type="submit" className="w-full" loading={working === "submit"} disabled={!password}>
             Install and restart
+          </Button>
+        </form>
+      </Modal>
+
+      <Modal
+        open={policyOpen}
+        onClose={close}
+        title={server.auto_install ? "Turn off automatic deployment" : "Turn on automatic deployment"}
+        description="Orbit checks every 30 minutes and installs signed releases newer than this one, devices included. A version that fails its health check is rolled back and not tried again."
+        className="sm:max-w-md"
+      >
+        <form
+          className="space-y-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submit(() => api.setUpdatePolicy(!server.auto_install, password));
+          }}
+        >
+          <Field label="Your password" htmlFor="policy-password">
+            <Input id="policy-password" type="password" autoComplete="current-password" data-autofocus value={password} onChange={(e) => setPassword(e.target.value)} />
+          </Field>
+          {error && <p role="alert" className="text-xs text-danger">{error}</p>}
+          <Button type="submit" className="w-full" loading={working === "submit"} disabled={!password}>
+            Confirm
           </Button>
         </form>
       </Modal>
