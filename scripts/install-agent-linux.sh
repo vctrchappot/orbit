@@ -10,6 +10,8 @@ TOKEN=""
 NAME="$(hostname)"
 ALLOW_POWER=""
 ALLOW_SERVICE=""
+ALLOW_TERMINAL=""
+ALLOW_TUNNELS=""
 UPDATE_KEY=""
 LINGER=0
 UNINSTALL=0
@@ -22,7 +24,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 usage() {
   cat >&2 <<USAGE
-Usage: $0 --server <URL> --token <ENROLLMENT_TOKEN> [--name <NAME>] [--allow-power-actions] [--allow-service-control] [--update-key <KEY>] [--binary <path>] [--linger]
+Usage: $0 --server <URL> --token <ENROLLMENT_TOKEN> [--name <NAME>] [--allow-power-actions] [--allow-service-control] [--allow-terminal] [--allow-tunnels] [--update-key <KEY>] [--binary <path>] [--linger]
        $0 --uninstall
 
   --linger   Start the agent at boot before you log in (runs 'loginctl enable-linger' for your user).
@@ -37,6 +39,8 @@ while [[ $# -gt 0 ]]; do
     --binary) BINARY="$2"; shift 2 ;;
     --allow-power-actions) ALLOW_POWER="--allow-power-actions"; shift ;;
     --allow-service-control) ALLOW_SERVICE="--allow-service-control"; shift ;;
+    --allow-terminal) ALLOW_TERMINAL="--allow-terminal"; shift ;;
+    --allow-tunnels) ALLOW_TUNNELS="--allow-tunnels"; shift ;;
     --update-key) UPDATE_KEY="$2"; shift 2 ;;
     --linger) LINGER=1; shift ;;
     --uninstall) UNINSTALL=1; shift ;;
@@ -93,6 +97,8 @@ echo "Enrolling agent with ${SERVER}..."
   --config "${CONFIG_PATH}" \
   ${ALLOW_POWER} \
   ${ALLOW_SERVICE} \
+  ${ALLOW_TERMINAL} \
+  ${ALLOW_TUNNELS} \
   --update-key "${UPDATE_KEY}"
 chmod 600 "${CONFIG_PATH}"
 
@@ -101,6 +107,7 @@ cat > "${UNIT_PATH}" <<UNIT
 Description=Orbit node agent (per-user, least privilege)
 After=network-online.target
 Wants=network-online.target
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple

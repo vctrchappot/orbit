@@ -53,6 +53,9 @@ type Hub struct {
 	subscribers map[*subscriber]struct{}
 	pings       map[string]chan time.Time
 	fileReqs    map[string]pendingFileReq
+
+	pendingStreams map[string]pendingStream
+	streams        map[string]*Stream
 }
 
 func New(logger *slog.Logger) *Hub {
@@ -62,6 +65,9 @@ func New(logger *slog.Logger) *Hub {
 		subscribers: make(map[*subscriber]struct{}),
 		pings:       make(map[string]chan time.Time),
 		fileReqs:    make(map[string]pendingFileReq),
+
+		pendingStreams: make(map[string]pendingStream),
+		streams:        make(map[string]*Stream),
 	}
 }
 
@@ -115,6 +121,7 @@ func (h *Hub) RevokeAndDisconnect(deviceID string) {
 		delete(h.agents, deviceID)
 	}
 	h.mu.Unlock()
+	h.CloseStreams(deviceID)
 
 	if ac != nil {
 		_ = ac.sendJSON(context.Background(), map[string]any{

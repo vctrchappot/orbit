@@ -1,11 +1,13 @@
 package api
 
 import (
+	"context"
 	"encoding/base64"
 	"net/http"
 	"strings"
 
 	"github.com/vctr/compute-hub/services/core/internal/auth"
+	"github.com/vctr/compute-hub/services/core/internal/model"
 	"github.com/vctr/compute-hub/services/core/internal/releases"
 )
 
@@ -23,8 +25,8 @@ func (s *Server) requireAgent(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		token, found := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if found && strings.TrimSpace(token) != "" {
-			if _, err := s.store.GetDeviceByAgentTokenHash(r.Context(), auth.HashToken(strings.TrimSpace(token))); err == nil {
-				next(w, r)
+			if dev, err := s.store.GetDeviceByAgentTokenHash(r.Context(), auth.HashToken(strings.TrimSpace(token))); err == nil {
+				next(w, r.WithContext(context.WithValue(r.Context(), agentCtxKey, dev)))
 				return
 			}
 		}
@@ -54,4 +56,11 @@ func (s *Server) handleAgentReleaseFile(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	writeError(w, http.StatusNotFound, "not_found", "No such release file")
+}
+
+const agentCtxKey ctxKey = "auth_agent"
+
+func agentFromCtx(r *http.Request) model.Device {
+	d, _ := r.Context().Value(agentCtxKey).(model.Device)
+	return d
 }

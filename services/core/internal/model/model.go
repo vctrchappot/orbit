@@ -73,6 +73,11 @@ type DeviceCapabilities struct {
 	FileRoots             []FileRootCapability `json:"file_roots,omitempty"`
 	FileWriteEnabled      bool                 `json:"file_write_enabled"`
 	Metrics               []string             `json:"metrics"`
+	// Terminal and Tunnels mirror the agent's local opt-ins.
+	Terminal bool `json:"terminal,omitempty"`
+	Tunnels  bool `json:"tunnels,omitempty"`
+	// FileStream means the agent can stream large files.
+	FileStream bool `json:"file_stream,omitempty"`
 	// WakeRelay means the agent can send magic packets for its neighbours.
 	WakeRelay bool `json:"wake_relay,omitempty"`
 }

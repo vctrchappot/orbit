@@ -18,6 +18,10 @@ type Config struct {
 	AllowServiceControl      bool     `json:"allow_service_control"`
 	FileRoots                []string `json:"file_roots,omitempty"`
 	AllowFileWrite           bool     `json:"allow_file_write"`
+	// AllowTerminal permits an interactive shell as this user.
+	AllowTerminal bool `json:"allow_terminal"`
+	// AllowTunnels permits forwarding TCP ports of this machine, including VNC and RDP.
+	AllowTunnels bool `json:"allow_tunnels"`
 	// AllowSelfUpdate permits installing releases signed with UpdatePublicKey.
 	AllowSelfUpdate bool   `json:"allow_self_update"`
 	UpdatePublicKey string `json:"update_public_key,omitempty"`

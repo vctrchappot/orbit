@@ -68,6 +68,8 @@ func cmdEnroll(args []string) error {
 	fileRootsRaw := fs.String("file-roots", "", "Comma-separated allowlisted directories for scoped file browsing (empty = disabled)")
 	allowFileWrite := fs.Bool("allow-file-write", false, "Allow file uploads inside allowlisted --file-roots directories")
 	updateKey := fs.String("update-key", "", "Release public key; enables signed self-updates from the control plane")
+	allowTerminal := fs.Bool("allow-terminal", false, "Allow an interactive shell as this user from the dashboard")
+	allowTunnels := fs.Bool("allow-tunnels", false, "Allow forwarding this machine's TCP ports (also VNC and RDP)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -95,6 +97,8 @@ func cmdEnroll(args []string) error {
 		AllowServiceControl:      *allowService,
 		FileRoots:                fileRoots,
 		AllowFileWrite:           *allowFileWrite,
+		AllowTerminal:            *allowTerminal,
+		AllowTunnels:             *allowTunnels,
 		AllowSelfUpdate:          *updateKey != "",
 		UpdatePublicKey:          *updateKey,
 	}
@@ -189,6 +193,8 @@ func cmdConfigure(args []string) error {
 	fileRootsRaw := fs.String("file-roots", "", "Comma-separated allowlisted directories for scoped file browsing (empty clears)")
 	allowFileWrite := fs.Bool("allow-file-write", false, "Allow file uploads inside allowlisted --file-roots directories")
 	allowUpdate := fs.Bool("allow-self-update", false, "Allow installing signed agent releases from the control plane")
+	allowTerminal := fs.Bool("allow-terminal", false, "Allow an interactive shell as this user from the dashboard")
+	allowTunnels := fs.Bool("allow-tunnels", false, "Allow forwarding this machine's TCP ports (also VNC and RDP)")
 	updateKey := fs.String("update-key", "", "Release public key that signed updates must match")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -208,6 +214,10 @@ func cmdConfigure(args []string) error {
 			cfg.FileRoots, changed = parseCSVPaths(*fileRootsRaw), true
 		case "allow-file-write":
 			cfg.AllowFileWrite, changed = *allowFileWrite, true
+		case "allow-terminal":
+			cfg.AllowTerminal, changed = *allowTerminal, true
+		case "allow-tunnels":
+			cfg.AllowTunnels, changed = *allowTunnels, true
 		case "allow-self-update":
 			cfg.AllowSelfUpdate, changed = *allowUpdate, true
 		case "update-key":
@@ -215,7 +225,7 @@ func cmdConfigure(args []string) error {
 		}
 	})
 	if !changed {
-		return fmt.Errorf("nothing to change: pass --allow-power-actions, --allow-service-control, --file-roots, --allow-file-write, --allow-self-update and/or --update-key")
+		return fmt.Errorf("nothing to change: pass --allow-terminal, --allow-tunnels, --allow-power-actions, --allow-service-control, --file-roots, --allow-file-write, --allow-self-update and/or --update-key")
 	}
 	if cfg.AllowSelfUpdate {
 		if _, err := update.ParsePublicKey(cfg.UpdatePublicKey); err != nil {
@@ -225,6 +235,7 @@ func cmdConfigure(args []string) error {
 	if err := config.Save(*configPath, cfg); err != nil {
 		return err
 	}
+	fmt.Printf("  Terminal: %v, port forwarding: %v\n", cfg.AllowTerminal, cfg.AllowTunnels)
 	fmt.Printf("Updated %s\n  Power actions enabled: %v\n  Service control enabled: %v\n  File roots: %v (write=%v)\nSelf-update enabled: %v\nRestart the agent for the change to take effect.\n",
 		*configPath, cfg.AllowPowerActions, cfg.AllowServiceControl, cfg.FileRoots, cfg.AllowFileWrite, cfg.AllowSelfUpdate)
 	return nil

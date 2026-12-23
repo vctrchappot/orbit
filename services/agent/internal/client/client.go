@@ -73,6 +73,7 @@ func BuildCapabilities(allowPower, allowService bool, browser *files.Browser) me
 		FileWriteEnabled:      browser != nil && browser.AllowWrite(),
 		Metrics:               fams,
 		WakeRelay:             true,
+		FileStream:            browser != nil && len(fileRoots) > 0,
 	}
 }
 
@@ -278,6 +279,7 @@ func (r *Runner) runOnce(ctx context.Context) error {
 	}
 
 	caps := r.capabilities()
+	caps.Terminal, caps.Tunnels = r.cfg.AllowTerminal, r.cfg.AllowTunnels
 	sendHeartbeatForce := func(hbCtx context.Context, force bool) error {
 		hb := CollectHeartbeat(hbCtx, caps, r.prober, force)
 		raw, err := json.Marshal(hb)
@@ -348,6 +350,13 @@ func (r *Runner) runOnce(ctx context.Context) error {
 				ID:        env.ID,
 				Timestamp: time.Now().UTC(),
 			})
+
+		case "stream_open":
+			var req streamRequest
+			if err := json.Unmarshal(env.Payload, &req); err != nil {
+				continue
+			}
+			go r.serveStream(connCtx, env.ID, req)
 
 		case "wake_relay":
 			var req wake.Request

@@ -9,6 +9,8 @@ TOKEN=""
 NAME="$(scutil --get ComputerName 2>/dev/null || hostname)"
 ALLOW_POWER=""
 ALLOW_SERVICE=""
+ALLOW_TERMINAL=""
+ALLOW_TUNNELS=""
 UPDATE_KEY=""
 INSTALL_DIR="${HOME}/.local/bin"
 CONFIG_PATH="${HOME}/.config/compute-hub/agent.json"
@@ -23,13 +25,15 @@ while [[ $# -gt 0 ]]; do
     --name) NAME="$2"; shift 2 ;;
     --allow-power-actions) ALLOW_POWER="--allow-power-actions"; shift ;;
     --allow-service-control) ALLOW_SERVICE="--allow-service-control"; shift ;;
+    --allow-terminal) ALLOW_TERMINAL="--allow-terminal"; shift ;;
+    --allow-tunnels) ALLOW_TUNNELS="--allow-tunnels"; shift ;;
     --update-key) UPDATE_KEY="$2"; shift 2 ;;
     *) echo "Unknown argument: $1" >&2; exit 2 ;;
   esac
 done
 
 if [[ -z "${SERVER}" || -z "${TOKEN}" ]]; then
-  echo "Usage: $0 --server <URL> --token <ENROLLMENT_TOKEN> [--name <NAME>] [--allow-power-actions] [--allow-service-control] [--update-key <KEY>]" >&2
+  echo "Usage: $0 --server <URL> --token <ENROLLMENT_TOKEN> [--name <NAME>] [--allow-power-actions] [--allow-service-control] [--allow-terminal] [--allow-tunnels] [--update-key <KEY>]" >&2
   exit 2
 fi
 
@@ -47,6 +51,8 @@ echo "Enrolling agent with ${SERVER}..."
   --config "${CONFIG_PATH}" \
   ${ALLOW_POWER} \
   ${ALLOW_SERVICE} \
+  ${ALLOW_TERMINAL} \
+  ${ALLOW_TUNNELS} \
   --update-key "${UPDATE_KEY}"
 
 chmod 600 "${CONFIG_PATH}"

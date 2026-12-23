@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """End-to-end test: builds the control plane and agent for this OS, enrolls the
 agent against a throwaway database and exercises the real protocol."""
+import base64
+import hashlib
 import http.cookiejar
+import http.server
 import json
 import os
 import pathlib
@@ -10,6 +13,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -29,7 +33,19 @@ class API:
     def __init__(self, base):
         self.base = base
         jar = http.cookiejar.CookieJar()
+        self.jar = jar
         self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+
+    def raw(self, path, data=None, method=None):
+        req = urllib.request.Request(
+            self.base + "/api/v1" + path, data=data, method=method,
+            headers={"Origin": self.base, "Content-Type": "application/octet-stream"},
+        )
+        try:
+            with self.opener.open(req, timeout=60) as res:
+                return res.status, res.read()
+        except urllib.error.HTTPError as err:
+            return err.code, err.read()
 
     def call(self, path, body=None, method=None):
         req = urllib.request.Request(
@@ -44,6 +60,125 @@ class API:
                 return res.status, json.loads(raw) if raw else {}
         except urllib.error.HTTPError as err:
             return err.code, json.loads(err.read() or b"{}")
+
+
+class WebSocket:
+    """Just enough of RFC 6455 for the tests, without third-party packages."""
+
+    def __init__(self, api, path):
+        host, port = api.base.removeprefix("http://").split(":")
+        self.sock = socket.create_connection((host, int(port)), timeout=30)
+        cookie = "; ".join(f"{c.name}={c.value}" for c in api.jar)
+        self.sock.sendall((
+            f"GET /api/v1{path} HTTP/1.1\r\nHost: {host}:{port}\r\nOrigin: {api.base}\r\n"
+            f"Cookie: {cookie}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+            f"Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {base64.b64encode(os.urandom(16)).decode()}\r\n\r\n"
+        ).encode())
+        self.file = self.sock.makefile("rb")
+        status = self.file.readline().decode()
+        while self.file.readline() not in (b"\r\n", b""):
+            pass
+        if "101" not in status:
+            raise AssertionError(f"websocket {path}: {status.strip()}")
+
+    def send(self, data, opcode=2):
+        mask = os.urandom(4)
+        head = bytes([0x80 | opcode])
+        if len(data) < 126:
+            head += bytes([0x80 | len(data)])
+        else:
+            head += bytes([0x80 | 126]) + len(data).to_bytes(2, "big")
+        self.sock.sendall(head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
+
+    def recv(self):
+        """Returns (opcode, payload) of the next data or close frame."""
+        while True:
+            first, second = self.file.read(2)
+            opcode, size = first & 0x0F, second & 0x7F
+            if size == 126:
+                size = int.from_bytes(self.file.read(2), "big")
+            elif size == 127:
+                size = int.from_bytes(self.file.read(8), "big")
+            payload = self.file.read(size)
+            if opcode == 9:
+                self.send(payload, 10)
+                continue
+            if opcode != 10:
+                return opcode, payload
+
+    def read_until(self, marker, timeout=30):
+        seen, end = b"", time.time() + timeout
+        while marker not in seen and time.time() < end:
+            opcode, payload = self.recv()
+            if opcode == 8:
+                raise AssertionError(f"closed: {payload[2:]!r} after {seen[-300:]!r}")
+            seen += payload
+        return marker in seen
+
+    def close(self):
+        self.sock.close()
+
+
+def echo_server():
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"hello from the device")
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def remote_access(api, device, shared):
+    base = f"/devices/{device['id']}"
+    status, _ = api.call(base + "/remote-access", {"password": "wrong", "kind": "terminal"})
+    check(status == 403, "terminal needs the right password")
+    status, body = api.call(base + "/remote-access", {"password": PASSWORD, "kind": "terminal"})
+    check(status == 200, "terminal ticket issued")
+    term = WebSocket(api, f"{base}/terminal/ws?ticket={body['ticket']}&cols=100&rows=30")
+    time.sleep(3)
+    command = 'echo "orbit-$(40+2)"\r' if platform.system() == "Windows" else "echo orbit-$((40+2))\r"
+    term.send(command.encode())
+    term.send(json.dumps({"type": "resize", "cols": 120, "rows": 40}).encode(), 1)
+    check(term.read_until(b"orbit-42"), "shell runs a command through the browser terminal")
+    term.close()
+    try:
+        WebSocket(api, f"{base}/terminal/ws?ticket={body['ticket']}").close()
+        reused = True
+    except AssertionError:
+        reused = False
+    check(not reused, "terminal ticket works once")
+
+    server = echo_server()
+    port = server.server_address[1]
+    status, body = api.call(base + "/tunnels", {"port": port, "ttl_minutes": 5})
+    check(status == 201, f"tunnel opened ({status} {body})")
+    with urllib.request.urlopen(f"http://{body['tunnel']['address']}/", timeout=20) as res:
+        check(res.read() == b"hello from the device", "HTTP request travels through the tunnel")
+    check(api.call("/tunnels/" + body["tunnel"]["id"], method="DELETE")[0] == 204, "tunnel closed")
+
+    fwd = WebSocket(api, f"{base}/forward/ws?port={port}")
+    fwd.send(b"GET / HTTP/1.0\r\n\r\n")
+    check(fwd.read_until(b"hello from the device"), "port forward over websocket")
+    fwd.close()
+    server.shutdown()
+
+    _, listing = api.call(base)
+    root = listing["device"]["capabilities"]["file_roots"][0]["id"]
+    data = os.urandom(12 << 20)  # larger than the 5 MiB message limit
+    query = f"root={root}&path=big.bin"
+    status, raw = api.raw(f"{base}/files/stream?{query}", data, "PUT")
+    check(status == 200, f"12 MiB upload ({status} {raw[:200]!r})")
+    check((shared / "big.bin").read_bytes() == data, "uploaded file is identical")
+    status, got = api.raw(f"{base}/files/download?{query}")
+    check(status == 200 and hashlib.sha256(got).digest() == hashlib.sha256(data).digest(), "download is identical")
+    check(api.raw(f"{base}/files/stream?{query}", b"x", "PUT")[0] != 200, "no silent overwrite")
+    check(api.raw(f"{base}/files/download?root={root}&path=../agent.json")[0] != 200, "cannot leave the shared folder")
 
 
 def wait(what, check, timeout=40):
@@ -83,7 +218,8 @@ def scenario(api, work, run_agent):
     shared.mkdir()
     subprocess.run(
         [str(work / ("agent" + EXE)), "enroll", "--server", api.base, "--token", body["token"],
-         "--name", "E2E", "--config", str(config), "--file-roots", str(shared), "--allow-file-write"],
+         "--name", "E2E", "--config", str(config), "--file-roots", str(shared), "--allow-file-write",
+         "--allow-terminal", "--allow-tunnels"],
         check=True,
     )
     run_agent(config)
@@ -103,6 +239,7 @@ def scenario(api, work, run_agent):
     check(status == 200 and diag["checks"], "wake diagnostics answer")
     status, action = api.call(f"/devices/{device['id']}/actions", {"action_type": "ping_agent"})
     check(status in (200, 202), f"ping action ({status})")
+    remote_access(api, device, shared)
     return device
 
 
@@ -122,6 +259,7 @@ def main():
             COMPUTE_HUB_COOKIE_SECURE="false",
             COMPUTE_HUB_ALLOWED_ORIGINS=base,
             COMPUTE_HUB_HEARTBEAT_INTERVAL="5s",
+            COMPUTE_HUB_TUNNEL_HOST="127.0.0.1",
         )
         procs, logs = [], []
 

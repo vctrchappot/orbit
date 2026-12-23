@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"net"
 	"net/http"
 	"strings"
 
@@ -63,13 +64,20 @@ func (r *Recorder) Record(ctx context.Context, entry Entry) {
 	}
 }
 
+// ClientIP is the caller's address. X-Forwarded-For is believed only when the
+// request comes from this machine, where Tailscale Serve and the gateway run.
 func ClientIP(r *http.Request) string {
-	// Only trust remote addr directly; proxy headers should only be enabled when behind a trusted proxy.
-	host := r.RemoteAddr
-	if idx := strings.LastIndex(host, ":"); idx > 0 {
-		host = host[:idx]
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = strings.Trim(r.RemoteAddr, "[]")
 	}
-	return strings.Trim(host, "[]")
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		parts := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
+		if last := net.ParseIP(strings.TrimSpace(parts[len(parts)-1])); last != nil {
+			return last.String()
+		}
+	}
+	return host
 }
 
 func MarshalDetails(m map[string]any) json.RawMessage {

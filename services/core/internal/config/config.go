@@ -39,6 +39,9 @@ type Config struct {
 	NotifyWebhookURL string
 	// ReleaseDir holds the signed agent release offered to self-updating agents.
 	ReleaseDir string
+	// TunnelHost is the address temporary port tunnels listen on; empty picks
+	// the server's Tailscale address.
+	TunnelHost string
 }
 
 // Version is stamped at build time from the VERSION file.
@@ -80,6 +83,7 @@ func Load() Config {
 		SessionIdleTTL:    getDuration("COMPUTE_HUB_SESSION_IDLE_TTL", 15*time.Minute),
 		SessionMaxTTL:     getDuration("COMPUTE_HUB_SESSION_MAX_TTL", 60*time.Minute),
 		NotifyWebhookURL:  strings.TrimSpace(os.Getenv("COMPUTE_HUB_NOTIFY_WEBHOOK_URL")),
+		TunnelHost:        strings.TrimSpace(os.Getenv("COMPUTE_HUB_TUNNEL_HOST")),
 		ReleaseDir:        getEnv("COMPUTE_HUB_RELEASE_DIR", filepath.Join(filepath.Dir(getEnv("COMPUTE_HUB_DB_PATH", "./data/compute-hub.db")), "releases")),
 	}
 }

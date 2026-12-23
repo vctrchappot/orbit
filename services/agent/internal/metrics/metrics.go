@@ -20,6 +20,11 @@ type Capabilities struct {
 	FileRoots             []FileRootCapability `json:"file_roots,omitempty"`
 	FileWriteEnabled      bool                 `json:"file_write_enabled"`
 	Metrics               []string             `json:"metrics"`
+	// Terminal and Tunnels reflect the local --allow-terminal and --allow-tunnels opt-ins.
+	Terminal bool `json:"terminal"`
+	Tunnels  bool `json:"tunnels"`
+	// FileStream means large files can be transferred over a stream.
+	FileStream bool `json:"file_stream"`
 	// WakeRelay means this agent can send magic packets for its neighbours.
 	WakeRelay bool `json:"wake_relay"`
 }

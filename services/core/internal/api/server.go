@@ -24,6 +24,7 @@ import (
 	"github.com/vctr/compute-hub/services/core/internal/releases"
 	"github.com/vctr/compute-hub/services/core/internal/sessions"
 	"github.com/vctr/compute-hub/services/core/internal/store"
+	"github.com/vctr/compute-hub/services/core/internal/tunnel"
 	"github.com/vctr/compute-hub/services/core/internal/wake"
 	"github.com/vctr/compute-hub/services/core/internal/wol"
 	"github.com/vctr/compute-hub/services/core/internal/workflows"
@@ -43,6 +44,10 @@ type Server struct {
 	logger     *slog.Logger
 	mux        *http.ServeMux
 	startedAt  time.Time
+
+	remoteTickets    map[string]remoteTicket // guarded by ticketMu
+	passwordFailures map[string][]time.Time  // guarded by ticketMu
+	tunnels          *tunnel.Manager
 }
 
 type ctxKey string
@@ -63,6 +68,13 @@ func NewServer(cfg config.Config, st *store.Store, h *hub.Hub, aud *audit.Record
 		logger:     logger,
 		mux:        http.NewServeMux(),
 		startedAt:  time.Now().UTC(),
+
+		remoteTickets:    map[string]remoteTicket{},
+		passwordFailures: map[string][]time.Time{},
+		tunnels:          &tunnel.Manager{Host: cfg.TunnelHost},
+	}
+	if s.tunnels.Host == "" {
+		s.tunnels.Host = tunnel.DefaultHost()
 	}
 	s.routes()
 	return s
@@ -78,6 +90,8 @@ func (s *Server) Handler() http.Handler {
 }
 
 func (s *Server) routes() {
+	s.registerRemoteRoutes()
+
 	// Health
 	s.mux.HandleFunc("GET /healthz", s.handleHealthz)
 	s.mux.HandleFunc("GET /readyz", s.handleReadyz)
@@ -757,6 +771,7 @@ func (s *Server) handleDeleteDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.hub.RevokeAndDisconnect(id)
+	s.tunnels.CloseDevice(id)
 	if err := s.store.DeleteDevice(r.Context(), id); err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to delete device")
 		return
@@ -1036,6 +1051,7 @@ func (s *Server) handleRevokeAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.hub.RevokeAndDisconnect(id)
+	s.tunnels.CloseDevice(id)
 	dev, err := s.store.RevokeDeviceAgent(r.Context(), id)
 	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "not_found", "Device not found")
