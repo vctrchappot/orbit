@@ -507,7 +507,11 @@ def main():
             github = FakeGitHub()
             env["COMPUTE_HUB_GITHUB_API"] = github.url
             (work / "bin").mkdir()
-            for name in ("docker", "podman"):
+            # Inside a CI container (no new privileges) the agent rightly refuses
+            # rootless podman, so only docker is imitated there.
+            status = pathlib.Path("/proc/self/status")
+            confined = status.exists() and "NoNewPrivs:\t1" in status.read_text()
+            for name in ("docker",) if confined else ("docker", "podman"):
                 (work / "bin" / name).write_text(CONTAINER_SHIM)
                 (work / "bin" / name).chmod(0o755)
             agent_env["PATH"] = f"{work / 'bin'}{os.pathsep}{agent_env['PATH']}"
