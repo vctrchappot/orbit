@@ -31,6 +31,10 @@ jobs:
         with:
           go-version-file: services/agent/go.mod
           cache-dependency-path: "**/go.sum"
+      # The end-to-end tests start the web gateway with node.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - name: Vet and test the agent
         working-directory: services/agent
         run: |
