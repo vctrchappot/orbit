@@ -851,6 +851,21 @@ func (s *Store) RevokeEnrollmentToken(ctx context.Context, id string) error {
 	return nil
 }
 
+// EnrollmentTokenUsable reports whether raw could still enroll a device.
+func (s *Store) EnrollmentTokenUsable(ctx context.Context, raw string) (bool, error) {
+	var expAt string
+	err := s.db.QueryRowContext(ctx, `
+		SELECT expires_at FROM enrollment_tokens WHERE token_hash = ? AND used_at IS NULL AND revoked_at IS NULL
+	`, auth.HashToken(strings.TrimSpace(raw))).Scan(&expAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return time.Now().UTC().Before(parseTime(expAt)), nil
+}
+
 type EnrollAgentInput struct {
 	MachineID       string
 	EnrollmentToken string

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Orbit Control Plane API
-  version: 0.8.0
+  version: 0.8.1
   description: |
     Self-hosted personal infrastructure control plane API.
     All management endpoints require authentication and role-based authorization.
@@ -481,6 +481,28 @@ paths:
       summary: Revoke an unused enrollment token (admin)
       responses:
         "204": { description: Revoked }
+  /agent/install/{os}:
+    get:
+      tags: [Agent]
+      summary: Install script for a new device (public; holds no secret)
+      security: []
+      parameters:
+        - { name: os, in: path, required: true, schema: { type: string, enum: [macos, linux, windows] } }
+      responses:
+        "200": { description: Shell or PowerShell script, content: { text/plain: { schema: { type: string } } } }
+        "404": { description: Unknown system }
+  /agent/install/files/{platform}/{name}:
+    get:
+      tags: [Agent]
+      summary: Agent binary for a device about to enroll (Bearer enrollment token, not consumed)
+      security: []
+      parameters:
+        - { name: platform, in: path, required: true, schema: { type: string } }
+        - { name: name, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Binary }
+        "401": { description: Token invalid, expired or used }
+        "404": { description: No such release file }
   /agent/enroll:
     post:
       tags: [Agent]

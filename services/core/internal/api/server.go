@@ -150,6 +150,8 @@ func (s *Server) routes() {
 	s.mux.Handle("DELETE /api/v1/enrollment-tokens/{id}", s.requireAuth(model.RoleAdmin, http.HandlerFunc(s.handleRevokeEnrollmentToken)))
 	s.mux.HandleFunc("POST /api/v1/agent/enroll", s.handleAgentEnroll)
 	s.mux.HandleFunc("GET /api/v1/agent/ws", s.handleAgentWS)
+	s.mux.HandleFunc("GET /api/v1/agent/install/{os}", s.handleInstallScript)
+	s.mux.HandleFunc("GET /api/v1/agent/install/files/{platform}/{name}", s.handleInstallFile)
 	s.mux.Handle("GET /api/v1/agent-releases", s.requireAuth(model.RoleViewer, http.HandlerFunc(s.handleAgentReleaseInfo)))
 	s.mux.HandleFunc("GET /api/v1/agent/releases/manifest", s.requireAgent(s.handleAgentReleaseManifest))
 	s.mux.HandleFunc("GET /api/v1/agent/releases/files/{platform}/{name}", s.requireAgent(s.handleAgentReleaseFile))

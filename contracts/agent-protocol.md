@@ -203,7 +203,8 @@ Sent right before closing the connection if the admin revokes the agent token. A
 `ipv4[]`, `private_mac`, `wake`), `wake_mac`, `machine_id` (stable device identity),
 `user_idle_seconds` (seconds since keyboard or mouse input; omitted where the OS gives none),
 and in `services[]` the `app` adapter with `apps[]` (`id`, `name`, `kind`, `state`, `port`).
-Capabilities add `terminal`, `tunnels` and `self_update`.
+Capabilities add `terminal`, `tunnels` and `self_update`, plus `screen_ready` (with `tunnels`:
+whether a VNC server answers on `127.0.0.1:5900`).
 
 ### Control plane → agent
 

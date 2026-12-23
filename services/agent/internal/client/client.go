@@ -34,7 +34,7 @@ import (
 
 // AgentVersion is a variable only so release tests can stamp another number
 // with -ldflags "-X .../client.AgentVersion=x.y.z".
-var AgentVersion = "0.8.0"
+var AgentVersion = "0.8.1"
 
 var ErrRevoked = errors.New("agent credentials revoked by control plane")
 
@@ -289,9 +289,14 @@ func (r *Runner) runOnce(ctx context.Context) error {
 
 	caps := r.capabilities()
 	caps.Terminal, caps.Tunnels = r.cfg.AllowTerminal, r.cfg.AllowTunnels
+	screen := &screenProbe{address: vncAddress}
 	sendHeartbeatForce := func(hbCtx context.Context, force bool) error {
 		now := caps
 		now.CI = r.ci.Capability(hbCtx, runtime.GOARCH)
+		if now.Tunnels {
+			ready := screen.Ready()
+			now.ScreenReady = &ready
+		}
 		hb := CollectHeartbeat(hbCtx, now, r.prober, force)
 		raw, err := json.Marshal(hb)
 		if err != nil {

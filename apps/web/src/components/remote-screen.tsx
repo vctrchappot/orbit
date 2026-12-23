@@ -7,7 +7,7 @@ import type RFB from "@novnc/novnc";
 import { RemoteWindow } from "./remote-window";
 
 /** VNC in the browser. The device needs its own screen sharing turned on. */
-export function RemoteScreen({ deviceId, deviceName, ticket, onClose }: { deviceId: string; deviceName: string; ticket: string; onClose: () => void }) {
+export function RemoteScreen({ deviceId, deviceName, help, ticket, onClose }: { deviceId: string; deviceName: string; help: string; ticket: string; onClose: () => void }) {
   const host = useRef<HTMLDivElement>(null);
   const client = useRef<RFB | null>(null);
   const [status, setStatus] = useState("Connecting…");
@@ -28,7 +28,7 @@ export function RemoteScreen({ deviceId, deviceName, ticket, onClose }: { device
       rfb.addEventListener("connect", () => setStatus("Connected"));
       rfb.addEventListener("disconnect", (e) => {
         const clean = (e as CustomEvent<{ clean: boolean }>).detail?.clean;
-        setStatus(clean ? "Disconnected" : "Connection failed. Is screen sharing (VNC) turned on for this device?");
+        setStatus(clean ? "Disconnected" : `Connection failed. ${help}`);
       });
       rfb.addEventListener("securityfailure", () => setStatus("The device rejected the credentials"));
       rfb.addEventListener("credentialsrequired", (e) => setNeeds((e as CustomEvent<{ types: string[] }>).detail.types));
@@ -39,7 +39,7 @@ export function RemoteScreen({ deviceId, deviceName, ticket, onClose }: { device
       client.current?.disconnect();
       client.current = null;
     };
-  }, [deviceId, ticket]);
+  }, [deviceId, ticket, help]);
 
   return (
     <RemoteWindow title={`Screen · ${deviceName}`} status={status} onClose={onClose}>

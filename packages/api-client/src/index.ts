@@ -96,6 +96,8 @@ export interface DeviceCapabilities {
   /** Mirrors the agent's local --allow-service-control opt-in (v0.3+). */
   terminal?: boolean;
   tunnels?: boolean;
+  /** Whether a VNC server answers on the device; absent for older agents. */
+  screen_ready?: boolean;
   file_stream?: boolean;
   service_control_enabled?: boolean;
   /** Owner-allowlisted directory roots exposed by the agent (v0.4+). */

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+{ # read the whole script before running any of it (curl | bash)
 
 # Installs the Orbit agent as a least-privilege systemd *user* service.
 # No root, no sudo, no system unit. Power actions go through systemd-logind and
@@ -13,6 +14,8 @@ ALLOW_SERVICE=""
 ALLOW_TERMINAL=""
 ALLOW_TUNNELS=""
 UPDATE_KEY=""
+SERVER_UPDATE_KEY="" # filled in when the control plane serves this script
+FULL_ACCESS=0
 LINGER=0
 UNINSTALL=0
 BINARY=""
@@ -20,13 +23,22 @@ INSTALL_DIR="${HOME}/.local/bin"
 CONFIG_PATH="${XDG_CONFIG_HOME:-${HOME}/.config}/compute-hub/agent.json"
 UNIT_DIR="${XDG_CONFIG_HOME:-${HOME}/.config}/systemd/user"
 UNIT_PATH="${UNIT_DIR}/compute-hub-agent.service"
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Empty when piped into bash.
+SCRIPT="${BASH_SOURCE[0]:-}"
+SCRIPT_DIR=""
+ROOT_DIR=""
+if [[ -n "${SCRIPT}" ]]; then
+  SCRIPT_DIR="$(cd "$(dirname "${SCRIPT}")" && pwd)"
+  ROOT_DIR="$(dirname "${SCRIPT_DIR}")"
+fi
 
 usage() {
   cat >&2 <<USAGE
-Usage: $0 --server <URL> --token <ENROLLMENT_TOKEN> [--name <NAME>] [--allow-power-actions] [--allow-service-control] [--allow-terminal] [--allow-tunnels] [--allow-ci] [--update-key <KEY>] [--binary <path>] [--linger]
+Usage: $0 --server <URL> --token <ENROLLMENT_TOKEN> [--name <NAME>] [--allow-power-actions] [--allow-service-control] [--allow-terminal] [--allow-tunnels] [--allow-ci] [--update-key <KEY>] [--binary <path>] [--linger] [--full-access]
        $0 --uninstall
 
+  --full-access  Terminal, screen and port access, service and power actions,
+                 self-update, a shared ~/Orbit folder and --linger.
   --linger   Start the agent at boot before you log in (runs 'loginctl enable-linger' for your user).
 USAGE
 }
@@ -49,6 +61,7 @@ while [[ $# -gt 0 ]]; do
     --allow-ci) ALLOW_CI="--allow-ci"; NO_NEW_PRIVILEGES=no; shift ;;
     --update-key) UPDATE_KEY="$2"; shift 2 ;;
     --linger) LINGER=1; shift ;;
+    --full-access) FULL_ACCESS=1; shift ;;
     --uninstall) UNINSTALL=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown argument: $1" >&2; usage; exit 2 ;;
@@ -77,8 +90,19 @@ fi
 mkdir -p "${INSTALL_DIR}" "$(dirname "${CONFIG_PATH}")" "${UNIT_DIR}"
 chmod 700 "$(dirname "${CONFIG_PATH}")"
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-if [[ -z "${BINARY}" && -x "${SCRIPT_DIR}/compute-hub-agent" ]]; then
+FILE_ARGS=()
+if [[ "${FULL_ACCESS}" -eq 1 ]]; then
+  ALLOW_POWER="--allow-power-actions"
+  ALLOW_SERVICE="--allow-service-control"
+  ALLOW_TERMINAL="--allow-terminal"
+  ALLOW_TUNNELS="--allow-tunnels"
+  UPDATE_KEY="${UPDATE_KEY:-${SERVER_UPDATE_KEY}}"
+  LINGER=1
+  mkdir -p "${HOME}/Orbit"
+  FILE_ARGS=(--file-roots "${HOME}/Orbit" --allow-file-write)
+fi
+
+if [[ -z "${BINARY}" && -n "${SCRIPT_DIR}" && -x "${SCRIPT_DIR}/compute-hub-agent" ]]; then
   BINARY="${SCRIPT_DIR}/compute-hub-agent"   # release tarball layout
 fi
 
@@ -88,8 +112,18 @@ elif command -v go >/dev/null 2>&1 && [[ -d "${ROOT_DIR}/services/agent" ]]; the
   echo "Building compute-hub-agent..."
   (cd "${ROOT_DIR}/services/agent" && go build -trimpath -o "${INSTALL_DIR}/compute-hub-agent" ./cmd/agent)
 else
-  echo "No --binary given and Go is not installed. Run 'make dist-agent' and pass --binary <path>." >&2
-  exit 1
+  case "$(uname -m)" in
+    x86_64) ARCH=amd64 ;;
+    aarch64|arm64) ARCH=arm64 ;;
+    *) echo "No agent for $(uname -m)." >&2; exit 1 ;;
+  esac
+  echo "Downloading the agent from ${SERVER}..."
+  DOWNLOAD="$(mktemp)"
+  curl -fsS -H "Authorization: Bearer ${TOKEN}" -o "${DOWNLOAD}" \
+    "${SERVER%/}/api/v1/agent/install/files/linux-${ARCH}/compute-hub-agent"
+  # A running agent keeps its binary busy; install replaces the file instead.
+  install -m 0755 "${DOWNLOAD}" "${INSTALL_DIR}/compute-hub-agent"
+  rm -f "${DOWNLOAD}"
 fi
 
 systemctl --user stop compute-hub-agent.service 2>/dev/null || true
@@ -106,6 +140,7 @@ echo "Enrolling agent with ${SERVER}..."
   ${ALLOW_TERMINAL} \
   ${ALLOW_TUNNELS} \
   ${ALLOW_CI} \
+  ${FILE_ARGS[@]+"${FILE_ARGS[@]}"} \
   --update-key "${UPDATE_KEY}"
 chmod 600 "${CONFIG_PATH}"
 
@@ -131,7 +166,8 @@ systemctl --user daemon-reload
 systemctl --user enable --now compute-hub-agent.service
 
 if [[ "${LINGER}" -eq 1 ]]; then
-  loginctl enable-linger "$(id -un)" && echo "Linger enabled: agent starts at boot."
+  loginctl enable-linger "$(id -un)" && echo "Linger enabled: agent starts at boot." ||
+    echo "Could not enable linger; the agent starts when you log in."
 fi
 
 echo "Installed user service: ${UNIT_PATH}"
@@ -147,3 +183,4 @@ for nic in /sys/class/net/*; do
   echo "  ${n}  ${mac}  Wake-on: ${wol:-unknown (ethtool missing or needs root)}  ('g' = magic packet)"
 done
 echo "  Orbit marks WoL as verified only after a real wake brings this agent back online."
+}

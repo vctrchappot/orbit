@@ -76,6 +76,9 @@ type DeviceCapabilities struct {
 	// Terminal and Tunnels mirror the agent's local opt-ins.
 	Terminal bool `json:"terminal,omitempty"`
 	Tunnels  bool `json:"tunnels,omitempty"`
+	// ScreenReady says whether a screen sharing (VNC) server answers on the
+	// device. Absent when the agent does not report it.
+	ScreenReady *bool `json:"screen_ready,omitempty"`
 	// FileStream means the agent can stream large files.
 	FileStream bool `json:"file_stream,omitempty"`
 	// WakeRelay means the agent can send magic packets for its neighbours.

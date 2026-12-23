@@ -7,6 +7,7 @@ import { ExternalLink, FolderOpen, Monitor, Network, SquareTerminal, X } from "l
 import { ApiError, type Device, type Tunnel, formatRelativeTime } from "@compute-hub/api-client";
 import { Button, Card, CardHeader, CopyButton, Field, Input, Select } from "@compute-hub/ui";
 import { api } from "@/lib/api";
+import { configureCommand, platformFor, screenSharingHelp } from "@/lib/agent-commands";
 import { useApp } from "./app-provider";
 import { Modal } from "./modal";
 import { RemoteScreen } from "./remote-screen";
@@ -15,13 +16,7 @@ const RemoteTerminal = dynamic(() => import("./remote-terminal").then((m) => m.R
 
 type Kind = "terminal" | "vnc";
 
-function Enable({ flag }: { flag: string }) {
-  return (
-    <p className="text-xs text-muted-foreground">
-      Off on this device. To allow it, run there <code className="rounded bg-muted px-1 py-0.5 break-all">compute-hub-agent configure {flag}</code> and restart the agent.
-    </p>
-  );
-}
+const off = <p className="text-xs text-muted-foreground">Off on this device. Use the command above to switch it on.</p>;
 
 export function RemotePanel({ device }: { device: Device }) {
   const { user, toast } = useApp();
@@ -37,6 +32,9 @@ export function RemotePanel({ device }: { device: Device }) {
   const isAdmin = user?.role === "admin";
   const online = device.status === "online";
   const caps = device.capabilities;
+  const platform = platformFor(device.os);
+  const missing = { terminal: !caps.terminal, tunnels: !caps.tunnels, files: !caps.file_roots?.length };
+  const setup = missing.terminal || missing.tunnels || missing.files ? configureCommand(platform, missing) : "";
 
   const loadTunnels = useCallback(async () => {
     if (!isAdmin) return;
@@ -100,6 +98,16 @@ export function RemotePanel({ device }: { device: Device }) {
   return (
     <div className="space-y-4">
       {!online && <p className="text-sm text-muted-foreground">The device is offline. Wake it to connect.</p>}
+      {setup && (
+        <Card>
+          <CardHeader title="Switch on remote access" />
+          <div className="space-y-2 px-4 pt-1 pb-4 sm:px-5">
+            <p className="text-xs text-muted-foreground">Not everything is allowed on this device yet. Run this once on it:</p>
+            <pre className="overflow-auto rounded-lg border border-border bg-muted/50 p-3 font-mono text-[11.5px] break-all whitespace-pre-wrap text-foreground select-all">{setup}</pre>
+            <CopyButton value={setup} label="Copy command" />
+          </div>
+        </Card>
+      )}
       <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2">
         <Card>
           <CardHeader title="Terminal" />
@@ -109,7 +117,7 @@ export function RemotePanel({ device }: { device: Device }) {
                 <SquareTerminal className="h-3.5 w-3.5" /> Open terminal
               </Button>
             ) : (
-              <Enable flag="--allow-terminal" />
+              off
             )}
           </div>
         </Card>
@@ -118,8 +126,9 @@ export function RemotePanel({ device }: { device: Device }) {
           <div className="space-y-3 px-4 pt-1 pb-4 sm:px-5">
             {caps.tunnels ? (
               <>
+                {online && caps.screen_ready === false && <p className="text-xs text-warning">Screen sharing is off. {screenSharingHelp(platform)} This page notices within a minute.</p>}
                 <div className="flex flex-wrap gap-2">
-                  <Button size="sm" variant="outline" disabled={!online} onClick={() => setAsking("vnc")}>
+                  <Button size="sm" variant="outline" disabled={!online || caps.screen_ready === false} onClick={() => setAsking("vnc")}>
                     <Monitor className="h-3.5 w-3.5" /> View screen
                   </Button>
                   <Link href="/sessions" className="inline-flex items-center gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground">
@@ -131,7 +140,7 @@ export function RemotePanel({ device }: { device: Device }) {
                 </p>
               </>
             ) : (
-              <Enable flag="--allow-tunnels" />
+              off
             )}
           </div>
         </Card>
@@ -160,7 +169,7 @@ export function RemotePanel({ device }: { device: Device }) {
               <p className="text-xs text-muted-foreground">Listens on the server&apos;s Tailscale address and accepts only the computer you are using now.</p>
             </>
           ) : (
-            <Enable flag="--allow-tunnels" />
+            off
           )}
           {tunnels.length > 0 && (
             <ul className="divide-y divide-border">
@@ -188,9 +197,7 @@ export function RemotePanel({ device }: { device: Device }) {
         <Link href={`/files?device=${device.id}`} className="inline-flex items-center gap-2 text-sm text-accent hover:underline">
           <FolderOpen className="h-4 w-4" /> Browse shared folders
         </Link>
-      ) : (
-        <Enable flag="--file-roots <folder> --allow-file-write" />
-      )}
+      ) : null}
 
       <Modal open={asking !== null} onClose={cancel} title="Confirm it's you" description={`Enter your Orbit password to open ${asking === "vnc" ? "the screen" : "a shell"} on ${device.name}.`}>
         <form onSubmit={confirm} className="space-y-3">
@@ -204,7 +211,7 @@ export function RemotePanel({ device }: { device: Device }) {
       </Modal>
 
       {open?.kind === "terminal" && <RemoteTerminal deviceId={device.id} deviceName={device.name} ticket={open.ticket} onClose={() => setOpen(null)} />}
-      {open?.kind === "vnc" && <RemoteScreen deviceId={device.id} deviceName={device.name} ticket={open.ticket} onClose={() => setOpen(null)} />}
+      {open?.kind === "vnc" && <RemoteScreen help={screenSharingHelp(platform)} deviceId={device.id} deviceName={device.name} ticket={open.ticket} onClose={() => setOpen(null)} />}
     </div>
   );
 }

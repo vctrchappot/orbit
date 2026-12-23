@@ -5,40 +5,9 @@ import { Check, Clock, Copy, KeyRound, Laptop, Monitor, Terminal } from "lucide-
 import { ApiError, type Device, type WolSupport } from "@compute-hub/api-client";
 import { Button, Callout, Field, Input, SegmentedControl, Select } from "@compute-hub/ui";
 import { api } from "@/lib/api";
+import { type AgentPlatform, enrollCommand, platformFor } from "@/lib/agent-commands";
 import { useApp } from "@/components/app-provider";
 import { Modal } from "@/components/modal";
-
-type EnrollPlatform = "macos" | "windows" | "linux";
-
-/** Strip characters that would break out of a quoted shell/PowerShell argument. */
-function safeArg(value: string): string {
-  return value.replace(/["'`$\\]/g, "").trim();
-}
-
-function enrollCommand(platform: EnrollPlatform, server: string, token: string, name: string): { command: string; hint: string } {
-  const n = safeArg(name);
-  switch (platform) {
-    case "windows":
-      return {
-        command: `powershell -ExecutionPolicy Bypass -File .\\install-agent-windows.ps1 -Server ${server} -Token ${token}${n ? ` -Name "${n}"` : ""}`,
-        hint: "Run in a normal (non-admin) PowerShell inside the extracted compute-hub-agent-windows-amd64.zip (make dist-agent). Installs a per-user Scheduled Task. Opt-ins: -AllowPowerActions (sleep/restart/shutdown), -AllowServiceControl (Ollama and Docker containers).",
-      };
-    case "linux":
-      return {
-        command: `./install-agent-linux.sh --server ${server} --token ${token}${n ? ` --name "${n}"` : ""}`,
-        hint: "Run as your regular user from the extracted Linux bundle or the repo's scripts/ folder. Installs a systemd user service. Opt-ins: --allow-power-actions, --allow-service-control; add --linger to start before login.",
-      };
-    default:
-      return {
-        command: `./scripts/install-agent-macos.sh --server ${server} --token ${token}${n ? ` --name "${n}"` : ""}`,
-        hint: "Run from the repository on the Mac. Installs a per-user LaunchAgent. Opt-ins: --allow-power-actions (power), --allow-service-control (Ollama and Docker containers).",
-      };
-  }
-}
-
-function platformFor(os?: string): EnrollPlatform {
-  return os === "windows" ? "windows" : os === "linux" ? "linux" : "macos";
-}
 
 function CopyField({ value, label }: { value: string; label: string }) {
   const [copied, setCopied] = useState(false);
@@ -80,7 +49,9 @@ export function EnrollDeviceModal({
 }) {
   const { toast } = useApp();
   const [label, setLabel] = useState("");
-  const [platform, setPlatform] = useState<EnrollPlatform>("macos");
+  const [platform, setPlatform] = useState<AgentPlatform>("macos");
+  const [fullAccess, setFullAccess] = useState(true);
+  const [published, setPublished] = useState<string[]>([]);
   const [minutes, setMinutes] = useState(15);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -90,11 +61,15 @@ export function EnrollDeviceModal({
     if (!open) return;
     setLabel(targetDevice ? targetDevice.name : "");
     setPlatform(platformFor(targetDevice?.os));
+    void api
+      .getAgentReleases()
+      .then((r) => setPublished(r.platforms))
+      .catch(() => setPublished([]));
   }, [open, targetDevice]);
 
   const serverOrigin = typeof window !== "undefined" ? window.location.origin : "http://127.0.0.1:8080";
   const { command, hint } = issuedToken
-    ? enrollCommand(platform, serverOrigin, issuedToken, targetDevice ? "" : label)
+    ? enrollCommand({ platform, server: serverOrigin, token: issuedToken, name: targetDevice ? "" : label, fullAccess, published })
     : { command: "", hint: "" };
 
   const resetAndClose = () => {
@@ -170,6 +145,25 @@ export function EnrollDeviceModal({
           <div className="space-y-1.5">
             <p className="text-xs font-medium text-foreground/90">Platform</p>
             {platformControl}
+          </div>
+          <div className="space-y-1.5">
+            <p className="text-xs font-medium text-foreground/90">Access</p>
+            <SegmentedControl
+              label="Access"
+              value={fullAccess ? "full" : "monitor"}
+              onChange={(v) => setFullAccess(v === "full")}
+              size="md"
+              className="flex w-full [&>button]:flex-1 [&>button]:justify-center"
+              options={[
+                { value: "full", label: "Full access" },
+                { value: "monitor", label: "Monitoring only" },
+              ]}
+            />
+            <p className="text-xs text-muted-foreground">
+              {fullAccess
+                ? "For your own devices: terminal, screen and port access, service and power actions, signed updates and a shared Orbit folder."
+                : "Status, metrics and screen lock. You can switch on more later."}
+            </p>
           </div>
           <Field
             label={targetDevice ? "Token label" : "Device name"}

@@ -2,6 +2,21 @@
 
 This guide enrolls the two Ryzen desktops and the HP ZBook Ultra G1a. Everything runs as **your normal user**: no admin/root, no Windows service, no changes to BitLocker, UAC, Defender, firewall or power settings.
 
+## One-command install (0.8.1 and later)
+
+In the dashboard choose **Enroll a device**, pick the system and the access level, and paste the
+command on the device. It downloads the agent from your own server with the enrollment token, so
+no checkout, Go or file copying is needed.
+
+**Full access** (`--full-access` / `-FullAccess`) switches on terminal, port and screen access,
+service and power actions, signed self-updates and a shared `~/Orbit` folder. It is meant for your
+own devices; without it the agent only reports status. CI stays separate (`--allow-ci`, Linux).
+
+One thing no installer can do: screen sharing. On macOS turn on *System Settings → General →
+Sharing → Screen Sharing* (the installer opens the page). On Windows and Linux a VNC server is needed.
+
+The bundles below remain for installing without the server.
+
 ## 1. Build the bundles (on the control plane or any dev machine)
 
 ```bash

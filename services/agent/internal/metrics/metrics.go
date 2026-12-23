@@ -23,6 +23,8 @@ type Capabilities struct {
 	// Terminal and Tunnels reflect the local --allow-terminal and --allow-tunnels opt-ins.
 	Terminal bool `json:"terminal"`
 	Tunnels  bool `json:"tunnels"`
+	// ScreenReady says whether screen sharing answers; only set with tunnels.
+	ScreenReady *bool `json:"screen_ready,omitempty"`
 	// FileStream means large files can be transferred over a stream.
 	FileStream bool `json:"file_stream"`
 	// WakeRelay means this agent can send magic packets for its neighbours.
