@@ -61,5 +61,17 @@
 - [x] Linux server bundle and per-user installer (`make dist-server`)
 - [ ] Run it on the VIVO laptop (autostart, Tailscale HTTPS)
 - [x] Daily database backup with a documented restore
+- [x] Network interface detection, wake diagnostics with relay fallback, agent autostart and reconnect
+- [x] Browser terminal, port tunnels, VNC/RDP, large file transfer (opt-in per device)
+- [x] Fleet updates from the dashboard with signature check, offline queue and rollback
+- [x] Registered apps, processes, keep-running, groups, tags, diagnostics
+- [x] On-demand sessions and event automations
+- [x] `orbit` command line, complete OpenAPI document, backup/restore without extra tools
+- [ ] Upgrade the VIVO laptop to 0.7 (see `docs/upgrade-0.7.md`)
 - [ ] Restore tested on the VIVO laptop
 - [ ] Enroll and verify all real devices
+
+## Open
+- [ ] GitHub billing: CI and release workflows do not start until it is fixed
+- [ ] Terminal, wake and sleep verified on real Windows and Linux hardware
+- [ ] Code-signed Windows binaries

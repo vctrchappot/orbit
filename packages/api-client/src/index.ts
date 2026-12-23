@@ -884,6 +884,21 @@ export class ComputeHubClient {
     });
   }
 
+  /** A copy of the server database. Admin browser session only, password required. */
+  async downloadBackup(password: string): Promise<Blob> {
+    const res = await fetch(`${this.baseUrl}/api/v1/system/backup`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password }),
+    });
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
+      throw new Error(body.error?.message ?? `Backup failed (${res.status})`);
+    }
+    return res.blob();
+  }
+
   installUpdate(version: string, password: string, updateAgents: boolean) {
     return this.request<{ status: UpdateStatus }>("/api/v1/system/updates/install", {
       method: "POST",

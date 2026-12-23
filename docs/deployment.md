@@ -15,7 +15,22 @@ units:
 | `orbit-core` | `127.0.0.1:8080` | Control plane |
 | `orbit-web` | `127.0.0.1:3000` | Next.js app |
 | `orbit-gateway` | `127.0.0.1:8443` | Single entry: `/api`, `/healthz`, `/readyz` (and WebSockets) to core, the rest to web |
-| `orbit-backup.timer` | | Daily SQLite backup, if `sqlite3` is installed |
+| `orbit-update` | | One-shot unit that installs an update from the dashboard and rolls back if it fails |
+| `orbit-backup.timer` | | Daily database copy, the last 14 are kept |
+
+Program versions live in `~/.local/share/orbit/versions`, `app` links to the running one.
+
+## Backup and recovery
+
+`~/.local/share/orbit/backup.sh` copies the database now (safe while running),
+`~/.local/share/orbit/restore.sh <file>` puts a copy back and keeps the previous database
+beside the backups. An admin can also download a copy under **Settings → Updates**.
+A backup holds accounts and device token hashes: a restored server keeps its devices.
+Not included and worth keeping separately: `~/.config/orbit/orbit.env`, `data/update.pub`,
+and on your build machine the release signing key.
+
+To move to a new server: install the bundle there, copy a backup over, run `restore.sh`,
+and keep the Tailscale name, or re-point the agents.
 
 `tailscale serve` publishes the gateway over HTTPS inside the tailnet. The gateway exists
 because Next.js rewrites do not reliably proxy WebSocket upgrades.

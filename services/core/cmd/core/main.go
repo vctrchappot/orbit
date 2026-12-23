@@ -18,6 +18,7 @@ import (
 	"github.com/vctr/compute-hub/services/core/internal/api"
 	"github.com/vctr/compute-hub/services/core/internal/audit"
 	"github.com/vctr/compute-hub/services/core/internal/auth"
+	"github.com/vctr/compute-hub/services/core/internal/backup"
 	"github.com/vctr/compute-hub/services/core/internal/config"
 	"github.com/vctr/compute-hub/services/core/internal/db"
 	"github.com/vctr/compute-hub/services/core/internal/hub"
@@ -42,9 +43,21 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && (os.Args[1] == "backup" || os.Args[1] == "restore") {
+		if err := runBackup(os.Args[1], os.Args[2:]); err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "version" {
 		fmt.Println(config.Version)
 		return
+	}
+	if len(os.Args) > 1 {
+		// Starting a second server by mistake would reset the running one's state.
+		fmt.Fprintf(os.Stderr, "unknown command %q\n", os.Args[1])
+		os.Exit(2)
 	}
 	if err := runServer(); err != nil {
 		fmt.Fprintf(os.Stderr, "fatal: %v\n", err)
@@ -58,6 +71,51 @@ func newLogger(format string) *slog.Logger {
 		return slog.New(slog.NewJSONHandler(os.Stdout, opts))
 	}
 	return slog.New(slog.NewTextHandler(os.Stdout, opts))
+}
+
+// runBackup handles "backup [--out file]" and "restore <file>", using the same
+// environment as the server.
+func runBackup(command string, args []string) error {
+	cfg := config.Load()
+	ctx := context.Background()
+	dir := filepath.Join(filepath.Dir(cfg.DBPath), "backups")
+	if command == "backup" {
+		fs := flag.NewFlagSet("backup", flag.ContinueOnError)
+		out := fs.String("out", "", "write to this new file instead of the daily rotation")
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
+		if *out != "" {
+			if err := backup.Create(ctx, cfg.DBPath, *out); err != nil {
+				return err
+			}
+			fmt.Println(*out)
+			return nil
+		}
+		path, err := backup.Daily(ctx, cfg.DBPath, dir, time.Now())
+		if err != nil {
+			return err
+		}
+		fmt.Println(path)
+		return nil
+	}
+	if len(args) != 1 {
+		return fmt.Errorf("usage: restore <backup file>")
+	}
+	client := &http.Client{Timeout: 2 * time.Second}
+	if res, err := client.Get("http://" + cfg.ListenAddr + "/healthz"); err == nil {
+		res.Body.Close()
+		return fmt.Errorf("stop the server first (systemctl --user stop orbit-core)")
+	}
+	previous, err := backup.Restore(ctx, args[0], cfg.DBPath, dir, time.Now())
+	if err != nil {
+		return err
+	}
+	fmt.Println("Restored", args[0])
+	if previous != "" {
+		fmt.Println("The database from before is in", previous)
+	}
+	return nil
 }
 
 func runBootstrapAdmin(args []string) error {

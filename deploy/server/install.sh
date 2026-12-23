@@ -129,17 +129,27 @@ UMask=0077
 TimeoutStartSec=15min
 UNIT
 
-# The backup script lives outside the version folders, so updates keep it.
-if command -v sqlite3 >/dev/null; then
-  cat > "${BASE}/backup.sh" <<BACKUP
+# The backup scripts live outside the version folders, so updates keep them.
+# The server binary does the copying, so nothing else has to be installed.
+cat > "${BASE}/backup.sh" <<BACKUP
 #!/usr/bin/env bash
 set -euo pipefail
-umask 077
-sqlite3 "${DATA}/compute-hub.db" ".backup '${DATA}/backups/orbit-\$(date +%F).db'"
-ls -1t "${DATA}"/backups/orbit-*.db | tail -n +15 | xargs -r rm --
+set -a; . "${ENV_FILE}"; set +a
+exec "${APP}/compute-hub-core" backup "\$@"
 BACKUP
-  chmod 700 "${BASE}/backup.sh"
-  cat > "${UNITS}/orbit-backup.service" <<UNIT
+cat > "${BASE}/restore.sh" <<RESTORE
+#!/usr/bin/env bash
+# Puts a backup back: restore.sh /path/to/orbit-YYYY-MM-DD.db
+set -euo pipefail
+[[ \$# -eq 1 && -f "\$1" ]] || { echo "usage: \$0 <backup file>" >&2; exit 1; }
+FILE="\$(cd "\$(dirname "\$1")" && pwd)/\$(basename "\$1")"
+set -a; . "${ENV_FILE}"; set +a
+systemctl --user stop orbit-core
+trap 'systemctl --user start orbit-core' EXIT
+"${APP}/compute-hub-core" restore "\${FILE}"
+RESTORE
+chmod 700 "${BASE}/backup.sh" "${BASE}/restore.sh"
+cat > "${UNITS}/orbit-backup.service" <<UNIT
 [Unit]
 Description=Orbit database backup
 
@@ -147,7 +157,7 @@ Description=Orbit database backup
 Type=oneshot
 ExecStart=${BASE}/backup.sh
 UNIT
-  cat > "${UNITS}/orbit-backup.timer" <<UNIT
+cat > "${UNITS}/orbit-backup.timer" <<UNIT
 [Unit]
 Description=Daily Orbit database backup
 
@@ -158,14 +168,11 @@ Persistent=true
 [Install]
 WantedBy=timers.target
 UNIT
-fi
 
 systemctl --user daemon-reload
 systemctl --user enable "${SERVICES[@]}" >/dev/null
 systemctl --user restart "${SERVICES[@]}"
-if [[ -f "${UNITS}/orbit-backup.timer" ]]; then
-  systemctl --user enable --now orbit-backup.timer >/dev/null
-fi
+systemctl --user enable --now orbit-backup.timer >/dev/null
 
 # Start at boot, without anyone signing in.
 loginctl enable-linger "$(id -un)" 2>/dev/null || echo "note: run 'sudo loginctl enable-linger $(id -un)' so Orbit starts at boot"
@@ -188,7 +195,8 @@ if node -e 'fetch("http://127.0.0.1:8443/api/v1/auth/status").then(r=>r.json()).
   echo "Create your admin account there with this one-time setup token:"
   echo "  $(cat "${DATA}/setup-token" 2>/dev/null || echo "see ${DATA}/core.log")"
 fi
-[[ -f "${UNITS}/orbit-backup.timer" ]] || echo "note: no backups yet. Install sqlite3 (sudo apt install sqlite3) and run this again."
+echo "Backups: daily in ${DATA}/backups (${BASE}/backup.sh now, ${BASE}/restore.sh to go back)."
+echo "Copy one to another machine now and then: a backup on the same disk does not survive the disk."
 
 # A sleeping laptop is an unreachable server. Report, do not change.
 if ! grep -qsE '^HandleLidSwitch(ExternalPower)?=ignore' /etc/systemd/logind.conf /etc/systemd/logind.conf.d/*.conf; then

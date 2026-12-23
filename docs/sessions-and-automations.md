@@ -1,0 +1,55 @@
+# On-demand sessions and automations
+
+Both are workflows: a list of allowlisted steps the control plane runs as a job.
+
+## On-demand session
+
+**Workflows → New Session**: pick a device, the apps to start and when it may sleep.
+Orbit then wakes it, waits for the agent, starts each app, waits until the agent reports it
+running and, last, waits until the device is unused before sending it to sleep.
+
+Requirements on the device:
+
+| For | Needs |
+| --- | --- |
+| Starting apps | `--allow-service-control` and `compute-hub-agent app add` |
+| Sleeping | `--allow-power-actions` |
+| Waking | Wake-on-LAN that works for this hardware (see the wake diagnostics) |
+
+### When is a device unused?
+
+It stays awake while any of these is true, and the idle period starts again:
+
+- a browser terminal, screen view, file transfer or tunnel connection is open,
+- CPU load is 25 % or higher,
+- keyboard or mouse were used (macOS and Windows report this; Linux does not).
+
+It never sleeps sooner than the idle period after the step started. Orbit cannot see traffic
+that goes around it: if you work on a device over Tailscale directly (SSH, T3 Code, an IDE)
+and it is otherwise quiet, it can be put to sleep. Choose a generous period or leave sleep
+off. Cancel the job to keep the device awake. After 12 hours of use the job ends and the
+device stays on. A server restart or update ends running jobs; the device stays on then too.
+
+## Automations
+
+A workflow can start itself:
+
+| Trigger | Fires |
+| --- | --- |
+| Interval | every 5 minutes to 7 days |
+| Daily | at a time of day, server clock |
+| Device online / offline | offline only after a minute away |
+| Program stops | a service, container or registered app goes from running to stopped |
+
+Conditions narrow it: weekdays, a time window (may cross midnight), another device being
+online.
+
+Limits, on purpose:
+
+- Steps that ask for confirmation on every run (restart, shutdown, stopping services) cannot
+  be automated. Sleep-when-idle can, after one confirmation when you save it.
+- An event starts the same workflow at most once in 10 minutes, and never while it still runs.
+- Events in the first two minutes after a server start are ignored, because every agent
+  reconnects then.
+- A daily run that was missed because the server was off is not made up for.
+- No automation can open a terminal or reach files.

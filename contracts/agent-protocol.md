@@ -196,6 +196,30 @@ Dispatches an allowlisted action. No shell strings are ever sent. `params` is `{
 ### `revoked`
 Sent right before closing the connection if the admin revokes the agent token. Agent must log the revocation and stop retrying automatically.
 
+## Added in 0.7
+
+### Heartbeat fields
+`interfaces[]` (`name`, `kind` ethernet|wifi|tailscale|…, `mac`, `up`, `default_route`,
+`ipv4[]`, `private_mac`, `wake`), `wake_mac`, `machine_id` (stable device identity),
+`user_idle_seconds` (seconds since keyboard or mouse input; omitted where the OS gives none),
+and in `services[]` the `app` adapter with `apps[]` (`id`, `name`, `kind`, `state`, `port`).
+Capabilities add `terminal`, `tunnels` and `self_update`.
+
+### Control plane → agent
+
+| Type | Payload | Meaning |
+| --- | --- | --- |
+| `stream_open` (envelope `id` = stream id) | `kind` terminal\|tcp\|file_get\|file_put, `cols`, `rows`, `port`, `root_id`, `path`, `overwrite` | Open a second WebSocket to `/api/v1/agent/streams/{id}`. The agent answers there with `{"type":"ready"}` or `{"type":"error","message"}`. It checks its own opt-in again; `tcp` connects to loopback only. |
+| `wake_relay` | `mac`, `broadcasts[]`, `port` | Send a Wake-on-LAN packet for a neighbour on this LAN. |
+| `info_request` (envelope `id`) | `kind` processes\|logs | Answer with `info_response` carrying the same `id`. |
+
+### Agent → control plane
+
+| Type | Payload |
+| --- | --- |
+| `info_response` | `processes[]` or `lines[]`, or `error` |
+| `action_progress` | `action_id`, `message` (at most 200 characters), for long actions such as self-update |
+
 ## Reconnect Policy
 
 - Exponential backoff starting at 2s, multiplier 1.8, max 60s, ±20% jitter.

@@ -1,11 +1,18 @@
 openapi: 3.1.0
 info:
   title: Orbit Control Plane API
-  version: 0.3.0
+  version: 0.7.0
   description: |
     Self-hosted personal infrastructure control plane API.
     All management endpoints require authentication and role-based authorization.
-    No unrestricted shell execution endpoints exist.
+    Every path is relative to /api/v1. Two kinds of credentials exist:
+    a browser session cookie (ch_session, state-changing requests need a matching
+    Origin header) and scoped API tokens (Authorization: Bearer chm_...).
+    Tokens reach only reading, wake, allowlisted actions, running workflows and
+    cancelling jobs. Remote access, files, processes, logs, updates, backups and
+    account management accept a browser session only.
+    The one interactive shell is the browser terminal: opt-in per device, admin,
+    password re-entry, audited, never reachable with a token.
 servers:
   - url: /api/v1
     description: Relative API base path
@@ -19,13 +26,251 @@ tags:
   - name: Audit
   - name: System
 paths:
-  /api/v1/agent-releases:
+  /users:
+    get:
+      summary: 'List accounts'
+      description: 'Browser session, admin.'
+      responses:
+        "200": { description: 'OK' }
+  /actions:
+    get:
+      summary: 'Recent device actions'
+      description: 'Signed in (session or token).'
+      responses:
+        "200": { description: 'OK' }
+  /wake-requests:
+    get:
+      summary: 'Recent wake requests and whether the agent came back'
+      description: 'Signed in (session or token).'
+      responses:
+        "200": { description: 'OK' }
+  /diagnostics:
+    get:
+      summary: 'What currently needs attention across the fleet'
+      description: 'Signed in (session or token).'
+      responses:
+        "200": { description: '{issues[]}' }
+  /devices/{id}/wake-diagnostics:
+    get:
+      summary: 'Why waking this device would or would not work'
+      description: 'Signed in (session or token).'
+      responses:
+        "200": { description: '{checks[]}' }
+  /devices/{id}/labels:
+    put:
+      summary: 'Set the group and tags'
+      description: 'Operator (session only).'
+      requestBody:
+        description: '{group, tags[]}'
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200": { description: 'OK' }
+  /devices/{id}/watches:
+    get:
+      summary: 'Services that are kept running'
+      description: 'Signed in (session or token).'
+      responses:
+        "200": { description: 'OK' }
+    put:
+      summary: 'Keep a service running, or stop doing so'
+      description: 'Operator (session only).'
+      requestBody:
+        description: '{service, target?, enabled}'
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "204": { description: 'Saved' }
+  /devices/{id}/processes:
+    get:
+      summary: 'Processes using the most CPU and memory'
+      description: 'Browser session, operator or higher.'
+      responses:
+        "200": { description: '{processes[]}' }
+        "409": { description: 'Device offline' }
+  /devices/{id}/agent-logs:
+    get:
+      summary: 'Recent log lines of the agent'
+      description: 'Browser session, admin.'
+      responses:
+        "200": { description: '{lines[]}' }
+        "409": { description: 'Device offline' }
+  /devices/{id}/remote-access:
+    post:
+      summary: 'Confirm the password and get a one-time ticket'
+      description: 'Browser session, admin.'
+      requestBody:
+        description: '{password, kind: terminal|vnc}'
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200": { description: '{ticket}' }
+        "403": { description: 'Wrong password' }
+        "422": { description: 'Not enabled on the device' }
+  /devices/{id}/terminal/ws:
+    get:
+      summary: 'Terminal as WebSocket (ticket, cols, rows in the query)'
+      description: 'Browser session, admin.'
+      responses:
+        "101": { description: 'Binary frames are terminal data, a text frame {type: resize, cols, rows} resizes' }
+  /devices/{id}/vnc/ws:
+    get:
+      summary: 'Screen sharing as WebSocket (ticket in the query)'
+      description: 'Browser session, admin.'
+      responses:
+        "101": { description: 'Raw RFB' }
+  /devices/{id}/forward/ws:
+    get:
+      summary: 'One TCP connection to a port on the device (port in the query)'
+      description: 'Browser session, admin. Needs --allow-tunnels.'
+      responses:
+        "101": { description: 'Binary frames are the TCP stream' }
+  /tunnels:
+    get:
+      summary: 'Open temporary port tunnels'
+      description: 'Browser session, admin.'
+      responses:
+        "200": { description: 'OK' }
+  /devices/{id}/tunnels:
+    post:
+      summary: 'Open a temporary tunnel to a device port'
+      description: 'Browser session, admin. Needs --allow-tunnels.'
+      requestBody:
+        description: '{port, ttl_minutes?}'
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "201": { description: '{tunnel: {address, expires_at}}' }
+  /tunnels/{id}:
+    delete:
+      summary: 'Close a tunnel'
+      description: 'Browser session, admin.'
+      responses:
+        "204": { description: 'Closed' }
+  /devices/{id}/files/download:
+    get:
+      summary: 'Stream a file from a shared folder (root, path in the query)'
+      description: 'Browser session, operator or higher.'
+      responses:
+        "200": { description: 'OK' }
+  /devices/{id}/files/stream:
+    put:
+      summary: 'Stream a file of any size into a shared folder (root, path, overwrite in the query)'
+      description: 'Browser session, admin. Needs --allow-file-write.'
+      responses:
+        "200": { description: '{bytes, sha256}' }
+        "409": { description: 'Exists and overwrite not set' }
+  /agent/streams/{id}:
+    get:
+      summary: 'Data connection the agent opens for a stream_open request'
+      description: 'Agent bearer token.'
+      responses:
+        "101": { description: 'Switching protocols' }
+  /system/updates:
+    get:
+      summary: 'Versions, staged releases, update progress and agent queue'
+      description: 'Browser session, admin.'
+      responses:
+        "200": { description: 'OK' }
+  /system/updates/check:
+    post:
+      summary: 'Ask GitHub for releases'
+      description: 'Browser session, admin.'
+      responses:
+        "200": { description: 'OK' }
+  /system/updates/source:
+    put:
+      summary: 'Set the GitHub repository and read token'
+      description: 'Browser session, admin.'
+      requestBody:
+        description: '{repo, token?, password}'
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200": { description: 'OK' }
+  /system/updates/download:
+    post:
+      summary: 'Download a release and verify its signature'
+      description: 'Browser session, admin.'
+      requestBody:
+        description: '{version}'
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200": { description: 'OK' }
+  /system/updates/upload:
+    post:
+      summary: 'Upload a signed release (multipart: release, then bundle)'
+      description: 'Browser session, admin.'
+      responses:
+        "200": { description: 'OK' }
+  /system/updates/install:
+    post:
+      summary: 'Install a verified, newer release with automatic rollback'
+      description: 'Browser session, admin.'
+      requestBody:
+        description: '{version, password, confirm, update_agents?}'
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "202": { description: 'Started' }
+  /system/updates/agents:
+    post:
+      summary: 'Queue agent updates, offline devices included'
+      description: 'Browser session, admin.'
+      requestBody:
+        description: '{device_ids[], confirm}'
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200": { description: '{queued[]}' }
+  /system/updates/agents/{id}:
+    delete:
+      summary: 'Remove a queued agent update'
+      description: 'Browser session, admin.'
+      responses:
+        "204": { description: 'Removed' }
+  /system/backup:
+    post:
+      summary: 'Download a copy of the database'
+      description: 'Browser session, admin.'
+      requestBody:
+        description: '{password}'
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200": { description: 'SQLite file' }
+        "403": { description: 'Wrong password' }
+  /healthz:
+    servers:
+      - url: /
+    get:
+      summary: Liveness and version
+      responses:
+        "200": { description: OK }
+  /readyz:
+    servers:
+      - url: /
+    get:
+      summary: Readiness, database included
+      responses:
+        "200": { description: OK }
+  /agent-releases:
     get:
       summary: Signed agent release currently offered (session only)
       responses:
         "200":
           description: "{available, version, platforms}"
-  /api/v1/agent/releases/manifest:
+  /agent/releases/manifest:
     get:
       summary: Release manifest and ed25519 signature (agent bearer token)
       responses:
@@ -33,7 +278,7 @@ paths:
           description: "{manifest (base64), signature (base64)}"
         "404":
           description: No release published
-  /api/v1/agent/releases/files/{platform}/{name}:
+  /agent/releases/files/{platform}/{name}:
     get:
       summary: Download a binary listed in the manifest (agent bearer token)
       parameters:
@@ -368,7 +613,16 @@ paths:
         "200": { description: Workflows and starter templates }
     post:
       tags: [System]
-      summary: Create a declarative allowlisted workflow (operator+, admin if admin-only steps)
+      summary: Create a workflow, on-demand session or automation
+      description: |
+        Operator or higher (admin for admin-only steps). At most 12 steps of type
+        wake_device, wait_for_online, service_action, wait_for_service,
+        device_action, delay, notify or sleep_when_idle (idle_minutes, last step only).
+        schedule_kind is manual or interval. trigger is one of daily (time HH:MM,
+        server local time), device_online, device_offline (device_id) or
+        service_stopped (device_id, service, target). conditions: days (0 = Sunday),
+        from/to, device_online. Automatic runs cannot contain confirmation-gated
+        actions; arming one that sleeps a device needs confirm: true.
       responses:
         "201": { description: Created workflow }
         "400": { description: Invalid steps or destructive workflow scheduled }

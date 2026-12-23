@@ -12,7 +12,7 @@ Voraussetzung: x86_64-Linux mit systemd, per Ethernet am Router, Node.js 18.18 o
 ## 2. Auf dem VIVO
 
 ```bash
-sudo apt update && sudo apt install -y nodejs sqlite3 curl
+sudo apt update && sudo apt install -y nodejs curl
 curl -fsSL https://tailscale.com/install.sh | sh
 sudo tailscale up
 sudo tailscale set --operator=$USER
@@ -71,7 +71,7 @@ Adresse öffnen. Auf dem iPhone: **Teilen → Zum Home-Bildschirm**. Portfreigab
 
 | Aufgabe | Befehl auf dem VIVO |
 | --- | --- |
-| Update | Schritte 3 und 4 wiederholen; Daten und Einstellungen bleiben |
+| Update | Dashboard → Settings → Updates (von Hand: Schritte 3 und 4) |
 | Status | `systemctl --user status 'orbit-*'` |
 | Log | `tail -f ~/.local/share/orbit/data/core.log` |
 | Neustart | `systemctl --user restart orbit-core orbit-web orbit-gateway` |
@@ -80,14 +80,12 @@ Adresse öffnen. Auf dem iPhone: **Teilen → Zum Home-Bildschirm**. Portfreigab
 ### Backup und Wiederherstellung
 
 Täglich eine Kopie in `~/.local/share/orbit/data/backups`, die letzten 14 bleiben. Sie
-liegt auf derselben Festplatte: Kopiere ab und zu eine auf ein anderes Gerät.
-
-Wiederherstellen (`DATUM` ersetzen; der alte Stand wird umbenannt, nicht gelöscht):
+liegt auf derselben Festplatte: Lade ab und zu eine unter **Settings → Updates → Backup**
+herunter.
 
 ```bash
-systemctl --user stop orbit-core
-cd ~/.local/share/orbit/data
-mkdir -p before-restore && mv compute-hub.db* before-restore/
-cp backups/orbit-DATUM.db compute-hub.db
-systemctl --user start orbit-core
+~/.local/share/orbit/backup.sh                                   # jetzt sichern
+~/.local/share/orbit/restore.sh ~/.local/share/orbit/data/backups/orbit-DATUM.db
 ```
+
+Der Stand von vor der Wiederherstellung bleibt im Backup-Ordner liegen.

@@ -30,4 +30,4 @@ protocol additions stay backward compatible with agent 0.5.0.
 - [x] 3. Fleet updates (server + agents), offline queue, progress, rollback
 - [x] 4. Groups/tags, readiness, processes/services, monitoring/logs
 - [x] 5. On-demand sessions, automations
-- [ ] 6. CLI, API docs, backup/recovery, migration guide, release
+- [x] 6. CLI, API docs, backup/recovery, migration guide, release bundle

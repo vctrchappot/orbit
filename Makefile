@@ -30,13 +30,24 @@ e2e-update:
 test-js:
 	pnpm test
 
-build: build-core build-agent build-mcp build-web
+build: build-core build-agent build-cli build-mcp build-web
 
 build-core:
 	cd services/core && go build -o ../../bin/compute-hub-core ./cmd/core
 
 build-agent:
 	cd $(AGENT_SRC) && go build -o ../../bin/compute-hub-agent ./cmd/agent
+
+build-cli:
+	cd $(AGENT_SRC) && go build -o ../../bin/orbit ./cmd/orbit
+
+# The orbit command line for every platform, next to the agent bundles.
+CLI_TARGETS := darwin-arm64 darwin-amd64 linux-amd64 linux-arm64 windows-amd64
+dist-cli: $(addprefix dist-cli-,$(CLI_TARGETS))
+
+dist-cli-%:
+	cd $(AGENT_SRC) && CGO_ENABLED=0 GOOS=$(word 1,$(subst -, ,$*)) GOARCH=$(word 2,$(subst -, ,$*)) \
+		go build -trimpath -ldflags '-s -w' -o ../../bin/dist/orbit-cli-$*$(if $(findstring windows,$*),.exe) ./cmd/orbit
 
 build-mcp:
 	cd services/mcp && go build -o ../../bin/compute-hub-mcp ./cmd/mcp
@@ -105,6 +116,7 @@ dist-agent: build-agent-all
 		cp scripts/install-agent-linux.sh bin/linux-$$arch/ && \
 		tar -C bin/linux-$$arch -czf bin/dist/compute-hub-agent-linux-$$arch.tar.gz compute-hub-agent install-agent-linux.sh || exit 1; \
 	done
+	$(MAKE) dist-cli
 	cd bin/dist && shasum -a 256 * > SHA256SUMS
 	@echo "Bundles written to bin/dist:" && ls -lh bin/dist
 

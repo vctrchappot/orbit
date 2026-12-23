@@ -23,6 +23,7 @@ import { useApp, type ThemePreference } from "@/components/app-provider";
 import { EnrollDeviceModal } from "@/components/device-modals";
 import { McpTokensCard } from "@/components/mcp-tokens-card";
 import { UpdatesPanel } from "@/components/updates-panel";
+import { BackupCard } from "@/components/backup-card";
 import { ConfirmModal } from "@/components/modal";
 
 type TokenState = "active" | "used" | "revoked" | "expired";
@@ -258,7 +259,12 @@ export default function SettingsPage() {
 
           {active === "api" && <McpTokensCard />}
 
-          {active === "updates" && <UpdatesPanel />}
+          {active === "updates" && (
+            <div className="space-y-4">
+              <UpdatesPanel />
+              <BackupCard />
+            </div>
+          )}
 
           {active === "security" && (
         <Card>

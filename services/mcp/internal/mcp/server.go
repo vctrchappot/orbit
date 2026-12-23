@@ -181,6 +181,11 @@ func (s *Server) tools() []toolDef {
 			InputSchema: map[string]any{"type": "object", "properties": map[string]any{}},
 		},
 		{
+			Name:        "get_diagnostics",
+			Description: "List what currently needs attention across the fleet: offline devices, failed actions, full disks, stopped watched services, pending updates.",
+			InputSchema: map[string]any{"type": "object", "properties": map[string]any{}},
+		},
+		{
 			Name:        "get_device",
 			Description: "Get full details for one device including live CPU/RAM/GPU metrics, service probes (Ollama, Docker, SSH, Sunshine), and recent wake/action history.",
 			InputSchema: map[string]any{
@@ -328,6 +333,9 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 	switch name {
 	case "list_devices":
 		return s.doAPI(ctx, http.MethodGet, "/api/v1/devices", nil)
+
+	case "get_diagnostics":
+		return s.doAPI(ctx, http.MethodGet, "/api/v1/diagnostics", nil)
 
 	case "get_device":
 		id := str("device_id")

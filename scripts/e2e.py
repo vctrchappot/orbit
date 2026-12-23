@@ -202,7 +202,7 @@ def check(condition, message):
 
 
 def build(work):
-    for service, name in (("core", "core"), ("agent", "agent")):
+    for service, name in (("core", "core"), ("agent", "agent"), ("agent", "orbit")):
         subprocess.run(
             ["go", "build", "-o", str(work / (name + EXE)), f"./cmd/{name}"],
             cwd=ROOT / "services" / service,
@@ -308,6 +308,55 @@ def session(api, device, port):
     check(done["status"] == "succeeded", "stopping the program started the automation")
 
 
+def cli(api, work, device):
+    """The orbit command line: sign in, list, run a workflow, forward a port."""
+    binary = str(work / ("orbit" + EXE))
+    env = dict(os.environ, ORBIT_CONFIG=str(work / "cli.json"))
+    for name in ("ORBIT_URL", "ORBIT_TOKEN"):
+        env.pop(name, None)
+
+    def orbit(*args, stdin=""):
+        return subprocess.run([binary, *args], input=stdin, env=env, capture_output=True, text=True,
+                              encoding="utf-8", timeout=120)
+
+    out = orbit("login", "--server", api.base, "--email", "e2e@example.com", stdin=PASSWORD + "\n")
+    check(out.returncode == 0, f"cli sign in ({out.stderr.strip()})")
+    check("E2E" in orbit("devices").stdout, "cli lists devices")
+    out = orbit("run", "Dev session")
+    check(out.returncode == 0, f"cli runs a session ({out.stdout}{out.stderr})")
+    server = echo_server()
+    local = free_port()
+    forward = subprocess.Popen([binary, "forward", device["name"], str(server.server_address[1]), "--local", str(local)],
+                               env=env, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+    try:
+        wait("cli forward listening", lambda: listening(local), 20)
+        with urllib.request.urlopen(f"http://127.0.0.1:{local}/", timeout=20) as res:
+            check(res.read() == b"hello from the device", "cli forwards a device port")
+    finally:
+        forward.terminate()
+        forward.wait(10)
+        server.shutdown()
+    check(orbit("logout").returncode == 0 and orbit("devices").returncode != 0, "cli sign out ends the session")
+
+
+def database_backup(api, work):
+    """Download from the dashboard, then the server's own backup and restore."""
+    check(api.raw("/system/backup", b'{"password":"wrong"}', "POST")[0] == 403, "backup needs the password")
+    status, data = api.raw("/system/backup", json.dumps({"password": PASSWORD}).encode(), "POST")
+    check(status == 200 and data.startswith(b"SQLite format 3"), "database downloaded")
+    copy = work / "download.db"
+    copy.write_bytes(data)
+    core = str(work / ("core" + EXE))
+    env = dict(os.environ, COMPUTE_HUB_DB_PATH=str(work / "restored.sqlite"), COMPUTE_HUB_LISTEN_ADDR=f"127.0.0.1:{free_port()}")
+    out = subprocess.run([core, "restore", str(copy)], env=env, capture_output=True, text=True)
+    check(out.returncode == 0, f"download restores ({out.stderr.strip()})")
+    out = subprocess.run([core, "backup"], env=env, capture_output=True, text=True)
+    check(out.returncode == 0 and pathlib.Path(out.stdout.strip()).is_file(), "daily backup from the server binary")
+    env["COMPUTE_HUB_LISTEN_ADDR"] = api.base.split("//")[1]
+    out = subprocess.run([core, "restore", str(copy)], env=env, capture_output=True, text=True)
+    check(out.returncode != 0, "no restore while the server runs")
+
+
 def scenario(api, work, run_agent):
     status, body = api.call("/enrollment-tokens", {"label": "e2e"})
     check(status == 201, "enrollment token created")
@@ -341,6 +390,8 @@ def scenario(api, work, run_agent):
     remote_access(api, device, shared)
     fleet_care(api, device, port)
     session(api, device, port)
+    cli(api, work, device)
+    database_backup(api, work)
     return device
 
 

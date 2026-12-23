@@ -28,6 +28,7 @@ func (s *Server) registerUpdateRoutes() {
 	handle := func(pattern string, fn http.HandlerFunc) {
 		s.mux.Handle(pattern, s.requireSession(model.RoleAdmin, fn))
 	}
+	handle("POST /api/v1/system/backup", s.handleBackupDownload)
 	handle("GET /api/v1/system/updates", s.handleUpdateOverview)
 	handle("POST /api/v1/system/updates/check", s.handleUpdateCheck)
 	handle("PUT /api/v1/system/updates/source", s.handleUpdateSource)
