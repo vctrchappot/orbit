@@ -1,4 +1,4 @@
-.PHONY: e2e dist-server release-key release-agent test test-go test-js build build-core build-agent build-mcp build-agent-all dist-agent build-web typecheck vet-agent-cross dev
+.PHONY: e2e e2e-update dist-server dist-server-unsigned seal-serverrelease-key release-agent test test-go test-js build build-core build-agent build-mcp build-agent-all dist-agent build-web typecheck vet-agent-cross dev
 
 VERSION := $(shell cat VERSION)
 AGENT_LDFLAGS := -s -w -X github.com/vctr/compute-hub/services/agent/internal/client.AgentVersion=$(VERSION)
@@ -22,6 +22,10 @@ vet-agent-cross:
 # Real control plane and agent on this machine.
 e2e:
 	python3 scripts/e2e.py
+
+# A real server update and a failing one with rollback (macOS or Linux).
+e2e-update:
+	python3 scripts/e2e_update.py
 
 test-js:
 	pnpm test
@@ -61,25 +65,36 @@ release-agent: build-agent-all
 # Everything the Linux server needs: control plane, web app, gateway, installer
 # and a signed agent release. The server only needs Node.js and Tailscale.
 RELEASE_KEY ?= $(HOME)/.config/compute-hub/release.key
-SERVER_BUNDLE := bin/orbit-server-linux-amd64.tar.gz
+UNSIGNED_BUNDLE := bin/unsigned/orbit-server-linux-amd64.tar.gz
 
 # Staged in a fresh temporary directory, so no earlier output can leak in.
 # The image library (sharp) is left out: it is native to the build machine and unused.
-dist-server:
-	test -f "$(RELEASE_KEY)" || $(MAKE) release-key
+dist-server-unsigned: build-agent-all
 	pnpm install --frozen-lockfile
 	env -u NEXT_PUBLIC_CORE_WS_URL -u COMPUTE_HUB_CORE_URL pnpm build
 	set -e; stage="$$(mktemp -d)"; out="$$stage/orbit-server"; \
-	$(MAKE) release-agent RELEASE_DIR="$$out/releases"; \
+	for p in darwin-arm64 linux-amd64 linux-arm64 windows-amd64; do mkdir -p "$$out/releases/$$p"; cp bin/$$p/compute-hub-agent* "$$out/releases/$$p/"; done; \
 	(cd services/core && GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags '$(CORE_LDFLAGS)' -o "$$out/compute-hub-core" ./cmd/core); \
 	cp -R apps/web/.next/standalone "$$out/web"; \
 	cp -R apps/web/.next/static "$$out/web/apps/web/.next/static"; \
 	cp -R apps/web/public "$$out/web/apps/web/public"; \
-	cp deploy/server/install.sh deploy/server/gateway.mjs "$$out/"; \
-	mkdir -p bin; \
-	COPYFILE_DISABLE=1 tar --exclude='sharp*' --exclude='@img*' -C "$$stage" -czf $(SERVER_BUNDLE) orbit-server
-	@ls -lh $(SERVER_BUNDLE)
+	cp deploy/server/install.sh deploy/server/gateway.mjs VERSION "$$out/"; \
+	mkdir -p $(dir $(UNSIGNED_BUNDLE)); \
+	COPYFILE_DISABLE=1 tar --exclude='sharp*' --exclude='@img*' -C "$$stage" -czf $(UNSIGNED_BUNDLE) orbit-server
+
+# Signs on the machine that holds the key: bin/orbit-server-*.tar.gz plus the
+# .release.json the dashboard needs to verify an update.
+seal-server:
+	cd $(AGENT_SRC) && go run ./cmd/release seal --key "$(RELEASE_KEY)" --bundle "$(CURDIR)/$(UNSIGNED_BUNDLE)" --out "$(CURDIR)/bin"
+
+dist-server:
+	test -f "$(RELEASE_KEY)" || $(MAKE) release-key
+	$(MAKE) dist-server-unsigned seal-server
+	@ls -lh bin/orbit-server-linux-amd64.*
 	@echo "Agent update key (public): $$(cat '$(RELEASE_KEY).pub')"
+
+publish-release:
+	RELEASE_KEY="$(RELEASE_KEY)" ./scripts/publish-release.sh "$(TAG)"
 
 # Self-contained bundles to copy onto a device (e.g. over Tailscale/Taildrop).
 dist-agent: build-agent-all

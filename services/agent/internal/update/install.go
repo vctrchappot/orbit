@@ -45,6 +45,14 @@ type Installer struct {
 	// Probe runs a staged binary and fails if it cannot execute as the given
 	// version. Nil uses the real `version` subcommand.
 	Probe func(ctx context.Context, path, version string) error
+	// Progress reports what is happening, for the dashboard. May be nil.
+	Progress func(message string)
+}
+
+func (in Installer) report(format string, args ...any) {
+	if in.Progress != nil {
+		in.Progress(fmt.Sprintf(format, args...))
+	}
 }
 
 func backup(target string) string { return target + ".old" }
@@ -55,6 +63,7 @@ func staged(target string) string {
 
 // Install downloads, verifies and swaps in a newer release. The caller restarts.
 func (in Installer) Install(ctx context.Context, actionID string) (Pending, error) {
+	in.report("Checking the release signature")
 	raw, sig, err := in.Source.Manifest(ctx)
 	if err != nil {
 		return Pending{}, fmt.Errorf("fetch release: %w", err)
@@ -93,8 +102,9 @@ func (in Installer) Install(ctx context.Context, actionID string) (Pending, erro
 			_ = os.Remove(staged(filepath.Join(dir, a.Name)))
 		}
 	}()
-	for _, a := range todo {
+	for i, a := range todo {
 		target := filepath.Join(dir, a.Name)
+		in.report("Downloading %s (%d of %d, %d MB)", m.Version, i+1, len(todo), (a.Size+(1<<20)-1)>>20)
 		if err := in.fetch(ctx, a, staged(target)); err != nil {
 			return Pending{}, err
 		}
@@ -104,10 +114,12 @@ func (in Installer) Install(ctx context.Context, actionID string) (Pending, erro
 	if probe == nil {
 		probe = probeVersion
 	}
+	in.report("Testing the new version on this device")
 	if err := probe(ctx, staged(in.Exe), m.Version); err != nil {
 		return Pending{}, fmt.Errorf("new binary does not run on this device: %w", err)
 	}
 
+	in.report("Installing and restarting")
 	// Record the swap before doing it, so an interrupted one can be undone.
 	if err := Save(in.StatePath, p); err != nil {
 		return Pending{}, err

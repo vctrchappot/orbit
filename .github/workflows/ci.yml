@@ -31,6 +31,9 @@ jobs:
           go test ./...
       - name: End-to-end (real control plane and agent)
         run: python scripts/e2e.py
+      - name: Fleet update and rollback (real updater)
+        if: runner.os != 'Windows'
+        run: python3 scripts/e2e_update.py
 
   core:
     runs-on: ubuntu-latest

@@ -609,6 +609,47 @@ export function formatRelativeTime(iso?: string | null): string {
   return ahead ? `in ${n}${unit}` : `${n}${unit} ago`;
 }
 
+export interface UpdateStatus {
+  state: "" | "requested" | "verifying" | "installing" | "restarting" | "succeeded" | "rolled_back" | "failed";
+  from_version: string;
+  to_version: string;
+  message: string;
+  updated_at: string;
+}
+
+export interface AgentUpdateRow {
+  device_id: string;
+  name: string;
+  platform: string;
+  version: string;
+  online: boolean;
+  outdated: boolean;
+  can_update: boolean;
+  reason?: string;
+  target_version?: string;
+  state?: "queued" | "updating" | "succeeded" | "failed";
+  message?: string;
+}
+
+export interface UpdateOverview {
+  server: {
+    version: string;
+    installable: boolean;
+    reason: string;
+    status: UpdateStatus;
+    busy: boolean;
+    downloaded: { version: string; created_at: string }[];
+    source: { repo: string; has_token: boolean };
+  };
+  agents: { release_version: string; devices: AgentUpdateRow[] };
+}
+
+export interface AvailableRelease {
+  version: string;
+  notes: string;
+  published_at: string;
+}
+
 export class ComputeHubClient {
   private readonly baseUrl: string;
 
@@ -705,6 +746,73 @@ export class ComputeHubClient {
       method: "POST",
       body: JSON.stringify({ password, kind }),
     });
+  }
+
+  // Fleet updates (admin, browser session only)
+  getUpdates() {
+    return this.request<UpdateOverview>("/api/v1/system/updates");
+  }
+
+  checkUpdates() {
+    return this.request<{ releases: AvailableRelease[] }>("/api/v1/system/updates/check", { method: "POST" });
+  }
+
+  setUpdateSource(repo: string, token: string, password: string) {
+    return this.request<{ repo: string; has_token: boolean }>("/api/v1/system/updates/source", {
+      method: "PUT",
+      body: JSON.stringify({ repo, token, password }),
+    });
+  }
+
+  downloadUpdate(version: string) {
+    return this.request<unknown>("/api/v1/system/updates/download", { method: "POST", body: JSON.stringify({ version }) });
+  }
+
+  /** Uploads a signed release. XHR, so large bundles can show progress. */
+  uploadUpdate(descriptor: File, bundle: File, onProgress?: (fraction: number) => void) {
+    const form = new FormData();
+    // The server needs the signature before the bundle arrives.
+    form.append("release", descriptor);
+    form.append("bundle", bundle);
+    return new Promise<void>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", `${this.baseUrl}/api/v1/system/updates/upload`);
+      xhr.withCredentials = true;
+      xhr.upload.onprogress = (e) => e.lengthComputable && onProgress?.(e.loaded / e.total);
+      xhr.onerror = () => reject(new ApiError(0, "network_error", "Upload failed"));
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) return resolve();
+        let code = "upload_failed";
+        let message = `Upload failed (${xhr.status})`;
+        try {
+          const body = JSON.parse(xhr.responseText) as { error?: { code?: string; message?: string } };
+          code = body.error?.code ?? code;
+          message = body.error?.message ?? message;
+        } catch {
+          // Not a JSON answer.
+        }
+        reject(new ApiError(xhr.status, code, message));
+      };
+      xhr.send(form);
+    });
+  }
+
+  installUpdate(version: string, password: string, updateAgents: boolean) {
+    return this.request<{ status: UpdateStatus }>("/api/v1/system/updates/install", {
+      method: "POST",
+      body: JSON.stringify({ version, password, confirm: true, update_agents: updateAgents }),
+    });
+  }
+
+  queueAgentUpdates(deviceIds: string[]) {
+    return this.request<{ queued: string[] }>("/api/v1/system/updates/agents", {
+      method: "POST",
+      body: JSON.stringify({ device_ids: deviceIds, confirm: true }),
+    });
+  }
+
+  cancelAgentUpdate(deviceId: string) {
+    return this.request<void>(`/api/v1/system/updates/agents/${encodeURIComponent(deviceId)}`, { method: "DELETE" });
   }
 
   listTunnels() {

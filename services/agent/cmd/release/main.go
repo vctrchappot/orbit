@@ -37,12 +37,15 @@ func defaultKeyPath() string {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: release <keygen|sign> [flags]")
+		return errors.New("usage: release <keygen|sign|seal> [flags]")
 	}
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	keyPath := flags.String("key", defaultKeyPath(), "Private signing key (0600)")
 	bin := flags.String("bin", "bin", "Directory with <os>-<arch>/ agent binaries")
 	out := flags.String("out", filepath.Join("data", "releases"), "Release directory served by the control plane")
+	bundle := flags.String("bundle", "", "Unsigned server bundle (seal)")
+	goos := flags.String("os", "linux", "Server OS of the bundle (seal)")
+	goarch := flags.String("arch", "amd64", "Server architecture of the bundle (seal)")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -51,6 +54,8 @@ func run(args []string) error {
 		return keygen(*keyPath)
 	case "sign":
 		return sign(*keyPath, *bin, *out)
+	case "seal":
+		return seal(*keyPath, *bundle, *out, *goos, *goarch)
 	}
 	return fmt.Errorf("unknown command %q", args[0])
 }

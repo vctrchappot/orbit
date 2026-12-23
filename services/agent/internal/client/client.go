@@ -397,6 +397,8 @@ func (r *Runner) runOnce(ctx context.Context) error {
 			if req.ActionType == update.ActionType {
 				r.startUpdate(connCtx, req.ActionID, caps, func(res actions.Result) error {
 					return sendJSON(connCtx, actionResultEnvelope(res))
+				}, func(message string) {
+					_ = sendJSON(connCtx, actionProgressEnvelope(req.ActionID, message))
 				})
 				continue
 			}

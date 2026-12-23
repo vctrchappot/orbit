@@ -1,0 +1,51 @@
+name: Release
+
+# Pushing a tag like v0.7.0 builds the server and agent bundles.
+# With the repository secret ORBIT_RELEASE_KEY the release is signed and
+# published. Without it a draft is created that you sign on your own machine:
+#   make publish-release TAG=v0.7.0
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: services/core/go.mod
+          cache-dependency-path: services/*/go.sum
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Tag must match the VERSION file
+        run: test "v$(cat VERSION)" = "$GITHUB_REF_NAME"
+      - name: Test
+        run: |
+          (cd services/core && go test ./...)
+          (cd services/agent && go test ./...)
+          make vet-agent-cross
+      - name: Build bundles
+        run: make dist-server-unsigned dist-agent
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ORBIT_RELEASE_KEY: ${{ secrets.ORBIT_RELEASE_KEY }}
+        run: |
+          if [ -n "$ORBIT_RELEASE_KEY" ]; then
+            (umask 077 && printf '%s\n' "$ORBIT_RELEASE_KEY" > "$RUNNER_TEMP/release.key")
+            make seal-server RELEASE_KEY="$RUNNER_TEMP/release.key"
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "Orbit ${GITHUB_REF_NAME#v}" --generate-notes \
+              bin/orbit-server-linux-amd64.tar.gz bin/orbit-server-linux-amd64.release.json bin/dist/*
+          else
+            cp bin/unsigned/orbit-server-linux-amd64.tar.gz "$RUNNER_TEMP/orbit-server-linux-amd64.unsigned.tar.gz"
+            gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "Orbit ${GITHUB_REF_NAME#v}" --generate-notes \
+              "$RUNNER_TEMP/orbit-server-linux-amd64.unsigned.tar.gz" bin/dist/*
+          fi

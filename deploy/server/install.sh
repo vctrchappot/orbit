@@ -6,7 +6,9 @@ set -euo pipefail
 
 : "${HOME:?HOME is not set}"
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-APP="${HOME}/.local/share/orbit/app"
+BASE="${HOME}/.local/share/orbit"
+# APP is a link to the running version, so the updater can switch and roll back.
+APP="${BASE}/app"
 DATA="${HOME}/.local/share/orbit/data"
 ENV_FILE="${HOME}/.config/orbit/orbit.env"
 UNITS="${HOME}/.config/systemd/user"
@@ -40,14 +42,38 @@ URL="https://${HOSTNAME_TS}"
 
 # ---- files ----
 umask 077
-mkdir -p "${APP}" "${DATA}/releases" "${DATA}/backups" "$(dirname "${ENV_FILE}")" "${UNITS}"
+[[ -f "${SRC}/VERSION" ]] || fail "VERSION is missing from the bundle"
+VERSION="$(tr -cd '0-9.' < "${SRC}/VERSION")"
+[[ "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "unexpected version in the bundle"
+VERSIONS="${BASE}/versions"
+TARGET="${VERSIONS}/${VERSION}"
+STAMP="$(date +%Y%m%d-%H%M%S)"
+mkdir -p "${VERSIONS}" "${DATA}/releases" "${DATA}/backups" "${DATA}/updates" "$(dirname "${ENV_FILE}")" "${UNITS}"
 systemctl --user stop "${SERVICES[@]}" 2>/dev/null || true
-rm -rf "${HOME:?}/.local/share/orbit/app"
-mkdir -p "${APP}"
-cp -R "${SRC}/compute-hub-core" "${SRC}/web" "${SRC}/gateway.mjs" "${APP}/"
-chmod 700 "${APP}/compute-hub-core"
+# Nothing is overwritten in place: earlier folders are moved aside.
+if [[ -e "${TARGET}" ]]; then
+  mv "${TARGET}" "${TARGET}.replaced-${STAMP}"
+fi
+mkdir -p "${TARGET}"
+cp -R "${SRC}/compute-hub-core" "${SRC}/web" "${SRC}/gateway.mjs" "${SRC}/VERSION" "${TARGET}/"
+chmod 700 "${TARGET}/compute-hub-core"
 if [[ -f "${SRC}/releases/manifest.json" ]]; then
+  cp -R "${SRC}/releases" "${TARGET}/"
   cp -R "${SRC}/releases/." "${DATA}/releases/"
+fi
+# Installs before 0.7 used a plain folder here.
+if [[ -d "${APP}" && ! -L "${APP}" ]]; then
+  mv "${APP}" "${VERSIONS}/before-updates-${STAMP}"
+fi
+ln -sfn "${TARGET}" "${APP}"
+# The key every later update must be signed with. An existing one is never replaced.
+if [[ -f "${SRC}/update.pub" ]]; then
+  if [[ ! -f "${DATA}/update.pub" ]]; then
+    cp "${SRC}/update.pub" "${DATA}/update.pub"
+  elif ! cmp -s "${SRC}/update.pub" "${DATA}/update.pub"; then
+    echo "note: this bundle is signed with another key than this server trusts (${DATA}/update.pub)."
+    echo "      Updates from the dashboard keep requiring the old key."
+  fi
 fi
 
 if [[ ! -f "${ENV_FILE}" ]]; then
@@ -80,28 +106,46 @@ $4
 WantedBy=default.target
 UNIT
 }
+UPDATER_ENV="Environment=COMPUTE_HUB_UPDATER_UNIT=orbit-update.service COMPUTE_HUB_APP_DIR=${APP}"
 unit orbit-core "Orbit control plane" "${APP}/compute-hub-core" "EnvironmentFile=${ENV_FILE}
+${UPDATER_ENV}
 StandardOutput=append:${DATA}/core.log
 StandardError=append:${DATA}/core.log"
 unit orbit-web "Orbit web app" "${NODE} ${APP}/web/apps/web/server.js" "Environment=NODE_ENV=production HOSTNAME=127.0.0.1 PORT=3000"
 unit orbit-gateway "Orbit gateway" "${NODE} ${APP}/gateway.mjs" ""
 
+# Runs apart from the control plane, so it can restart it and roll back.
+cat > "${UNITS}/orbit-update.service" <<UNIT
+[Unit]
+Description=Orbit server update
+
+[Service]
+Type=oneshot
+EnvironmentFile=${ENV_FILE}
+${UPDATER_ENV}
+ExecStart=${APP}/compute-hub-core apply-update
+NoNewPrivileges=yes
+UMask=0077
+TimeoutStartSec=15min
+UNIT
+
+# The backup script lives outside the version folders, so updates keep it.
 if command -v sqlite3 >/dev/null; then
-  cat > "${APP}/backup.sh" <<BACKUP
+  cat > "${BASE}/backup.sh" <<BACKUP
 #!/usr/bin/env bash
 set -euo pipefail
 umask 077
 sqlite3 "${DATA}/compute-hub.db" ".backup '${DATA}/backups/orbit-\$(date +%F).db'"
 ls -1t "${DATA}"/backups/orbit-*.db | tail -n +15 | xargs -r rm --
 BACKUP
-  chmod 700 "${APP}/backup.sh"
+  chmod 700 "${BASE}/backup.sh"
   cat > "${UNITS}/orbit-backup.service" <<UNIT
 [Unit]
 Description=Orbit database backup
 
 [Service]
 Type=oneshot
-ExecStart=${APP}/backup.sh
+ExecStart=${BASE}/backup.sh
 UNIT
   cat > "${UNITS}/orbit-backup.timer" <<UNIT
 [Unit]

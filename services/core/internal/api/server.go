@@ -48,6 +48,9 @@ type Server struct {
 	remoteTickets    map[string]remoteTicket // guarded by ticketMu
 	passwordFailures map[string][]time.Time  // guarded by ticketMu
 	tunnels          *tunnel.Manager
+	updateMu         sync.Mutex // one server update request at a time
+	queueMu          sync.Mutex // one dispatch of queued agent updates at a time
+	startUpdater     func(context.Context, string) error
 }
 
 type ctxKey string
@@ -68,6 +71,8 @@ func NewServer(cfg config.Config, st *store.Store, h *hub.Hub, aud *audit.Record
 		logger:     logger,
 		mux:        http.NewServeMux(),
 		startedAt:  time.Now().UTC(),
+
+		startUpdater: startUpdaterUnit,
 
 		remoteTickets:    map[string]remoteTicket{},
 		passwordFailures: map[string][]time.Time{},
@@ -91,6 +96,7 @@ func (s *Server) Handler() http.Handler {
 
 func (s *Server) routes() {
 	s.registerRemoteRoutes()
+	s.registerUpdateRoutes()
 
 	// Health
 	s.mux.HandleFunc("GET /healthz", s.handleHealthz)
@@ -1385,6 +1391,21 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			s.hub.Broadcast("device.updated", updated)
+			s.dispatchQueuedUpdate(r.Context(), updated)
+
+		case "action_progress":
+			var p struct {
+				ActionID string `json:"action_id"`
+				Message  string `json:"message"`
+			}
+			if json.Unmarshal(env.Payload, &p) != nil || len(p.Message) > 200 {
+				continue
+			}
+			if s.store.ProgressAction(r.Context(), dev.ID, p.ActionID, p.Message) == nil {
+				if a, err := s.store.GetDeviceAction(r.Context(), p.ActionID); err == nil {
+					s.hub.Broadcast("action.updated", a)
+				}
+			}
 
 		case "pong":
 			if env.ID != "" {

@@ -22,6 +22,7 @@ import { absoluteTime } from "@/lib/device";
 import { useApp, type ThemePreference } from "@/components/app-provider";
 import { EnrollDeviceModal } from "@/components/device-modals";
 import { McpTokensCard } from "@/components/mcp-tokens-card";
+import { UpdatesPanel } from "@/components/updates-panel";
 import { ConfirmModal } from "@/components/modal";
 
 type TokenState = "active" | "used" | "revoked" | "expired";
@@ -52,6 +53,7 @@ const POSTURE = [
 
 const SECTIONS = [
   { id: "general", label: "General", adminOnly: false },
+  { id: "updates", label: "Updates", adminOnly: true },
   { id: "enrollment", label: "Enrollment tokens", adminOnly: true },
   { id: "api", label: "API tokens", adminOnly: true },
   { id: "security", label: "Security", adminOnly: false },
@@ -255,6 +257,8 @@ export default function SettingsPage() {
           )}
 
           {active === "api" && <McpTokensCard />}
+
+          {active === "updates" && <UpdatesPanel />}
 
           {active === "security" && (
         <Card>

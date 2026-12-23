@@ -133,7 +133,7 @@ func (r *Runner) reportUpdate(send func(actions.Result) error) {
 
 // startUpdate installs a release in the background. On success the connection is
 // closed and the new binary reports the result after it reconnects.
-func (r *Runner) startUpdate(ctx context.Context, actionID string, caps metrics.Capabilities, send func(actions.Result) error) {
+func (r *Runner) startUpdate(ctx context.Context, actionID string, caps metrics.Capabilities, send func(actions.Result) error, progress func(string)) {
 	fail := func(status, msg string) {
 		_ = send(actions.Result{ActionID: actionID, ActionType: update.ActionType, Status: status, Message: msg})
 	}
@@ -159,7 +159,7 @@ func (r *Runner) startUpdate(ctx context.Context, actionID string, caps metrics.
 		p, err := update.Installer{
 			Source:    update.HTTPSource{ServerURL: r.cfg.ServerURL, Token: r.cfg.AgentToken},
 			PublicKey: key, Current: AgentVersion, Exe: r.upd.exe,
-			OS: runtime.GOOS, Arch: runtime.GOARCH, StatePath: r.upd.statePath,
+			OS: runtime.GOOS, Arch: runtime.GOARCH, StatePath: r.upd.statePath, Progress: progress,
 		}.Install(ctx, actionID)
 		r.upd.mu.Lock()
 		r.upd.busy = false
@@ -179,4 +179,9 @@ func (r *Runner) startUpdate(ctx context.Context, actionID string, caps metrics.
 func actionResultEnvelope(res actions.Result) envelope {
 	raw, _ := json.Marshal(res)
 	return envelope{Type: "action_result", ID: res.ActionID, Timestamp: time.Now().UTC(), Payload: raw}
+}
+
+func actionProgressEnvelope(actionID, message string) envelope {
+	raw, _ := json.Marshal(map[string]string{"action_id": actionID, "message": message})
+	return envelope{Type: "action_progress", ID: actionID, Timestamp: time.Now().UTC(), Payload: raw}
 }

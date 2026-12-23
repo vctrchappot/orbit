@@ -22,6 +22,7 @@ import (
 	"github.com/vctr/compute-hub/services/core/internal/db"
 	"github.com/vctr/compute-hub/services/core/internal/hub"
 	"github.com/vctr/compute-hub/services/core/internal/model"
+	"github.com/vctr/compute-hub/services/core/internal/selfupdate"
 	"github.com/vctr/compute-hub/services/core/internal/store"
 	"github.com/vctr/compute-hub/services/core/internal/wol"
 )
@@ -32,6 +33,17 @@ func main() {
 			fmt.Fprintf(os.Stderr, "error: %v\n", err)
 			os.Exit(1)
 		}
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "apply-update" {
+		if err := runApplyUpdate(); err != nil {
+			fmt.Fprintf(os.Stderr, "update: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "version" {
+		fmt.Println(config.Version)
 		return
 	}
 	if err := runServer(); err != nil {
@@ -103,6 +115,27 @@ func runBootstrapAdmin(args []string) error {
 		fmt.Printf("Generated password (shown once): %s\n", password)
 	}
 	return nil
+}
+
+// runApplyUpdate is what the updater unit runs. It is a separate process, so it
+// can stop and replace the control plane that asked for it.
+func runApplyUpdate() error {
+	cfg := config.Load()
+	logger := newLogger(cfg.LogFormat)
+	if cfg.AppDir == "" {
+		return errors.New("COMPUTE_HUB_APP_DIR is not set")
+	}
+	pub, err := selfupdate.LoadPublicKey(cfg.UpdateKeyPath)
+	if err != nil {
+		selfupdate.Abort(cfg.UpdatesDir, err.Error())
+		return err
+	}
+	// Finish even if the service manager asks us to stop halfway.
+	signal.Ignore(os.Interrupt, syscall.SIGTERM)
+	return selfupdate.Apply(context.Background(), selfupdate.Layout{
+		App: cfg.AppDir, Versions: filepath.Join(filepath.Dir(cfg.AppDir), "versions"),
+		Updates: cfg.UpdatesDir, DBPath: cfg.DBPath, ReleaseDir: cfg.ReleaseDir, PublicKey: pub,
+	}, selfupdate.Systemd{Units: []string{"orbit-gateway", "orbit-web", "orbit-core"}, URL: cfg.GatewayURL}, logger)
 }
 
 func runServer() error {

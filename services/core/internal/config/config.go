@@ -42,6 +42,16 @@ type Config struct {
 	// TunnelHost is the address temporary port tunnels listen on; empty picks
 	// the server's Tailscale address.
 	TunnelHost string
+	// Server self-update. UpdaterUnit is empty unless the installer set it up.
+	UpdaterUnit   string
+	UpdatesDir    string
+	UpdateKeyPath string
+	// AppDir is the version link the services run from.
+	AppDir string
+	// GatewayURL is where the updater checks that a new version works.
+	GatewayURL string
+	// GitHubAPI overrides the release API, for GitHub Enterprise and tests.
+	GitHubAPI string
 }
 
 // Version is stamped at build time from the VERSION file.
@@ -84,6 +94,12 @@ func Load() Config {
 		SessionMaxTTL:     getDuration("COMPUTE_HUB_SESSION_MAX_TTL", 60*time.Minute),
 		NotifyWebhookURL:  strings.TrimSpace(os.Getenv("COMPUTE_HUB_NOTIFY_WEBHOOK_URL")),
 		TunnelHost:        strings.TrimSpace(os.Getenv("COMPUTE_HUB_TUNNEL_HOST")),
+		UpdaterUnit:       strings.TrimSpace(os.Getenv("COMPUTE_HUB_UPDATER_UNIT")),
+		UpdatesDir:        getEnv("COMPUTE_HUB_UPDATES_DIR", filepath.Join(filepath.Dir(getEnv("COMPUTE_HUB_DB_PATH", "./data/compute-hub.db")), "updates")),
+		UpdateKeyPath:     getEnv("COMPUTE_HUB_UPDATE_KEY", filepath.Join(filepath.Dir(getEnv("COMPUTE_HUB_DB_PATH", "./data/compute-hub.db")), "update.pub")),
+		AppDir:            strings.TrimSpace(os.Getenv("COMPUTE_HUB_APP_DIR")),
+		GatewayURL:        getEnv("COMPUTE_HUB_GATEWAY_URL", "http://127.0.0.1:8443"),
+		GitHubAPI:         strings.TrimSpace(os.Getenv("COMPUTE_HUB_GITHUB_API")),
 		ReleaseDir:        getEnv("COMPUTE_HUB_RELEASE_DIR", filepath.Join(filepath.Dir(getEnv("COMPUTE_HUB_DB_PATH", "./data/compute-hub.db")), "releases")),
 	}
 }
