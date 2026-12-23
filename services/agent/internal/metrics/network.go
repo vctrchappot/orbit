@@ -280,6 +280,11 @@ func Interfaces(ctx context.Context) []Interface {
 			iface.MAC = strings.ToUpper(hw.String())
 			iface.PrivateMAC = isLocallyAdministered(hw)
 		}
+		// A bridge or virtual switch that carries the default route is how this
+		// host reaches the network (Hyper-V external switch, Linux br0).
+		if iface.Kind == KindVirtual && isDefault && iface.MAC != "" && hasPrivate(addrs) {
+			iface.Kind = KindEthernet
+		}
 		// Disconnected virtual and unidentified ports are only noise.
 		if len(addrs) == 0 && (iface.Kind != KindEthernet && iface.Kind != KindWiFi) {
 			continue
@@ -293,4 +298,13 @@ func Interfaces(ctx context.Context) []Interface {
 // packets for this host.
 func PrimaryMAC(ctx context.Context) string {
 	return WakeMAC(Interfaces(ctx))
+}
+
+func hasPrivate(addrs []Address) bool {
+	for _, a := range addrs {
+		if ip := net.ParseIP(a.IP); ip != nil && ip.IsPrivate() {
+			return true
+		}
+	}
+	return false
 }

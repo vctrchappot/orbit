@@ -103,3 +103,16 @@ func parsePortAddresses(out string) map[string]string {
 	}
 	return res
 }
+
+// virtualDescription recognises Windows adapter descriptions of software
+// adapters. "Microsoft Hyper-V Network Adapter" is deliberately not one: it is
+// the real network card inside a virtual machine.
+func virtualDescription(d string) bool {
+	d = strings.ToLower(d)
+	for _, h := range []string{"virtual", "vmware", "vpn", "tap-", "wintun", "wireguard", "tailscale", "zerotier", "bluetooth", "loopback", "wi-fi direct"} {
+		if strings.Contains(d, h) {
+			return true
+		}
+	}
+	return false
+}

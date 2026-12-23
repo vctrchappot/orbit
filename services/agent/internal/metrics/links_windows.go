@@ -42,7 +42,7 @@ func platformLinks(ctx context.Context) map[string]linkInfo {
 			li.kind = KindVirtual
 		}
 		description := windows.UTF16PtrToString(a.Description)
-		if classify(description, "", nil) == KindVirtual {
+		if virtualDescription(description) {
 			li.kind = KindVirtual
 		}
 		if li.kind != KindVirtual {

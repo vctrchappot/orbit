@@ -35,3 +35,15 @@ func TestParsePortAddresses(t *testing.T) {
 		t.Errorf("%v", got)
 	}
 }
+
+func TestVirtualDescription(t *testing.T) {
+	for d, want := range map[string]bool{
+		"Microsoft Hyper-V Network Adapter": false, "Intel(R) Ethernet Controller I225-V": false,
+		"Hyper-V Virtual Ethernet Adapter": true, "VMware Virtual Ethernet Adapter for VMnet8": true,
+		"Microsoft Wi-Fi Direct Virtual Adapter": true,
+	} {
+		if virtualDescription(d) != want {
+			t.Errorf("%q", d)
+		}
+	}
+}
