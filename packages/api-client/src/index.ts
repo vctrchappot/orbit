@@ -30,6 +30,9 @@ export interface DeviceCapabilities {
   actions: string[];
   power_actions_enabled: boolean;
   /** Mirrors the agent's local --allow-service-control opt-in (v0.3+). */
+  terminal?: boolean;
+  tunnels?: boolean;
+  file_stream?: boolean;
   service_control_enabled?: boolean;
   /** Owner-allowlisted directory roots exposed by the agent (v0.4+). */
   file_roots?: FileRootCapability[];
@@ -147,6 +150,18 @@ export interface DeviceMetrics {
   interfaces?: NetInterface[];
   mac_addresses?: string[];
   gpus?: Gpu[];
+}
+
+export interface Tunnel {
+  id: string;
+  device_id: string;
+  device_name: string;
+  port: number;
+  address: string;
+  client_ip: string;
+  created_by: string;
+  expires_at: string;
+  active_connections: number;
 }
 
 export interface NetInterface {
@@ -585,15 +600,13 @@ export function formatRelativeTime(iso?: string | null): string {
   if (!iso) return "Never";
   const ms = Date.now() - new Date(iso).getTime();
   if (!Number.isFinite(ms)) return "—";
-  const s = Math.floor(ms / 1000);
-  if (s < 5) return "Just now";
-  if (s < 60) return `${s}s ago`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m ago`;
-  const h = Math.floor(m / 60);
-  if (h < 24) return `${h}h ago`;
-  const d = Math.floor(h / 24);
-  return `${d}d ago`;
+  // Expiry times lie ahead; small negative offsets are just clock skew.
+  const ahead = ms < -60_000;
+  const s = Math.floor(Math.abs(ms) / 1000);
+  if (!ahead && (ms < 0 || s < 5)) return "Just now";
+  const [n, unit] =
+    s < 60 ? [s, "s"] : s < 3600 ? [(ahead ? Math.round : Math.floor)(s / 60), "m"] : s < 86400 ? [(ahead ? Math.round : Math.floor)(s / 3600), "h"] : [(ahead ? Math.round : Math.floor)(s / 86400), "d"];
+  return ahead ? `in ${n}${unit}` : `${n}${unit} ago`;
 }
 
 export class ComputeHubClient {
@@ -684,6 +697,29 @@ export class ComputeHubClient {
       method: "DELETE",
       body: JSON.stringify({ confirm: true }),
     });
+  }
+
+  /** Re-checks the password and returns a one-time ticket for a terminal or screen. */
+  remoteTicket(id: string, password: string, kind: "terminal" | "vnc") {
+    return this.request<{ ticket: string }>(`/api/v1/devices/${encodeURIComponent(id)}/remote-access`, {
+      method: "POST",
+      body: JSON.stringify({ password, kind }),
+    });
+  }
+
+  listTunnels() {
+    return this.request<{ tunnels: Tunnel[] }>("/api/v1/tunnels");
+  }
+
+  createTunnel(deviceId: string, port: number, ttlMinutes: number) {
+    return this.request<{ tunnel: Tunnel }>(`/api/v1/devices/${encodeURIComponent(deviceId)}/tunnels`, {
+      method: "POST",
+      body: JSON.stringify({ port, ttl_minutes: ttlMinutes }),
+    });
+  }
+
+  closeTunnel(id: string) {
+    return this.request<void>(`/api/v1/tunnels/${encodeURIComponent(id)}`, { method: "DELETE" });
   }
 
   wakeDiagnostics(id: string) {
@@ -824,6 +860,36 @@ export class ComputeHubClient {
     );
   }
 
+  /** Streams a file of any size from the device (agents 0.7 and newer). */
+  deviceFileStreamUrl(deviceId: string, rootId: string, relPath: string): string {
+    const qs = new URLSearchParams({ root: rootId, path: relPath });
+    return `${this.baseUrl}/api/v1/devices/${encodeURIComponent(deviceId)}/files/download?${qs.toString()}`;
+  }
+
+  /** Streams a file to the device and reports progress from 0 to 1. */
+  uploadDeviceFileStream(deviceId: string, rootId: string, relPath: string, file: Blob, overwrite: boolean, onProgress: (fraction: number) => void) {
+    const qs = new URLSearchParams({ root: rootId, path: relPath, overwrite: String(overwrite) });
+    const url = `${this.baseUrl}/api/v1/devices/${encodeURIComponent(deviceId)}/files/stream?${qs.toString()}`;
+    return new Promise<void>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("PUT", url);
+      xhr.withCredentials = true;
+      xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) return resolve();
+        let message = "Upload failed";
+        try {
+          message = (JSON.parse(xhr.responseText) as { error?: { message?: string } }).error?.message ?? message;
+        } catch {
+          // keep the generic message
+        }
+        reject(new Error(message));
+      };
+      xhr.onerror = () => reject(new Error("The connection was lost during the upload"));
+      xhr.send(file);
+    });
+  }
+
   deviceFileDownloadUrl(deviceId: string, rootId: string, relPath: string): string {
     const qs = new URLSearchParams({ root: rootId, path: relPath, download: "1" });
     return `${this.baseUrl}/api/v1/devices/${encodeURIComponent(deviceId)}/files/content?${qs.toString()}`;
@@ -957,9 +1023,8 @@ export class ComputeHubClient {
 
 export function buildWsUrl(path: string, explicitBase?: string): string {
   if (explicitBase) {
-    const u = new URL(explicitBase);
-    u.protocol = u.protocol === "https:" ? "wss:" : "ws:";
-    u.pathname = path;
+    const u = new URL(path, explicitBase);
+    u.protocol = u.protocol === "https:" || u.protocol === "wss:" ? "wss:" : "ws:";
     return u.toString();
   }
   const proto = window.location.protocol === "https:" ? "wss:" : "ws:";

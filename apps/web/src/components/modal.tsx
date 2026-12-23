@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useId, useRef } from "react";
+import { createPortal } from "react-dom";
 import { AlertTriangle, X } from "lucide-react";
 import { Button, cn } from "@compute-hub/ui";
 
@@ -76,7 +77,8 @@ export function Modal({
 
   if (!open) return null;
 
-  return (
+  // Portalled so no animated ancestor can trap the sheet below the mobile navigation.
+  return createPortal(
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 backdrop-blur-[3px] motion-safe:animate-fade-in sm:items-center sm:p-4"
       onMouseDown={(e) => {
@@ -120,7 +122,8 @@ export function Modal({
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 

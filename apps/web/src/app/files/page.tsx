@@ -53,6 +53,7 @@ export default function FilesPage() {
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploadOverwrite, setUploadOverwrite] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [progress, setProgress] = useState(0);
 
   const onlineWithRoots = useMemo(
     () =>
@@ -128,6 +129,12 @@ export default function FilesPage() {
       return;
     }
     if (!selectedDevice || !rootId) return;
+    // Too large to preview, but it can still be downloaded as a stream.
+    if (entry.size > 5 * 1024 * 1024 && selectedDevice.capabilities.file_stream) {
+      setPreviewError("");
+      setPreview({ root_id: rootId, rel_path: entry.rel_path, name: entry.name, size: entry.size, sha256: "", is_text: false, text: "", truncated_preview: false });
+      return;
+    }
     setPreviewLoading(true);
     setPreviewError("");
     try {
@@ -144,12 +151,17 @@ export default function FilesPage() {
   const handleUpload = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedDevice || !rootId || !uploadFile) return;
-    if (uploadFile.size > 5 * 1024 * 1024) {
+    const streaming = Boolean(selectedDevice.capabilities.file_stream);
+    if (!streaming && uploadFile.size > 5 * 1024 * 1024) {
       toast("File exceeds the 5 MiB upload limit", "error");
       return;
     }
     setUploading(true);
     try {
+      const target = relPath ? `${relPath}/${uploadFile.name}` : uploadFile.name;
+      if (streaming) {
+        await api.uploadDeviceFileStream(selectedDevice.id, rootId, target, uploadFile, uploadOverwrite, setProgress);
+      } else {
       const buf = await uploadFile.arrayBuffer();
       const bytes = new Uint8Array(buf);
       let bin = "";
@@ -162,15 +174,17 @@ export default function FilesPage() {
         data_base64: dataBase64,
         overwrite: uploadOverwrite,
       });
+      }
       toast(`Uploaded ${uploadFile.name}`, "success");
       setUploadOpen(false);
       setUploadFile(null);
       setUploadOverwrite(false);
       await loadDir(rootId, relPath);
     } catch (err) {
-      toast(err instanceof ApiError ? err.message : "Upload failed", "error");
+      toast(err instanceof Error ? err.message : "Upload failed", "error");
     } finally {
       setUploading(false);
+      setProgress(0);
     }
   };
 
@@ -367,7 +381,11 @@ export default function FilesPage() {
               </div>
               {preview && (
                 <a
-                  href={api.deviceFileDownloadUrl(selectedDevice.id, preview.root_id, preview.rel_path)}
+                  href={
+                    selectedDevice.capabilities.file_stream
+                      ? api.deviceFileStreamUrl(selectedDevice.id, preview.root_id, preview.rel_path)
+                      : api.deviceFileDownloadUrl(selectedDevice.id, preview.root_id, preview.rel_path)
+                  }
                   className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted"
                 >
                   <Download className="h-3.5 w-3.5" />
@@ -395,7 +413,7 @@ export default function FilesPage() {
                   </div>
                   <div className="flex items-center gap-1.5 text-muted-foreground">
                     <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-success" />
-                    <span className="truncate font-mono">SHA-256: {preview.sha256.slice(0, 20)}…</span>
+                    <span className="truncate font-mono">{preview.sha256 ? `SHA-256: ${preview.sha256.slice(0, 20)}…` : "Too large to preview"}</span>
                   </div>
                 </div>
 
@@ -425,7 +443,7 @@ export default function FilesPage() {
         open={uploadOpen}
         onClose={() => setUploadOpen(false)}
         title="Upload File"
-        description={`Uploads into ${roots.find((r) => r.id === rootId)?.label ?? "root"}${relPath ? "/" + relPath : ""} (max 5 MiB, SHA-256 verified).`}
+        description={`Uploads into ${roots.find((r) => r.id === rootId)?.label ?? "root"}${relPath ? "/" + relPath : ""} (${selectedDevice?.capabilities.file_stream ? "any size" : "max 5 MiB"}, SHA-256 verified).`}
       >
         <form onSubmit={handleUpload} className="space-y-4">
           <div className="space-y-1.5">
@@ -446,6 +464,12 @@ export default function FilesPage() {
             />
             Overwrite if a file with the same name already exists
           </label>
+          {uploading && progress > 0 && (
+            <div className="space-y-1">
+              <progress className="h-1.5 w-full" max={1} value={progress} aria-label="Upload progress" />
+              <p className="text-[11px] text-muted-foreground tabular-nums">{Math.round(progress * 100)}%</p>
+            </div>
+          )}
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={() => setUploadOpen(false)}>
               Cancel

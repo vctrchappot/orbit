@@ -62,12 +62,13 @@ import { primaryGpu } from "@/lib/services";
 import { actorLabel, auditLabel, outcomeTone } from "@/lib/audit";
 import { ACTION_ICONS, actionStatusLabel, describeAction, actionTone, wakeStatusLabel, wakeTone } from "@/lib/jobs";
 import { WOL_META, absoluteTime, diskPercent, lanAddress, memPercent, osLabel, pendingWake, platformLine, tailnetAddress } from "@/lib/device";
+import { RemotePanel } from "@/components/remote-panel";
 import { WakeReadiness } from "@/components/wake-readiness";
 
 
 type HistoryTab = "wake" | "actions" | "audit";
 
-const SECTIONS = ["overview", "services", "actions", "activity", "settings"] as const;
+const SECTIONS = ["overview", "services", "remote", "actions", "activity", "settings"] as const;
 type Section = (typeof SECTIONS)[number];
 
 function DetailSkeleton() {
@@ -234,6 +235,7 @@ export default function DeviceDetailPage() {
   const sectionOptions: { value: Section; label: string; count?: number }[] = [
     { value: "overview", label: "Overview" },
     ...(d.agent_enrolled ? [{ value: "services" as const, label: "Services", count: d.services.filter((x) => x.status !== "not_installed").length || undefined }] : []),
+    ...(d.agent_enrolled ? [{ value: "remote" as const, label: "Remote" }] : []),
     { value: "actions", label: "Actions" },
     { value: "activity", label: "Activity" },
     ...(canOperate ? [{ value: "settings" as const, label: "Settings" }] : []),
@@ -533,6 +535,8 @@ export default function DeviceDetailPage() {
       </div>
           </>
         )}
+
+        {activeSection === "remote" && <RemotePanel device={d} />}
 
         {activeSection === "services" && (
           <>
