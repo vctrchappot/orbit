@@ -146,6 +146,13 @@ def remote_access(api, device, shared):
     term.send(command.encode())
     term.send(json.dumps({"type": "resize", "cols": 120, "rows": 40}).encode(), 1)
     check(term.read_until(b"orbit-42"), "shell runs a command through the browser terminal")
+    term.send(b"exit 3\r")
+    check(term.read_until(b'"type":"exit","code":3'), "leaving the shell is reported to the browser")
+    try:
+        ended = term.recv()[0] == 8
+    except (ValueError, OSError):
+        ended = True  # dropped without a close frame
+    check(ended, "and ends the connection")
     term.close()
     try:
         WebSocket(api, f"{base}/terminal/ws?ticket={body['ticket']}").close()
