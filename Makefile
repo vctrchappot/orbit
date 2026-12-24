@@ -56,8 +56,9 @@ build-mcp:
 #   darwin-arm64  MacBook Pro M4 Pro
 #   windows-amd64 Ryzen desktops, HP ZBook Ultra G1a (console CLI + windowless background build)
 #   linux-amd64 / linux-arm64  ZBook on Linux, VIVO host, SBCs
+# Without cgo, so the result does not depend on the machine that builds it.
 build-agent-all:
-	cd $(AGENT_SRC) && \
+	cd $(AGENT_SRC) && export CGO_ENABLED=0 && \
 	GOOS=darwin  GOARCH=arm64 go build -trimpath -ldflags '$(AGENT_LDFLAGS)' -o ../../bin/darwin-arm64/compute-hub-agent ./cmd/agent && \
 	GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags '$(AGENT_LDFLAGS)' -o ../../bin/linux-amd64/compute-hub-agent ./cmd/agent && \
 	GOOS=linux   GOARCH=arm64 go build -trimpath -ldflags '$(AGENT_LDFLAGS)' -o ../../bin/linux-arm64/compute-hub-agent ./cmd/agent && \

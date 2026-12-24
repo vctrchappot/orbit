@@ -33,6 +33,18 @@ jobs:
           make vet-agent-cross
       - name: Build bundles
         run: make dist-server-unsigned dist-agent
+      # Same compiler and no cgo everywhere, whatever this runner has installed.
+      - name: Check how the binaries were built
+        run: |
+          want="$(sed -n 's/^toolchain //p' services/agent/go.mod)"
+          mkdir "$RUNNER_TEMP/server"
+          tar xzf bin/unsigned/orbit-server-linux-amd64.tar.gz -C "$RUNNER_TEMP/server"
+          for f in "$RUNNER_TEMP"/server/orbit-server/compute-hub-core "$RUNNER_TEMP"/server/orbit-server/releases/*/compute-hub-agent* bin/dist/orbit-cli-*; do
+            info="$(go version -m "$f")"
+            echo "$info" | head -1
+            echo "$info" | head -1 | grep -q ": $want\$" && echo "$info" | grep -q 'CGO_ENABLED=0' || { echo "wrong build: $f"; exit 1; }
+          done
+          test "$(bin/linux-amd64/compute-hub-agent version)" != ""
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}

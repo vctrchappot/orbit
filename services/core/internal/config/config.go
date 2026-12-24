@@ -56,7 +56,7 @@ type Config struct {
 }
 
 // Version is stamped at build time from the VERSION file.
-var Version = "0.9.1"
+var Version = "0.9.2"
 
 func Load() Config {
 	env := getEnv("COMPUTE_HUB_ENV", "production")

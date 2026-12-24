@@ -2,6 +2,8 @@ module github.com/vctr/compute-hub/services/agent
 
 go 1.26.0
 
+toolchain go1.27.5
+
 require github.com/coder/websocket v1.8.13
 
 require (

@@ -2,6 +2,8 @@ module github.com/vctr/compute-hub/services/core
 
 go 1.24.0
 
+toolchain go1.27.5
+
 require (
 	github.com/coder/websocket v1.8.13
 	golang.org/x/crypto v0.36.0
