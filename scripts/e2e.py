@@ -149,7 +149,11 @@ def remote_access(api, device, shared):
     term.send(b"exit 3\r")
     check(term.read_until(b'"type":"exit","code":3'), "leaving the shell is reported to the browser")
     try:
-        ended = term.recv()[0] == 8
+        while term.recv()[0] != 8:
+            pass  # Windows still sends its last output
+        ended = True
+    except TimeoutError:
+        ended = False
     except (ValueError, OSError):
         ended = True  # dropped without a close frame
     check(ended, "and ends the connection")
