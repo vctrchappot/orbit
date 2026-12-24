@@ -32,6 +32,7 @@ import {
 } from "@compute-hub/ui";
 import { api } from "@/lib/api";
 import { useApp } from "@/components/app-provider";
+import { SecretInput } from "@/components/secret-fields";
 import { SshTerminal } from "@/components/ssh-terminal";
 import { lanAddress, tailnetAddress } from "@/lib/device";
 
@@ -298,9 +299,8 @@ export default function SessionsPage() {
             <div className="grid gap-3 sm:grid-cols-2 sm:items-end">
               <div className="space-y-1">
                 <Label htmlFor="sess-pass">Key Passphrase (optional)</Label>
-                <Input
+                <SecretInput
                   id="sess-pass"
-                  type="password"
                   value={passphrase}
                   onChange={(e) => setPassphrase(e.target.value)}
                   placeholder="Leave blank if unencrypted"

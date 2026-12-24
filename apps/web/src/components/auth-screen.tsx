@@ -6,6 +6,7 @@ import { ApiError } from "@compute-hub/api-client";
 import { Button, Card, Field, Input } from "@compute-hub/ui";
 import { api } from "@/lib/api";
 import { useApp } from "@/components/app-provider";
+import { SecretInput } from "@/components/secret-fields";
 import { Logo } from "@/components/logo";
 
 export function AuthScreen() {
@@ -70,14 +71,11 @@ export function AuthScreen() {
                   htmlFor="setup-token"
                   hint={<>Look for <code className="rounded bg-muted px-1 py-0.5 text-[10.5px]">setup_token=</code> in the core service output.</>}
                 >
-                  <Input
+                  <SecretInput
                     id="setup-token"
-                    type="password"
                     required
                     value={setupToken}
                     onChange={(e) => setSetupToken(e.target.value)}
-                    autoComplete="off"
-                    spellCheck={false}
                     className="font-mono text-[13px]"
                     autoFocus
                   />
@@ -96,7 +94,8 @@ export function AuthScreen() {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="you@example.com"
-                autoComplete={isSetup ? "email" : "username"}
+                name="username"
+                autoComplete="username"
                 autoFocus={!isSetup}
                 inputMode="email"
                 autoCapitalize="none"
@@ -107,6 +106,7 @@ export function AuthScreen() {
               <div className="relative">
                 <Input
                   id="auth-password"
+                  name="password"
                   type={showPassword ? "text" : "password"}
                   required
                   minLength={isSetup ? 12 : 1}

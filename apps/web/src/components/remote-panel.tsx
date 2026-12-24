@@ -10,6 +10,7 @@ import { api } from "@/lib/api";
 import { configureCommand, platformFor, screenSharingHelp } from "@/lib/agent-commands";
 import { useApp } from "./app-provider";
 import { Modal } from "./modal";
+import { PasswordInput } from "./secret-fields";
 import { CodeBlock } from "./code-block";
 import { RemoteScreen } from "./remote-screen";
 
@@ -201,7 +202,7 @@ export function RemotePanel({ device }: { device: Device }) {
 
       <Modal open={asking !== null} onClose={cancel} title="Confirm it's you" description={`Enter your Orbit password to open ${asking === "vnc" ? "the screen" : "a shell"} on ${device.name}.`}>
         <form onSubmit={confirm} className="space-y-3">
-          <Input type="password" aria-label="Password" autoComplete="current-password" autoFocus value={password} onChange={(e) => setPassword(e.target.value)} />
+          <PasswordInput aria-label="Password" autoFocus value={password} onChange={(e) => setPassword(e.target.value)} />
           {error && <p role="alert" className="text-xs text-danger">{error}</p>}
           <div className="flex justify-end gap-2">
             <Button type="button" variant="outline" size="sm" onClick={cancel}>Cancel</Button>

@@ -5,6 +5,7 @@ import { buildWsUrl } from "@compute-hub/api-client";
 import { Button, Input } from "@compute-hub/ui";
 import type RFB from "@novnc/novnc";
 import { RemoteWindow } from "./remote-window";
+import { SecretInput } from "./secret-fields";
 
 /** VNC in the browser. The device needs its own screen sharing turned on. */
 export function RemoteScreen({ deviceId, deviceName, help, ticket, onClose }: { deviceId: string; deviceName: string; help: string; ticket: string; onClose: () => void }) {
@@ -54,7 +55,7 @@ export function RemoteScreen({ deviceId, deviceName, help, ticket, onClose }: { 
         >
           <p className="w-full text-xs text-white/60">Screen sharing sign-in of {deviceName}. It is sent to the device and not stored.</p>
           {needs.includes("username") && <Input aria-label="User name" placeholder="User name" autoComplete="off" value={username} onChange={(e) => setUsername(e.target.value)} className="w-44" />}
-          <Input aria-label="Screen sharing password" type="password" placeholder="Password" autoComplete="off" value={password} onChange={(e) => setPassword(e.target.value)} className="w-44" />
+          <SecretInput aria-label="Screen sharing password" placeholder="Password" value={password} onChange={(e) => setPassword(e.target.value)} className="w-44" />
           <Button size="sm" type="submit">Connect</Button>
         </form>
       )}

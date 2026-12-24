@@ -7,6 +7,7 @@ import { Badge, Button, Callout, Card, CardBody, CardHeader, CopyButton, EmptySt
 import { api } from "@/lib/api";
 import { useApp } from "@/components/app-provider";
 import { Modal } from "@/components/modal";
+import { PasswordInput, SecretInput } from "@/components/secret-fields";
 
 const message = (err: unknown, fallback: string) => (err instanceof ApiError ? err.message : fallback);
 const gb = (mb: number) => `${Math.round((mb / 1024) * 10) / 10} GB`;
@@ -360,7 +361,7 @@ export default function CIPage() {
             </div>
           </Field>
           <Field label="Access token" htmlFor="ci-token" hint={settings.has_token ? "A token is stored. Leave empty to keep it." : undefined}>
-            <Input id="ci-token" type="password" autoComplete="off" value={form.token} onChange={(e) => setForm({ ...form, token: e.target.value })} />
+            <SecretInput id="ci-token" value={form.token} onChange={(e) => setForm({ ...form, token: e.target.value })} />
           </Field>
           <Field label="Sleep woken devices after (minutes, 0 = never)" htmlFor="ci-suspend">
             <Input id="ci-suspend" type="number" min={0} max={240} value={form.suspend_minutes} onChange={(e) => setForm({ ...form, suspend_minutes: Number(e.target.value) })} />
@@ -370,7 +371,7 @@ export default function CIPage() {
             Start runners for waiting jobs
           </label>
           <Field label="Your password" htmlFor="ci-password">
-            <Input id="ci-password" type="password" autoComplete="current-password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
+            <PasswordInput id="ci-password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
           </Field>
           {formError && <p role="alert" className="text-xs text-danger">{formError}</p>}
           <Button type="submit" className="w-full" loading={saving} disabled={!form.password}>

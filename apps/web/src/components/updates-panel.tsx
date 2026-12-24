@@ -7,6 +7,7 @@ import { Badge, Button, Card, CardBody, CardHeader, Field, Input, type Tone } fr
 import { api } from "@/lib/api";
 import { useApp } from "./app-provider";
 import { Modal } from "./modal";
+import { PasswordInput, SecretInput } from "./secret-fields";
 
 const BUSY_STATES = ["requested", "verifying", "installing", "restarting"];
 
@@ -294,7 +295,7 @@ export function UpdatesPanel() {
             Also update devices afterwards
           </label>
           <Field label="Your password" htmlFor="update-password">
-            <Input id="update-password" type="password" autoComplete="current-password" data-autofocus value={password} onChange={(e) => setPassword(e.target.value)} />
+            <PasswordInput id="update-password" data-autofocus value={password} onChange={(e) => setPassword(e.target.value)} />
           </Field>
           {error && <p role="alert" className="text-xs text-danger">{error}</p>}
           <Button type="submit" className="w-full" loading={working === "submit"} disabled={!password}>
@@ -318,7 +319,7 @@ export function UpdatesPanel() {
           }}
         >
           <Field label="Your password" htmlFor="policy-password">
-            <Input id="policy-password" type="password" autoComplete="current-password" data-autofocus value={password} onChange={(e) => setPassword(e.target.value)} />
+            <PasswordInput id="policy-password" data-autofocus value={password} onChange={(e) => setPassword(e.target.value)} />
           </Field>
           {error && <p role="alert" className="text-xs text-danger">{error}</p>}
           <Button type="submit" className="w-full" loading={working === "submit"} disabled={!password}>
@@ -349,10 +350,10 @@ export function UpdatesPanel() {
             <Input id="update-repo" placeholder="owner/name" autoCapitalize="none" autoComplete="off" value={repo} onChange={(e) => setRepo(e.target.value)} />
           </Field>
           <Field label="Access token" htmlFor="update-token" hint={server.source.has_token ? "A token is stored. Leave empty to keep it." : undefined}>
-            <Input id="update-token" type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} />
+            <SecretInput id="update-token" value={token} onChange={(e) => setToken(e.target.value)} />
           </Field>
           <Field label="Your password" htmlFor="source-password">
-            <Input id="source-password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+            <PasswordInput id="source-password" value={password} onChange={(e) => setPassword(e.target.value)} />
           </Field>
           {error && <p role="alert" className="text-xs text-danger">{error}</p>}
           <Button type="submit" className="w-full" loading={working === "submit"} disabled={!password}>

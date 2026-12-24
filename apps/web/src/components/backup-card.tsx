@@ -2,9 +2,10 @@
 
 import { useState } from "react";
 import { Download } from "lucide-react";
-import { Button, Card, CardBody, CardHeader, Field, Input } from "@compute-hub/ui";
+import { Button, Card, CardBody, CardHeader, Field } from "@compute-hub/ui";
 import { api } from "@/lib/api";
 import { useApp } from "./app-provider";
+import { PasswordInput } from "./secret-fields";
 
 export function BackupCard() {
   const { user, toast } = useApp();
@@ -44,10 +45,8 @@ export function BackupCard() {
         </p>
         <form onSubmit={download} className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-end">
           <Field label="Your password" htmlFor="backup-password" className="sm:w-64">
-            <Input
+            <PasswordInput
               id="backup-password"
-              type="password"
-              autoComplete="current-password"
               required
               value={password}
               onChange={(e) => setPassword(e.target.value)}
