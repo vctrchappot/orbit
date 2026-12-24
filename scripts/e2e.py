@@ -252,6 +252,14 @@ def listening(port):
         return s.connect_ex(("127.0.0.1", port)) == 0
 
 
+def quit_app(port):
+    """Makes the demo app die by itself, like a crash."""
+    try:
+        urllib.request.urlopen(f"http://127.0.0.1:{port}/quit", timeout=5).read()
+    except ConnectionError:
+        pass  # Windows reports the sudden end as a reset
+
+
 def fleet_care(api, device, port):
     base = f"/devices/{device['id']}"
 
@@ -272,7 +280,7 @@ def fleet_care(api, device, port):
     check(api.call(base + "/watches", {**params, "enabled": True}, method="PUT")[0] == 204, "app is kept running")
     _, procs = api.call(base + "/processes")
     check(procs.get("processes"), "process list from the device")
-    urllib.request.urlopen(f"http://127.0.0.1:{port}/quit", timeout=5).read()
+    quit_app(port)
     wait("app gone", lambda: not listening(port), 10)
     wait("app restarted on its own", lambda: listening(port), 90)
     check(True, "stopped app was restored automatically")
@@ -314,7 +322,7 @@ def session(api, device, port):
     done = wait("session finished", lambda: job(session_id), 180)
     check(done["status"] == "succeeded" and listening(port), f"session started the app and saw it run ({done.get('error_message')})")
     time.sleep(7)  # one heartbeat with the app running
-    urllib.request.urlopen(f"http://127.0.0.1:{port}/quit", timeout=5).read()
+    quit_app(port)
     done = wait("automation ran", lambda: job(automation_id), 90)
     check(done["status"] == "succeeded", "stopping the program started the automation")
 
