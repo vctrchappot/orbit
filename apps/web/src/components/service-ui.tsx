@@ -19,7 +19,7 @@ import { Badge, Button, Card, cn } from "@compute-hub/ui";
 import { api } from "@/lib/api";
 import { useApp } from "@/components/app-provider";
 import { ConfirmModal } from "@/components/modal";
-import { SERVICE_STATUS, serviceMeta, shortId } from "@/lib/services";
+import { SERVICE_STATUS, installedServices, serviceMeta, shortId } from "@/lib/services";
 import { absoluteTime } from "@/lib/device";
 
 interface ConfirmRequest {
@@ -347,6 +347,9 @@ export function ServiceCard({ device, service, actions }: { device: Device; serv
   );
   const visibleContainers = showAll ? containers : containers.slice(0, 5);
 
+  const showNote = Boolean(service.control_note) && !controls.some((c) => c !== "unload_model");
+  const hasFooter = service.id === "ollama" || Boolean(service.endpoint) || showNote || (stale && Boolean(service.checked_at));
+
   const lifecycle = (op: "start" | "stop" | "restart") => {
     const type = `service_${op}` as ServiceActionType;
     const label = `${op[0].toUpperCase()}${op.slice(1)} ${meta.label}`;
@@ -424,7 +427,7 @@ export function ServiceCard({ device, service, actions }: { device: Device; serv
       )}
 
       {service.id === "app" && (
-        <ul className="mx-4 mb-3 divide-y divide-border rounded-lg border border-border px-3">
+        <ul className={cn("mx-4 divide-y divide-border rounded-lg border border-border px-3", hasFooter ? "mb-3" : "mb-4")}>
           {(service.apps ?? []).map((a) => (
             <AppRow key={a.id} device={device} a={a} actions={actions} controllable={controls.length > 0} />
           ))}
@@ -456,15 +459,13 @@ export function ServiceCard({ device, service, actions }: { device: Device; serv
         </div>
       )}
 
-      <div className="mt-auto flex min-h-11 flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-2">
+      {hasFooter && <div className="mt-auto flex min-h-11 flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-2">
         <p className="min-w-0 flex-1 text-[11px] leading-snug text-subtle-foreground">
           {stale && service.checked_at ? (
             <span title={absoluteTime(service.checked_at)}>Last reported {formatRelativeTime(service.checked_at)} · </span>
           ) : null}
           {service.endpoint && <span className="font-mono">{service.endpoint}</span>}
-          {service.control_note && !controls.some((c) => c !== "unload_model") && (
-            <span className="mt-0.5 block">{service.control_note}</span>
-          )}
+          {showNote && <span className="mt-0.5 block">{service.control_note}</span>}
         </p>
         {service.id === "ollama" && (
           <div className="flex shrink-0 items-center gap-1">
@@ -499,7 +500,7 @@ export function ServiceCard({ device, service, actions }: { device: Device; serv
             )}
           </div>
         )}
-      </div>
+      </div>}
     </Card>
   );
 }
@@ -508,7 +509,7 @@ export function ServiceCard({ device, service, actions }: { device: Device; serv
 export function DeviceServices({ device, columns = 2 }: { device: Device; columns?: 1 | 2 | 3 }) {
   const actions = useServiceActions(device);
   const services = device.services ?? [];
-  const installed = services.filter((s) => s.status !== "not_installed");
+  const installed = installedServices(device);
   const missing = services.filter((s) => s.status === "not_installed").map((s) => serviceMeta(s.id).label);
   return (
     <div className="space-y-3">

@@ -210,7 +210,7 @@ export function McpTokensCard() {
         {!issuedRaw ? (
           <form onSubmit={handleCreate} className="space-y-4">
             <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1">
+              <div className="space-y-1.5">
                 <Label htmlFor="mcp-name">Token Name</Label>
                 <Input
                   id="mcp-name"
@@ -220,7 +220,7 @@ export function McpTokensCard() {
                   placeholder="MacBook MCP Client"
                 />
               </div>
-              <div className="space-y-1">
+              <div className="space-y-1.5">
                 <Label htmlFor="mcp-exp">Expires In (days)</Label>
                 <Input
                   id="mcp-exp"
@@ -273,7 +273,7 @@ export function McpTokensCard() {
             <div className="rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning-foreground">
               Shown <strong>once</strong>. Save it to a <code>0600</code> file or your local MCP client config.
             </div>
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               <Label>Scoped Token</Label>
               <div className="flex gap-2">
                 <code className="flex-1 overflow-x-auto rounded-lg border border-border bg-muted px-3 py-2 font-mono text-xs">
@@ -284,7 +284,7 @@ export function McpTokensCard() {
                 </Button>
               </div>
             </div>
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               <Label>MCP Client Config Snippet</Label>
               <pre className="max-h-48 overflow-auto rounded-lg border border-border bg-muted p-3 font-mono text-[11px] text-foreground">
                 {mcpSnippet}

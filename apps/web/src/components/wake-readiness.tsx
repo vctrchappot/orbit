@@ -33,7 +33,7 @@ export function WakeReadiness({ device }: { device: Device }) {
   return (
     <Card>
       <CardHeader title="Wake readiness" />
-      <ul className="divide-y divide-border px-4 pt-1 pb-2 sm:px-5">
+      <ul className="divide-y divide-border px-4 py-1 sm:px-5">
         {[...checks]
           .sort((a, b) => rank[a.status] - rank[b.status])
           .map((c) => (

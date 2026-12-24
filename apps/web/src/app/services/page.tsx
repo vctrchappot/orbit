@@ -9,15 +9,13 @@ import { useApp } from "@/components/app-provider";
 import { DeviceGlyph } from "@/components/device-ui";
 import { ServiceCard, useServiceActions } from "@/components/service-ui";
 import { platformLine, sortDevices } from "@/lib/device";
-import { SERVICE_META } from "@/lib/services";
+import { SERVICE_META, installedServices } from "@/lib/services";
 
 type Filter = "all" | ServiceId;
 
 function DeviceSection({ device, filter }: { device: Device; filter: Filter }) {
   const actions = useServiceActions(device);
-  const services = device.services.filter(
-    (s) => s.status !== "not_installed" && (filter === "all" || s.id === filter)
-  );
+  const services = installedServices(device).filter((s) => filter === "all" || s.id === filter);
   if (services.length === 0) return null;
   return (
     <section aria-label={device.name} className="space-y-3">

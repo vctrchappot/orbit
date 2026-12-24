@@ -186,7 +186,7 @@ export default function SettingsPage() {
                 { value: "system", label: "System", icon: <Monitor className="h-3.5 w-3.5" /> },
               ]}
             />
-            <dl className="mt-4 divide-y divide-border border-t border-border">
+            <dl className="-mb-2 mt-4 divide-y divide-border border-t border-border">
               <DataRow label="Control plane" mono>
                 v{capabilities?.version ?? "—"}
               </DataRow>

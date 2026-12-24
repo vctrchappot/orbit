@@ -462,7 +462,7 @@ export default function DeviceDetailPage() {
           <GpuCard device={d} />
           <Card>
             <CardHeader title="Agent" />
-            <dl className="divide-y divide-border px-4 pt-1 pb-2 sm:px-5">
+            <dl className="divide-y divide-border px-4 py-1 sm:px-5">
               <DataRow label="Status">
                 {d.agent_enrolled ? (
                   <span className="inline-flex items-center gap-1.5">
@@ -506,7 +506,7 @@ export default function DeviceDetailPage() {
         <div className="space-y-4">
           <Card>
             <CardHeader title="Network" />
-            <dl className="divide-y divide-border px-4 pt-1 pb-2 sm:px-5">
+            <dl className="divide-y divide-border px-4 py-1 sm:px-5">
               <DataRow label="Hostname" mono>
                 <span className="truncate">{d.hostname || "—"}</span>
                 {d.hostname && <CopyButton value={d.hostname} label="Copy hostname" />}
@@ -591,7 +591,7 @@ export default function DeviceDetailPage() {
                 ) : undefined
               }
             />
-            <div className="grid grid-cols-1 gap-2 p-4 pt-3 sm:grid-cols-2 sm:px-5 sm:pb-5 lg:grid-cols-3">
+            <div className="grid grid-cols-1 gap-2 p-4 sm:grid-cols-2 sm:px-5 lg:grid-cols-3">
               {genericActions.map((def) => {
                 const blocker = actionBlocker(def);
                 const Icon = ACTION_ICONS[def.id] ?? Zap;
@@ -743,7 +743,7 @@ export default function DeviceDetailPage() {
           {isAdmin && (
             <Card className="border-danger/20">
               <CardHeader title="Danger zone" description="These take effect immediately." />
-              <ul className="divide-y divide-border px-4 pb-1 sm:px-5">
+              <ul className="divide-y divide-border px-4 py-1 sm:px-5">
                 {d.agent_enrolled && (
                   <li className="flex flex-wrap items-center justify-between gap-3 py-3">
                     <div className="min-w-0 flex-1 basis-56">

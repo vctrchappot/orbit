@@ -5,7 +5,7 @@ import { Download } from "lucide-react";
 import { Button, Card, CardBody, CardHeader, Field } from "@compute-hub/ui";
 import { api } from "@/lib/api";
 import { useApp } from "./app-provider";
-import { PasswordInput } from "./secret-fields";
+import { SecretInput } from "./secret-fields";
 
 export function BackupCard() {
   const { user, toast } = useApp();
@@ -44,9 +44,9 @@ export function BackupCard() {
           Restore on the server with <code className="font-mono">~/.local/share/orbit/restore.sh</code>.
         </p>
         <form onSubmit={download} className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-end">
-          <Field label="Your password" htmlFor="backup-password" className="sm:w-64">
-            <PasswordInput
-              id="backup-password"
+          <Field label="Your password" htmlFor="backup-confirm" className="sm:w-64">
+            <SecretInput
+              id="backup-confirm"
               required
               value={password}
               onChange={(e) => setPassword(e.target.value)}

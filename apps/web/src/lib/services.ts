@@ -49,7 +49,10 @@ export function serviceMeta(id: string) {
 
 /** Services worth showing: installed (or in an unknown state). */
 export function installedServices(d: Device): ServiceInfo[] {
-  return (d.services ?? []).filter((s) => s.status !== "not_installed");
+  const order = Object.keys(SERVICE_META);
+  return (d.services ?? [])
+    .filter((s) => s.status !== "not_installed")
+    .sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
 }
 
 /** Short name for a container target (12-char ID) used in labels. */

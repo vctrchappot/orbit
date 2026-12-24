@@ -35,7 +35,7 @@ export function DeviceLabels({ device, onSaved }: { device: Device; onSaved: () 
   return (
     <Card>
       <CardHeader title="Group and tags" />
-      <form onSubmit={save} className="space-y-3 px-4 py-3 sm:px-5">
+      <form onSubmit={save} className="space-y-3 px-4 py-4 sm:px-5">
         <Field label="Group" htmlFor="device-group">
           <Input id="device-group" list="device-groups" value={group} disabled={!canEdit} onChange={(e) => setGroup(e.target.value)} placeholder="e.g. Office" />
           <datalist id="device-groups">

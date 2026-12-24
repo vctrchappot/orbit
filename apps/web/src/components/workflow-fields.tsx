@@ -297,7 +297,7 @@ export function SessionModal({
       description="Wake a device, start what you need, and let it sleep again when you're done."
     >
       <form onSubmit={submit} className="space-y-4">
-        <div className="space-y-1">
+        <div className="space-y-1.5">
           <Label htmlFor="se-device">Device</Label>
           <select
             id="se-device"

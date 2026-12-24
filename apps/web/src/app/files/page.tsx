@@ -207,7 +207,7 @@ export default function FilesPage() {
 
       <Card className="p-4">
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 sm:items-end">
-          <div className="space-y-1">
+          <div className="space-y-1.5">
             <Label htmlFor="files-dev">Device</Label>
             <select
               id="files-dev"
@@ -227,7 +227,7 @@ export default function FilesPage() {
             </select>
           </div>
 
-          <div className="space-y-1">
+          <div className="space-y-1.5">
             <Label htmlFor="files-root">Allowlisted Root</Label>
             <select
               id="files-root"

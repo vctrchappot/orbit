@@ -598,7 +598,7 @@ export default function WorkflowsPage() {
       >
         <form onSubmit={saveWorkflow} className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-2">
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               <Label htmlFor="wf-name">Name</Label>
               <Input
                 id="wf-name"
@@ -608,7 +608,7 @@ export default function WorkflowsPage() {
                 placeholder="MacBook Health Check"
               />
             </div>
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               <Label htmlFor="wf-desc">Description</Label>
               <Input
                 id="wf-desc"

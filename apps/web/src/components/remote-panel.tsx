@@ -5,12 +5,12 @@ import Link from "next/link";
 import dynamic from "next/dynamic";
 import { ExternalLink, FolderOpen, Monitor, Network, SquareTerminal, X } from "lucide-react";
 import { ApiError, type Device, type Tunnel, formatRelativeTime } from "@compute-hub/api-client";
-import { Button, Card, CardHeader, CopyButton, Field, Input, Select } from "@compute-hub/ui";
+import { Button, Card, CardBody, CardHeader, CopyButton, Field, Input, Select } from "@compute-hub/ui";
 import { api } from "@/lib/api";
 import { configureCommand, platformFor, screenSharingHelp } from "@/lib/agent-commands";
 import { useApp } from "./app-provider";
 import { Modal } from "./modal";
-import { PasswordInput } from "./secret-fields";
+import { SecretInput } from "./secret-fields";
 import { CodeBlock } from "./code-block";
 import { RemoteScreen } from "./remote-screen";
 
@@ -103,16 +103,16 @@ export function RemotePanel({ device }: { device: Device }) {
       {setup && (
         <Card>
           <CardHeader title="Switch on remote access" />
-          <div className="space-y-2 px-4 pt-1 pb-4 sm:px-5">
+          <CardBody className="space-y-2">
             <p className="text-xs text-muted-foreground">Not everything is allowed on this device yet. Run this once on it:</p>
             <CodeBlock value={setup} title={platform === "windows" ? "PowerShell on the device" : "Terminal on the device"} />
-          </div>
+          </CardBody>
         </Card>
       )}
       <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2">
         <Card>
           <CardHeader title="Terminal" />
-          <div className="space-y-3 px-4 pt-1 pb-4 sm:px-5">
+          <CardBody className="space-y-3">
             {caps.terminal ? (
               <Button size="sm" disabled={!online} onClick={() => setAsking("terminal")}>
                 <SquareTerminal className="h-3.5 w-3.5" /> Open terminal
@@ -120,11 +120,11 @@ export function RemotePanel({ device }: { device: Device }) {
             ) : (
               off
             )}
-          </div>
+          </CardBody>
         </Card>
         <Card>
           <CardHeader title="Screen" />
-          <div className="space-y-3 px-4 pt-1 pb-4 sm:px-5">
+          <CardBody className="space-y-3">
             {caps.tunnels ? (
               <>
                 {online && caps.screen_ready === false && <p className="text-xs text-warning">Screen sharing is off. {screenSharingHelp(platform)} This page notices within a minute.</p>}
@@ -143,13 +143,13 @@ export function RemotePanel({ device }: { device: Device }) {
             ) : (
               off
             )}
-          </div>
+          </CardBody>
         </Card>
       </div>
 
       <Card>
         <CardHeader title="Port tunnels" />
-        <div className="space-y-3 px-4 pt-1 pb-4 sm:px-5">
+        <CardBody className="space-y-3">
           {caps.tunnels ? (
             <>
               <form onSubmit={createTunnel} className="flex flex-wrap items-end gap-2">
@@ -191,7 +191,7 @@ export function RemotePanel({ device }: { device: Device }) {
               ))}
             </ul>
           )}
-        </div>
+        </CardBody>
       </Card>
 
       {caps.file_roots?.length ? (
@@ -202,7 +202,7 @@ export function RemotePanel({ device }: { device: Device }) {
 
       <Modal open={asking !== null} onClose={cancel} title="Confirm it's you" description={`Enter your Orbit password to open ${asking === "vnc" ? "the screen" : "a shell"} on ${device.name}.`}>
         <form onSubmit={confirm} className="space-y-3">
-          <PasswordInput aria-label="Password" autoFocus value={password} onChange={(e) => setPassword(e.target.value)} />
+          <SecretInput aria-label="Password" autoFocus value={password} onChange={(e) => setPassword(e.target.value)} />
           {error && <p role="alert" className="text-xs text-danger">{error}</p>}
           <div className="flex justify-end gap-2">
             <Button type="button" variant="outline" size="sm" onClick={cancel}>Cancel</Button>

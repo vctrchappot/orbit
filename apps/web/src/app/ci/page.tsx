@@ -7,7 +7,7 @@ import { Badge, Button, Callout, Card, CardBody, CardHeader, CopyButton, EmptySt
 import { api } from "@/lib/api";
 import { useApp } from "@/components/app-provider";
 import { Modal } from "@/components/modal";
-import { PasswordInput, SecretInput } from "@/components/secret-fields";
+import { SecretInput } from "@/components/secret-fields";
 
 const message = (err: unknown, fallback: string) => (err instanceof ApiError ? err.message : fallback);
 const gb = (mb: number) => `${Math.round((mb / 1024) * 10) / 10} GB`;
@@ -370,8 +370,8 @@ export default function CIPage() {
             <input type="checkbox" checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.checked })} />
             Start runners for waiting jobs
           </label>
-          <Field label="Your password" htmlFor="ci-password">
-            <PasswordInput id="ci-password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
+          <Field label="Your password" htmlFor="ci-confirm">
+            <SecretInput id="ci-confirm" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
           </Field>
           {formError && <p role="alert" className="text-xs text-danger">{formError}</p>}
           <Button type="submit" className="w-full" loading={saving} disabled={!form.password}>

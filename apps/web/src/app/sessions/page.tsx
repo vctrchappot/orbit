@@ -227,7 +227,7 @@ export default function SessionsPage() {
 
           <form onSubmit={openSSH} className="space-y-3">
             <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1">
+              <div className="space-y-1.5">
                 <Label htmlFor="sess-dev">Target Device</Label>
                 <select
                   id="sess-dev"
@@ -242,7 +242,7 @@ export default function SessionsPage() {
                   ))}
                 </select>
               </div>
-              <div className="space-y-1">
+              <div className="space-y-1.5">
                 <Label htmlFor="sess-user">SSH Username</Label>
                 <Input
                   id="sess-user"
@@ -252,7 +252,7 @@ export default function SessionsPage() {
                   placeholder="e.g. vctr"
                 />
               </div>
-              <div className="space-y-1">
+              <div className="space-y-1.5">
                 <Label htmlFor="sess-host">Tailscale / LAN IP</Label>
                 <Input
                   id="sess-host"
@@ -263,7 +263,7 @@ export default function SessionsPage() {
                   className="font-mono text-xs"
                 />
               </div>
-              <div className="space-y-1">
+              <div className="space-y-1.5">
                 <Label htmlFor="sess-port">Port</Label>
                 <Input
                   id="sess-port"
@@ -297,7 +297,7 @@ export default function SessionsPage() {
             </div>
 
             <div className="grid gap-3 sm:grid-cols-2 sm:items-end">
-              <div className="space-y-1">
+              <div className="space-y-1.5">
                 <Label htmlFor="sess-pass">Key Passphrase (optional)</Label>
                 <SecretInput
                   id="sess-pass"
