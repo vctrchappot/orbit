@@ -514,13 +514,18 @@ func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
 		Outcome:      "success",
 		IPAddress:    audit.ClientIP(r),
 	})
+	// The agent omits the list for an empty folder; clients expect an array.
+	entries := resp.Entries
+	if entries == nil {
+		entries = []model.FileEntry{}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"device_id":          dev.ID,
 		"roots":              dev.Capabilities.FileRoots,
 		"file_write_enabled": dev.Capabilities.FileWriteEnabled,
 		"root_id":            resp.RootID,
 		"rel_path":           resp.RelPath,
-		"entries":            resp.Entries,
+		"entries":            entries,
 		"truncated":          resp.Truncated,
 	})
 }

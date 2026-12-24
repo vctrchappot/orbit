@@ -125,7 +125,7 @@ export default function NetworkPage() {
       </StatGrid>
 
       <Callout tone="success" icon={<ShieldCheck />} title="Private by default">
-        Reach the dashboard only through <span className="font-medium text-foreground">Tailscale Serve (HTTPS)</span> on the always-on VIVO laptop.
+        Reach the dashboard only through <span className="font-medium text-foreground">Tailscale Serve (HTTPS)</span> on your always-on server.
         Reachability probes check only private LAN/Tailscale IPs via TCP/ICMP and never overwrite real agent status. Magic packets go to{" "}
         <span className="font-mono text-foreground">{broadcast}</span>.
       </Callout>

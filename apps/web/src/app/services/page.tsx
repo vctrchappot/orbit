@@ -37,7 +37,7 @@ function DeviceSection({ device, filter }: { device: Device; filter: Filter }) {
           Offline. Showing the last report from {formatRelativeTime(device.services_updated_at)}; controls are unavailable until the agent reconnects.
         </p>
       )}
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2 min-[1700px]:grid-cols-3">
         {services.map((s) => (
           <ServiceCard key={s.id} device={device} service={s} actions={actions} />
         ))}

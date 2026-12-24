@@ -146,6 +146,7 @@ function ControlButton({
   pending,
   blocked,
   danger,
+  compact,
 }: {
   icon: React.ReactNode;
   label: string;
@@ -153,6 +154,8 @@ function ControlButton({
   pending: boolean;
   blocked?: string;
   danger?: boolean;
+  /** Icon only, for rows where the name needs the room. */
+  compact?: boolean;
 }) {
   return (
     <Button
@@ -165,7 +168,7 @@ function ControlButton({
       aria-label={label}
     >
       {!pending && icon}
-      <span className="hidden sm:inline">{label.split(" ")[0]}</span>
+      {!compact && <span className="hidden sm:inline">{label.split(" ")[0]}</span>}
     </Button>
   );
 }
@@ -176,13 +179,13 @@ function ContainerRow({ device, c, actions, controllable }: { device: Device; c:
   const key = (op: string) => `docker:${c.id}:${op}`;
   const params: ServiceActionParams = { service: "docker", target: c.id };
   return (
-    <li className="flex flex-wrap items-center gap-x-3 gap-y-1.5 py-2 text-xs">
+    <li className="flex items-center gap-3 py-2 text-xs">
       <span
         aria-hidden
         className={cn("h-1.5 w-1.5 shrink-0 rounded-full", running ? "bg-success" : c.state === "restarting" ? "bg-warning" : "bg-subtle-foreground/50")}
       />
       <div className="min-w-0 flex-1">
-        <p className="truncate font-medium text-foreground">{c.name}</p>
+        <p className="line-clamp-2 font-medium break-words text-foreground" title={c.name}>{c.name}</p>
         <p className="truncate text-[11px] text-muted-foreground">
           <span className="font-mono">{c.image}</span> · {c.status}
         </p>
@@ -192,6 +195,7 @@ function ContainerRow({ device, c, actions, controllable }: { device: Device; c:
         <div className="flex shrink-0 items-center gap-1">
           {!running && (
             <ControlButton
+              compact
               icon={<CirclePlay className="h-3.5 w-3.5" />}
               label={`Start ${c.name}`}
               pending={actions.isPending(key("start"))}
@@ -213,6 +217,7 @@ function ContainerRow({ device, c, actions, controllable }: { device: Device; c:
           {running && (
             <>
               <ControlButton
+                compact
                 icon={<RotateCw className="h-3.5 w-3.5" />}
                 label={`Restart ${c.name}`}
                 pending={actions.isPending(key("restart"))}
@@ -236,6 +241,7 @@ function ContainerRow({ device, c, actions, controllable }: { device: Device; c:
                 }
               />
               <ControlButton
+                compact
                 icon={<CircleStop className="h-3.5 w-3.5" />}
                 label={`Stop ${c.name}`}
                 danger
@@ -299,6 +305,7 @@ function AppRow({ device, a, actions, controllable }: { device: Device; a: AppSt
   };
   const button = (op: "start" | "stop" | "restart", icon: React.ReactNode) => (
     <ControlButton
+      compact
       icon={icon}
       label={`${op[0].toUpperCase()}${op.slice(1)} ${a.name}`}
       danger={op === "stop"}
@@ -308,10 +315,10 @@ function AppRow({ device, a, actions, controllable }: { device: Device; a: AppSt
     />
   );
   return (
-    <li className="flex flex-wrap items-center gap-x-3 gap-y-1.5 py-2 text-xs">
+    <li className="flex items-center gap-3 py-2 text-xs">
       <span aria-hidden className={cn("h-1.5 w-1.5 shrink-0 rounded-full", running ? "bg-success" : "bg-subtle-foreground/50")} />
       <div className="min-w-0 flex-1">
-        <p className="truncate font-medium text-foreground">{a.name}</p>
+        <p className="line-clamp-2 font-medium break-words text-foreground" title={a.name}>{a.name}</p>
         <p className="text-[11px] text-muted-foreground">
           {SERVICE_STATUS[a.state]?.label ?? a.state}
           {a.port ? ` · port ${a.port}` : ""}

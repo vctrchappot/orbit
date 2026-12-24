@@ -154,6 +154,9 @@ func TestSessionsAndScopedFilesAPI(t *testing.T) {
 					RelPath: freq.RelPath,
 					Entries: []model.FileEntry{{Name: "notes.txt", RelPath: "notes.txt", Size: int64(len(sampleText)), ModTime: time.Now().UTC(), Mode: "-rw-------"}},
 				}
+				if freq.RelPath == "empty" {
+					fresp.Entries = nil
+				}
 			case "read":
 				fresp = model.FileResponsePayload{
 					OK:         true,
@@ -194,6 +197,18 @@ func TestSessionsAndScopedFilesAPI(t *testing.T) {
 	flResp.Body.Close()
 	if flResp.StatusCode != http.StatusOK || len(flData.Entries) != 1 || flData.Entries[0].Name != "notes.txt" {
 		t.Fatalf("unexpected file list: status=%d entries=%+v", flResp.StatusCode, flData.Entries)
+	}
+
+	// An empty folder is an empty array, never null
+	emResp, err := client.Get(ts.URL + "/api/v1/devices/" + enrollData.DeviceID + "/files?root=root_1&path=empty")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var emData map[string]json.RawMessage
+	_ = json.NewDecoder(emResp.Body).Decode(&emData)
+	emResp.Body.Close()
+	if emResp.StatusCode != http.StatusOK || string(emData["entries"]) != "[]" {
+		t.Fatalf("empty folder: status=%d entries=%s", emResp.StatusCode, emData["entries"])
 	}
 
 	// Preview text file
