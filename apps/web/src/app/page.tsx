@@ -2,216 +2,176 @@
 
 import React, { useMemo, useState } from "react";
 import Link from "next/link";
-import { ArrowRight, FlaskConical, KeyRound, Laptop, Plug, Power, ShieldAlert, Wifi } from "lucide-react";
-import { formatRelativeTime } from "@compute-hub/api-client";
-import { Badge, Button, Callout, Card, CardHeader, EmptyState, SectionHeader, StatGrid, StatTile, cn } from "@compute-hub/ui";
-import { NeedsAttention } from "@/components/needs-attention";
+import { Laptop } from "lucide-react";
+import type { Device, Timeline } from "@compute-hub/api-client";
+import { Button, EmptyState, buttonVariants, cn } from "@compute-hub/ui";
 import { useApp } from "@/components/app-provider";
+import { DayAxis, DayTrack, useTimeline } from "@/components/day-track";
 import { EnrollDeviceModal } from "@/components/device-modals";
-import { DeviceCard } from "@/components/device-ui";
-import { actorLabel, auditIcon, auditLabel, outcomeTone } from "@/lib/audit";
+import { WakeButton } from "@/components/device-ui";
+import { NeedsAttention } from "@/components/needs-attention";
 import { pendingWake, sortDevices } from "@/lib/device";
+import { clock, doingNow, isNews, newsText, plannedDetail } from "@/lib/now";
 
-function greeting(): string {
-  const h = new Date().getHours();
-  return h < 5 ? "Good night" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
+/** Name, day and action share these columns with the axis above them. */
+const COLUMNS = "md:grid md:grid-cols-[13rem_minmax(0,1fr)_7.5rem] md:items-center md:gap-x-6";
+
+function headline(real: Device[]): string {
+  const online = real.filter((d) => d.status === "online").length;
+  if (real.length === 1) return `${real[0].name} is ${online ? "online" : "offline"}`;
+  if (online === 0) return "No device is online";
+  if (online === real.length) return `All ${real.length} devices are online`;
+  return `${online} of ${real.length} devices ${online === 1 ? "is" : "are"} online`;
 }
 
-export default function OverviewPage() {
-  const { devices, recentWakes, recentAudit, capabilities, user } = useApp();
+function DeviceRow({ device: d, data, now }: { device: Device; data: Timeline | null; now: number }) {
+  const { user, recentWakes } = useApp();
+  const online = d.status === "online";
+  const waking = !online && pendingWake(d.id, recentWakes) !== null;
+  const terminal = online && d.capabilities.terminal && user?.role === "admin";
+  return (
+    <li
+      className={cn(
+        "relative grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 border-t border-border py-3 transition-colors hover:bg-card",
+        COLUMNS
+      )}
+    >
+      <div className="min-w-0">
+        <Link
+          href={`/devices/${d.id}`}
+          title={d.name}
+          className={cn(
+            "block truncate text-base font-semibold after:absolute after:inset-0 after:content-[''] focus-visible:outline-none focus-visible:after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-ring",
+            online ? "text-foreground" : "text-muted-foreground"
+          )}
+        >
+          {d.name}
+        </Link>
+        <p className="truncate text-sm text-muted-foreground">{waking ? "Wake sent, waiting for its agent" : doingNow(d)}</p>
+      </div>
+      <DayTrack device={d} data={data} now={now} className="max-md:order-last max-md:col-span-2" />
+      <div className="relative z-20 justify-self-end">
+        {online ? (
+          <Link href={`/devices/${d.id}${terminal ? "#remote" : ""}`} className={buttonVariants({ variant: "secondary", className: "max-md:h-10" })}>
+            {terminal ? "Terminal" : "Open"}
+            <span className="sr-only"> {d.name}</span>
+          </Link>
+        ) : (
+          <WakeButton device={d} variant="outline" hideWhenBlocked className="max-md:h-10" />
+        )}
+      </div>
+    </li>
+  );
+}
+
+function Entry({ time, children }: { time: string; children: React.ReactNode }) {
+  return (
+    <li className="grid grid-cols-[5.25rem_minmax(0,1fr)] py-1 text-sm">
+      <time dateTime={time} className="text-muted-foreground tabular-nums">
+        {clock(time)}
+      </time>
+      <span className="break-words text-foreground">{children}</span>
+    </li>
+  );
+}
+
+export default function HomePage() {
+  const { devices, recentAudit, user } = useApp();
   const [enrollOpen, setEnrollOpen] = useState(false);
+  const { data, failed, now } = useTimeline(devices);
   const isAdmin = user?.role === "admin";
 
-  const stats = useMemo(() => {
-    const real = devices.filter((d) => !d.is_demo);
-    const online = real.filter((d) => d.status === "online");
-    const enrolled = real.filter((d) => d.agent_enrolled);
-    const offlineEnrolled = enrolled.filter((d) => d.status !== "online");
-    const inFlight = real.filter((d) => pendingWake(d.id, recentWakes)).length;
-    const dayAgo = Date.now() - 86_400_000;
-    const securityIssues = recentAudit.filter(
-      (a) => a.outcome !== "success" && new Date(a.created_at).getTime() > dayAgo
-    ).length;
-    const lastWake = [...recentWakes].sort((a, b) => b.sent_at.localeCompare(a.sent_at))[0];
-    return { real, online, enrolled, offlineEnrolled, inFlight, securityIssues, lastWake, demo: devices.length - real.length };
-  }, [devices, recentWakes, recentAudit]);
+  const real = useMemo(() => sortDevices(devices.filter((d) => !d.is_demo)), [devices]);
+  const names = useMemo(() => new Map(devices.map((d) => [d.id, d.name])), [devices]);
+  const news = useMemo(() => recentAudit.filter(isNews).slice(0, 6), [recentAudit]);
+  const demo = devices.length - real.length;
 
-  const sorted = useMemo(() => sortDevices(devices), [devices]);
-  const firstName = user?.name.split(/\s+/)[0] ?? "";
+  if (real.length === 0) {
+    return (
+      <>
+        <h1 className="sr-only">Home</h1>
+        <EmptyState
+          icon={<Laptop />}
+          title="Add your first device"
+          description="Create a token, run one command on the device, and it shows up here on its own."
+          action={isAdmin ? <Button onClick={() => setEnrollOpen(true)}>Add device</Button> : undefined}
+        />
+        <EnrollDeviceModal open={enrollOpen} onClose={() => setEnrollOpen(false)} />
+      </>
+    );
+  }
 
   return (
-    <div className="space-y-8">
-      <SectionHeader
-        eyebrow={`${greeting()}${firstName && firstName !== "Owner" ? `, ${firstName}` : ""}`}
-        title="Overview"
-        description={
-          stats.real.length === 0
-            ? "Enroll your first device to see live status and metrics."
-            : `${stats.online.length} of ${stats.real.length} ${stats.real.length === 1 ? "device" : "devices"} online${
-                stats.inFlight ? ` · ${stats.inFlight} waking` : ""
-              }`
-        }
-        actions={
-          isAdmin ? (
-            <Button onClick={() => setEnrollOpen(true)}>
-              <KeyRound className="h-3.5 w-3.5" />
-              Enroll device
-            </Button>
-          ) : null
-        }
-      />
+    <>
+      <h1 className="text-2xl font-semibold tracking-[-0.02em] text-balance text-foreground">{headline(real)}</h1>
+      <NeedsAttention className="mt-4" />
 
-      {stats.demo > 0 && (
-        <Callout
-          tone="demo"
-          icon={<FlaskConical />}
-          title={`${stats.demo} demo ${stats.demo === 1 ? "record" : "records"} in your registry`}
-          action={
-            isAdmin ? (
-              <Button size="xs" variant="outline" onClick={() => setEnrollOpen(true)}>
-                Enroll a real device
-              </Button>
-            ) : undefined
-          }
-        >
-          They&apos;re clearly labeled and never show live status, wake, or run actions. Open one and use Enroll agent to replace it with the real machine.
-        </Callout>
-      )}
-
-      <StatGrid className="grid-cols-2 lg:grid-cols-4">
-        <StatTile
-          label="Online now"
-          value={stats.online.length}
-          suffix={`/ ${stats.real.length}`}
-          icon={<Wifi />}
-          tone={stats.online.length > 0 ? "success" : "neutral"}
-          hint={stats.online.length > 0 ? stats.online.map((d) => d.name).join(", ") : "No device is connected"}
-        />
-        <StatTile
-          label="Agents enrolled"
-          value={stats.enrolled.length}
-          suffix={`/ ${stats.real.length}`}
-          icon={<Plug />}
-          hint={
-            stats.offlineEnrolled.length > 0
-              ? `${stats.offlineEnrolled.length} currently disconnected`
-              : stats.enrolled.length > 0
-                ? "All enrolled agents connected"
-                : "No agents yet"
-          }
-        />
-        <StatTile
-          label="Wakes in flight"
-          value={stats.inFlight}
-          icon={<Power />}
-          tone={stats.inFlight > 0 ? "warning" : "neutral"}
-          hint={stats.lastWake ? `Last sent ${formatRelativeTime(stats.lastWake.sent_at)}` : "No wake requests yet"}
-        />
-        <StatTile
-          label="Denied or failed · 24h"
-          value={stats.securityIssues}
-          icon={<ShieldAlert />}
-          tone={stats.securityIssues > 0 ? "danger" : "neutral"}
-          hint={stats.securityIssues > 0 ? "Review in the activity log" : "Nothing unusual"}
-        />
-      </StatGrid>
-
-      <NeedsAttention />
-
-      <section className="space-y-3" aria-labelledby="devices-heading">
-        <div className="flex items-center justify-between">
-          <h2 id="devices-heading" className="text-sm font-semibold tracking-tight text-foreground">
-            Devices
-          </h2>
-          <Link
-            href="/devices"
-            className="inline-flex items-center gap-1 rounded-md text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
-          >
-            View all
-            <ArrowRight className="h-3.5 w-3.5" />
-          </Link>
+      <section aria-label="Devices" className="mt-8">
+        <div className={cn("pb-1", COLUMNS)}>
+          <DayAxis now={now} className="col-start-2" />
         </div>
-
-        {devices.length === 0 ? (
-          <EmptyState
-            icon={<Laptop />}
-            title="No devices yet"
-            description="Generate a single-use enrollment token and run the installer on your MacBook, Windows desktops, or ZBook."
-            action={isAdmin ? <Button onClick={() => setEnrollOpen(true)}>Enroll your first device</Button> : undefined}
-          />
-        ) : (
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-            {sorted.map((d) => (
-              <DeviceCard key={d.id} device={d} />
-            ))}
-          </div>
+        <ul className="border-b border-border">
+          {real.map((d) => (
+            <DeviceRow key={d.id} device={d} data={data} now={now} />
+          ))}
+        </ul>
+        {failed && !data && <p className="mt-2 text-sm text-warning">The last 18 hours could not be loaded. Trying again every minute.</p>}
+        {demo > 0 && (
+          <p className="mt-3 text-sm text-muted-foreground">
+            {demo} demo {demo === 1 ? "record is" : "records are"} listed under{" "}
+            <Link href="/devices" className="text-foreground underline decoration-border-strong underline-offset-4 hover:decoration-foreground">
+              Devices
+            </Link>
+            .
+          </p>
         )}
       </section>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-5">
-        <Card className="lg:col-span-3">
-          <CardHeader
-            title="Recent activity"
-            description="Security-relevant events from the audit log"
-            action={
-              <Link href="/activity" className="text-xs font-medium text-muted-foreground hover:text-foreground">
-                View all
-              </Link>
-            }
-          />
-          <ol className="px-2 pt-2 pb-2">
-            {recentAudit.length === 0 ? (
-              <li className="py-8 text-center text-xs text-muted-foreground">No events recorded yet.</li>
-            ) : (
-              recentAudit.slice(0, 7).map((a) => {
-                const Icon = auditIcon(a);
-                const tone = outcomeTone(a.outcome);
+      <div className="mt-10 grid gap-x-12 gap-y-8 md:grid-cols-2">
+        <section aria-labelledby="coming-up">
+          <h2 id="coming-up" className="mb-2 text-base font-semibold text-foreground">
+            Coming up
+          </h2>
+          {data && data.planned.length > 0 ? (
+            <ol>
+              {data.planned.slice(0, 6).map((p) => {
+                const detail = plannedDetail(p, names);
                 return (
-                  <li key={a.id} className="flex items-center gap-3 rounded-lg px-2.5 py-2 text-xs">
-                    <span
-                      className={cn(
-                        "flex h-7 w-7 shrink-0 items-center justify-center rounded-full border",
-                        tone === "success" ? "border-border bg-muted/60 text-muted-foreground" : tone === "warning" ? "border-warning/25 bg-warning/10 text-warning" : "border-danger/25 bg-danger/10 text-danger"
-                      )}
-                    >
-                      <Icon className="h-3.5 w-3.5" />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate font-medium text-foreground">{auditLabel(a.action)}</p>
-                      <p className="truncate text-[11px] text-muted-foreground">{actorLabel(a)}</p>
-                    </div>
-                    {a.outcome !== "success" && <Badge tone={tone}>{a.outcome}</Badge>}
-                    <time dateTime={a.created_at} className="w-14 shrink-0 text-right text-[11px] tabular-nums text-subtle-foreground">
-                      {formatRelativeTime(a.created_at)}
-                    </time>
-                  </li>
+                  <Entry key={p.workflow_id} time={p.at}>
+                    {p.workflow_name}
+                    {detail && <span className="text-muted-foreground">, {detail}</span>}
+                  </Entry>
                 );
-              })
-            )}
-          </ol>
-        </Card>
-
-        <Card className="lg:col-span-2">
-          <CardHeader title="Platform" description={`Control plane v${capabilities?.version ?? "—"}`} />
-          <ul className="space-y-0.5 px-2 pt-2 pb-2">
-            {(capabilities?.modules ?? []).map((m) => (
-              <li key={m.id} className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs">
-                <span className={cn("truncate", m.status === "active" ? "text-foreground" : "text-muted-foreground")}>{m.name}</span>
-                {m.status === "active" ? (
-                  <Badge tone="success">
-                    <span className="h-1.5 w-1.5 rounded-full bg-success" />
-                    Live
-                  </Badge>
-                ) : (
-                  <span className="text-[11px] tabular-nums text-subtle-foreground">{m.target_phase}</span>
-                )}
-              </li>
-            ))}
-          </ul>
-        </Card>
+              })}
+            </ol>
+          ) : (
+            data && (
+              <p className="text-sm text-muted-foreground">
+                Nothing is scheduled for the next 24 hours.{" "}
+                <Link href="/workflows" className="text-foreground underline decoration-border-strong underline-offset-4 hover:decoration-foreground">
+                  Set up a workflow
+                </Link>
+              </p>
+            )
+          )}
+        </section>
+        <section aria-labelledby="just-happened">
+          <h2 id="just-happened" className="mb-2 text-base font-semibold text-foreground">
+            Just happened
+          </h2>
+          {news.length > 0 ? (
+            <ol>
+              {news.map((a) => (
+                <Entry key={a.id} time={a.created_at}>
+                  <span className={cn(a.outcome !== "success" && "text-danger")}>{newsText(a, names)}</span>
+                </Entry>
+              ))}
+            </ol>
+          ) : (
+            <p className="text-sm text-muted-foreground">Nothing yet.</p>
+          )}
+        </section>
       </div>
-
-      <EnrollDeviceModal open={enrollOpen} onClose={() => setEnrollOpen(false)} />
-    </div>
+    </>
   );
 }

@@ -103,7 +103,7 @@ export function DeviceInsights({ device }: { device: Device }) {
             }
           />
           {lines && (
-            <pre className="max-h-80 overflow-auto px-4 py-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-all text-muted-foreground sm:px-5">
+            <pre className="max-h-80 overflow-auto px-4 py-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-all text-muted-foreground sm:px-5">
               {lines.length ? lines.join("\n") : "Nothing logged since the agent started."}
             </pre>
           )}

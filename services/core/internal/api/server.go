@@ -113,6 +113,7 @@ func (s *Server) routes() {
 	s.registerUpdateRoutes()
 	s.registerCIRoutes()
 	s.registerFleetRoutes()
+	s.registerTimelineRoutes()
 
 	// Health
 	s.mux.HandleFunc("GET /healthz", s.handleHealthz)

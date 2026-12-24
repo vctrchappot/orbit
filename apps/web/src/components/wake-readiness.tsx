@@ -40,7 +40,7 @@ export function WakeReadiness({ device }: { device: Device }) {
             <li key={c.id} className="flex gap-2.5 py-2.5">
               {ICONS[c.status]}
               <div className="min-w-0 space-y-0.5">
-                <p className="text-[13px] text-foreground">{c.title}</p>
+                <p className="text-sm text-foreground">{c.title}</p>
                 {c.detail && <p className="text-xs break-words text-muted-foreground">{c.detail}</p>}
               </div>
             </li>

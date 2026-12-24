@@ -294,7 +294,7 @@ export default function FilesPage() {
               For least privilege, agents expose zero directories by default and never weaken macOS
               TCC or FileVault permissions. Opt in specific folders locally on the device:
             </p>
-            <pre className="overflow-x-auto rounded-lg border border-border bg-muted p-3 font-mono text-[11px] text-foreground">
+            <pre className="overflow-x-auto rounded-lg border border-border bg-muted p-3 font-mono text-xs text-foreground">
               compute-hub-agent configure --file-roots &quot;~/Documents,~/Projects&quot;
             </pre>
             <p className="text-muted-foreground">
@@ -363,7 +363,7 @@ export default function FilesPage() {
                       )}
                       <span className="truncate font-medium text-foreground">{entry.name}</span>
                     </div>
-                    <div className="flex shrink-0 items-center gap-3 tabular-nums text-[11px] text-muted-foreground">
+                    <div className="flex shrink-0 items-center gap-3 tabular-nums text-xs text-muted-foreground">
                       <span>{entry.is_dir ? "Folder" : formatBytes(entry.size)}</span>
                       <span className="hidden sm:inline">{formatRelativeTime(entry.mod_time)}</span>
                     </div>
@@ -406,7 +406,7 @@ export default function FilesPage() {
               </p>
             ) : (
               <div className="mt-3 flex flex-1 flex-col gap-3">
-                <div className="space-y-1 rounded-lg border border-border bg-muted/40 p-2.5 text-[11px]">
+                <div className="space-y-1 rounded-lg border border-border bg-muted/40 p-2.5 text-xs">
                   <div className="flex items-center justify-between gap-2">
                     <span className="truncate font-medium text-foreground">{preview.name}</span>
                     <span className="tabular-nums text-muted-foreground">{formatBytes(preview.size)}</span>
@@ -419,11 +419,11 @@ export default function FilesPage() {
 
                 {preview.is_text ? (
                   <>
-                    <pre className="max-h-96 flex-1 overflow-auto rounded-lg border border-border bg-background p-3 font-mono text-[11px] leading-relaxed text-foreground whitespace-pre-wrap break-words">
+                    <pre className="max-h-96 flex-1 overflow-auto rounded-lg border border-border bg-background p-3 font-mono text-xs leading-relaxed text-foreground whitespace-pre-wrap break-words">
                       {preview.text || "(empty file)"}
                     </pre>
                     {preview.truncated_preview && (
-                      <p className="text-[11px] text-muted-foreground">
+                      <p className="text-xs text-muted-foreground">
                         Preview truncated at 256 KiB. Download to inspect the full file.
                       </p>
                     )}
@@ -467,7 +467,7 @@ export default function FilesPage() {
           {uploading && progress > 0 && (
             <div className="space-y-1">
               <progress className="h-1.5 w-full" max={1} value={progress} aria-label="Upload progress" />
-              <p className="text-[11px] text-muted-foreground tabular-nums">{Math.round(progress * 100)}%</p>
+              <p className="text-xs text-muted-foreground tabular-nums">{Math.round(progress * 100)}%</p>
             </div>
           )}
           <div className="flex justify-end gap-2">

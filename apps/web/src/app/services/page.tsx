@@ -25,7 +25,7 @@ function DeviceSection({ device, filter }: { device: Device; filter: Filter }) {
           {device.name}
         </Link>
         <StatusBadge status={device.status} />
-        <span className="text-[11px] text-subtle-foreground">{platformLine(device)}</span>
+        <span className="text-xs text-subtle-foreground">{platformLine(device)}</span>
         <span className="ml-auto">
           <Badge tone={device.capabilities.service_control_enabled ? "warning" : "neutral"}>
             {device.capabilities.service_control_enabled ? "Control enabled" : "Read-only"}
@@ -33,7 +33,7 @@ function DeviceSection({ device, filter }: { device: Device; filter: Filter }) {
         </span>
       </div>
       {device.status !== "online" && device.services_updated_at && (
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           Offline. Showing the last report from {formatRelativeTime(device.services_updated_at)}; controls are unavailable until the agent reconnects.
         </p>
       )}
@@ -85,7 +85,7 @@ export default function ServicesPage() {
       {!anyControl && reporting.length > 0 && (
         <Callout tone="info" icon={<Info />} title="Read-only everywhere">
           No agent allows service control yet. On a device you want to manage, run{" "}
-          <code className="rounded bg-muted px-1 py-0.5 font-mono text-[11px] text-foreground">compute-hub-agent configure --allow-service-control=true</code>{" "}
+          <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground">compute-hub-agent configure --allow-service-control=true</code>{" "}
           and restart the agent. SSH, Sunshine and self-hosted servers always stay read-only.
         </Callout>
       )}

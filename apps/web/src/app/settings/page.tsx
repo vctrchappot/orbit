@@ -135,7 +135,7 @@ export default function SettingsPage() {
               href={`#${x.id}`}
               aria-current={active === x.id ? "page" : undefined}
               className={cn(
-                "flex h-8 shrink-0 items-center rounded-lg px-2.5 text-[13px] whitespace-nowrap transition-colors",
+                "flex h-8 shrink-0 items-center rounded-lg px-2.5 text-sm whitespace-nowrap transition-colors",
                 active === x.id ? "bg-muted font-medium text-foreground" : "text-muted-foreground hover:text-foreground"
               )}
             >
@@ -221,7 +221,7 @@ export default function SettingsPage() {
               <EmptyState compact icon={<KeyRound />} title="No tokens issued" description="Create one to enroll your first device." />
             ) : (
               <>
-                <p className="mb-1 text-[11px] text-subtle-foreground">
+                <p className="mb-1 text-xs text-subtle-foreground">
                   {activeTokens} active · {tokens.length} total
                 </p>
                 <ul className="divide-y divide-border">
@@ -231,7 +231,7 @@ export default function SettingsPage() {
                       <li key={t.id} className="flex items-center justify-between gap-3 py-2.5 text-xs">
                         <div className="min-w-0">
                           <p className="truncate font-medium text-foreground">{t.label}</p>
-                          <p className="mt-0.5 text-[11px] text-muted-foreground">
+                          <p className="mt-0.5 text-xs text-muted-foreground">
                             <span className="font-mono">{t.token_prefix}…</span>
                             <span title={absoluteTime(t.created_at)}> · created {formatRelativeTime(t.created_at)}</span>
                             {state === "active" && <span title={absoluteTime(t.expires_at)}> · expires {formatRelativeTime(t.expires_at)}</span>}
@@ -294,7 +294,7 @@ export default function SettingsPage() {
                     <span className="font-medium text-foreground">{m.name}</span>
                     <Badge tone={m.status === "active" ? "success" : "neutral"}>{m.status === "active" ? "Live" : m.target_phase}</Badge>
                   </div>
-                  <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">{m.summary}</p>
+                  <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{m.summary}</p>
                 </div>
               ))}
             </div>

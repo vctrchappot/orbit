@@ -4,8 +4,8 @@
   "description": "Self-hosted personal infrastructure control plane",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#0a0a0a",
-  "theme_color": "#0a0a0a",
+  "background_color": "#10151d",
+  "theme_color": "#10151d",
   "orientation": "portrait-primary",
   "icons": [
     {

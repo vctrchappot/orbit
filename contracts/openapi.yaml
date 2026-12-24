@@ -50,6 +50,12 @@ paths:
       description: 'Signed in (session or token).'
       responses:
         "200": { description: '{issues[]}' }
+  /timeline:
+    get:
+      summary: 'When each device was online in the last 18 hours, and the workflow starts scheduled for the next 24'
+      description: 'Signed in (session or token). Online spans come from heartbeats; a pause longer than the heartbeat timeout ends a span. Demo devices are left out.'
+      responses:
+        "200": { description: '{from, to, online: {device_id: [{from, to}]}, planned: [{at, workflow_id, workflow_name, devices: [{id, effect}], conditional}]}' }
   /devices/{id}/wake-diagnostics:
     get:
       summary: 'Why waking this device would or would not work'

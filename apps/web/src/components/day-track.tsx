@@ -1,0 +1,132 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import type { Device, PlannedRun, Timeline } from "@compute-hub/api-client";
+import { cn } from "@compute-hub/ui";
+import { api } from "@/lib/api";
+import { clock } from "@/lib/now";
+
+const HOUR = 3_600_000;
+const PAST = 18 * HOUR;
+const FUTURE = 6 * HOUR;
+/** A device reports every few seconds; anything longer than this is a real pause. */
+const FRESH = 3 * 60_000;
+
+/** Loads the timeline, and again whenever a device comes or goes. */
+export function useTimeline(devices: Device[]) {
+  const [data, setData] = useState<Timeline | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+  const statuses = devices.map((d) => `${d.id}:${d.status}`).join();
+
+  useEffect(() => {
+    let alive = true;
+    const load = () => {
+      setNow(Date.now());
+      api
+        .getTimeline()
+        .then((t) => {
+          if (!alive) return;
+          setData(t);
+          setFailed(false);
+        })
+        .catch(() => alive && setFailed(true));
+    };
+    load();
+    const timer = window.setInterval(load, 60_000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [statuses]);
+
+  return { data, failed, now };
+}
+
+/** Position on the track in percent. Now sits at three quarters. */
+function at(time: number, now: number): number {
+  return Math.max(0, Math.min(100, ((time - (now - PAST)) / (PAST + FUTURE)) * 100));
+}
+const NOW = at(0, 0);
+
+/** Every sixth hour of the local day, except where "Now" is written. */
+export function DayAxis({ now, className }: { now: number; className?: string }) {
+  const ticks = useMemo(() => {
+    const d = new Date(now - PAST);
+    d.setMinutes(0, 0, 0);
+    const out: { x: number; label: string }[] = [];
+    for (; d.getTime() < now + FUTURE; d.setHours(d.getHours() + 1)) {
+      const x = at(d.getTime(), now);
+      if (d.getHours() % 6 === 0 && x > 3 && x < 97 && Math.abs(x - NOW) > 9) out.push({ x, label: clock(d.toISOString(), d) });
+    }
+    return out;
+  }, [now]);
+  return (
+    <div aria-hidden="true" className={cn("relative h-5 text-xs text-muted-foreground tabular-nums", className)}>
+      {ticks.map((t) => (
+        <span key={t.x} className="absolute -translate-x-1/2" style={{ left: `${t.x}%` }}>
+          {t.label}
+        </span>
+      ))}
+      <span className="absolute -translate-x-1/2 font-medium text-foreground" style={{ left: `${NOW}%` }}>
+        Now
+      </span>
+    </div>
+  );
+}
+
+/** When one device was online in the last 18 hours, and what is planned for the next 6. */
+export function DayTrack({
+  device,
+  data,
+  now,
+  className,
+}: {
+  device: Device;
+  data: Timeline | null;
+  now: number;
+  className?: string;
+}) {
+  const online = device.status === "online";
+  const spans = (data?.online[device.id] ?? []).map((s) => ({ from: Date.parse(s.from), to: Date.parse(s.to) }));
+  const last = spans[spans.length - 1];
+  if (online && last && now - last.to < FRESH) last.to = now;
+  const planned = (data?.planned ?? []).filter(
+    (p: PlannedRun) => p.devices.some((d) => d.id === device.id) && Date.parse(p.at) <= now + FUTURE
+  );
+  const hours = spans.reduce((sum, s) => sum + s.to - s.from, 0) / HOUR;
+  const label = data
+    ? `Online for ${hours < 1 ? `${Math.round(hours * 60)} minutes` : `${hours.toFixed(1)} hours`} of the last 18 hours${
+        planned.length ? `. Planned: ${planned.map((p) => `${p.workflow_name} at ${clock(p.at)}`).join(", ")}` : ""
+      }`
+    : "Loading the last 18 hours";
+
+  return (
+    <div role="img" aria-label={label} className={cn("relative h-6", className)}>
+      <span className="absolute top-1/2 left-0 h-0.5 -translate-y-1/2 bg-border" style={{ width: `${NOW}%` }} />
+      {spans.map((s, i) => {
+        const x = at(s.from, now);
+        return (
+          <span
+            key={s.from}
+            title={`${clock(new Date(s.from).toISOString())} to ${online && i === spans.length - 1 ? "now" : clock(new Date(s.to).toISOString())}`}
+            className={cn(
+              "absolute top-1/2 z-10 h-3.5 min-w-1 origin-left -translate-y-1/2 rounded-[3px] transition-[width] duration-500 motion-safe:animate-grow-in",
+              online ? "bg-accent" : "bg-track-past"
+            )}
+            style={{ left: `${x}%`, width: `${at(s.to, now) - x}%` }}
+          />
+        );
+      })}
+      <span className="absolute -top-2 -bottom-2 w-px bg-border-strong" style={{ left: `${NOW}%` }} />
+      {planned.map((p) => (
+        <span
+          key={p.workflow_id}
+          title={`${p.workflow_name}, ${clock(p.at)}`}
+          className="absolute top-1/2 z-10 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-muted-foreground bg-background"
+          style={{ left: `${at(Date.parse(p.at), now)}%` }}
+        />
+      ))}
+    </div>
+  );
+}

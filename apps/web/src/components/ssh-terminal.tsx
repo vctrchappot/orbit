@@ -153,7 +153,7 @@ export function SshTerminal({
         </div>
         <div className="flex items-center gap-2">
           {idleSec != null && state === "connected" && (
-            <span className="hidden text-[11px] text-muted-foreground md:inline">
+            <span className="hidden text-xs text-muted-foreground md:inline">
               Idle timeout {Math.round(idleSec / 60)}m
             </span>
           )}
@@ -165,7 +165,7 @@ export function SshTerminal({
       </div>
 
       {hostFP && (
-        <div className="flex items-center gap-2 border-b border-border bg-card px-4 py-1.5 text-[11px] text-muted-foreground">
+        <div className="flex items-center gap-2 border-b border-border bg-card px-4 py-1.5 text-xs text-muted-foreground">
           <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-success" />
           <span className="truncate font-mono">Host key: {hostFP}</span>
         </div>

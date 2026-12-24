@@ -157,7 +157,7 @@ export function DeviceCard({ device: d }: { device: Device }) {
       {online && m ? (
         <div className={cn("grid gap-x-4 gap-y-3 px-4 pb-4", gpu?.utilization_percent != null ? "grid-cols-3" : "grid-cols-2")}>
           <div className="space-y-1.5">
-            <div className="flex items-baseline justify-between text-[11px]">
+            <div className="flex items-baseline justify-between text-xs">
               <span className="text-muted-foreground">CPU</span>
               <span className="font-medium tabular-nums text-foreground">
                 {m.cpu_usage_percent != null ? `${m.cpu_usage_percent.toFixed(0)}%` : "—"}
@@ -166,7 +166,7 @@ export function DeviceCard({ device: d }: { device: Device }) {
             <Meter percent={m.cpu_usage_percent} label="CPU usage" />
           </div>
           <div className="space-y-1.5">
-            <div className="flex items-baseline justify-between text-[11px]">
+            <div className="flex items-baseline justify-between text-xs">
               <span className="text-muted-foreground">Memory</span>
               <span className="font-medium tabular-nums text-foreground">
                 {m.memory_used_bytes && m.memory_total_bytes
@@ -180,7 +180,7 @@ export function DeviceCard({ device: d }: { device: Device }) {
           </div>
           {gpu?.utilization_percent != null && (
             <div className="space-y-1.5">
-              <div className="flex items-baseline justify-between text-[11px]">
+              <div className="flex items-baseline justify-between text-xs">
                 <span className="text-muted-foreground">GPU</span>
                 <span className="font-medium tabular-nums text-foreground">{gpu.utilization_percent.toFixed(0)}%</span>
               </div>
@@ -189,7 +189,7 @@ export function DeviceCard({ device: d }: { device: Device }) {
           )}
         </div>
       ) : (
-        <div className="mx-4 mb-4 flex items-center justify-between gap-2 rounded-lg border border-dashed border-border px-3 py-2.5 text-[11px] text-muted-foreground">
+        <div className="mx-4 mb-4 flex items-center justify-between gap-2 rounded-lg border border-dashed border-border px-3 py-2.5 text-xs text-muted-foreground">
           <span className="flex min-w-0 items-center gap-2 truncate">
             {d.is_demo && <Badge tone="demo">Demo</Badge>}
             {d.is_demo
@@ -202,7 +202,7 @@ export function DeviceCard({ device: d }: { device: Device }) {
         </div>
       )}
 
-      <div className="mt-auto flex min-h-11 items-center justify-between gap-2 border-t border-border px-4 py-2 text-[11px] text-muted-foreground">
+      <div className="mt-auto flex min-h-11 items-center justify-between gap-2 border-t border-border px-4 py-2 text-xs text-muted-foreground">
         <span className="truncate tabular-nums">
           {online
             ? `Up ${formatUptime(m?.uptime_seconds)}${m?.battery_percent != null ? ` · ${Math.round(m.battery_percent)}% battery` : ""}`

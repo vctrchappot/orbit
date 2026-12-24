@@ -486,7 +486,7 @@ export default function WorkflowsPage() {
                       return (
                         <span
                           key={idx}
-                          className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/50 px-2 py-0.5 text-[11px] text-foreground"
+                          className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/50 px-2 py-0.5 text-xs text-foreground"
                         >
                           <span className="text-muted-foreground">{idx + 1}.</span>
                           <span>{s.label || s.action_type || s.type}</span>
@@ -497,7 +497,7 @@ export default function WorkflowsPage() {
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-[11px] text-muted-foreground">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-xs text-muted-foreground">
                   <span>
                     {wf.last_run_at ? `Last run ${formatRelativeTime(wf.last_run_at)}` : "Never run"}
                     {wf.enabled && wf.next_run_at ? ` · Next ${formatRelativeTime(wf.next_run_at)}` : ""}
@@ -550,7 +550,7 @@ export default function WorkflowsPage() {
             <Sparkles className="h-4 w-4 text-muted-foreground" />
             <h2 className="text-sm font-semibold text-foreground">Templates</h2>
           </div>
-          <span className="text-[11px] text-muted-foreground">
+          <span className="text-xs text-muted-foreground">
             Notifications: {notifPerm === "granted" ? "PWA alerts ON" : "In-app toasts"}
             {webhookSet ? " + self-hosted webhook" : ""}
           </span>

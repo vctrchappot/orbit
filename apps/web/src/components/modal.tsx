@@ -108,7 +108,7 @@ export function Modal({
                 {title}
               </h2>
               {description && (
-                <p id={descId} className="text-[13px] leading-5 text-pretty text-muted-foreground">
+                <p id={descId} className="text-sm leading-5 text-pretty text-muted-foreground">
                   {description}
                 </p>
               )}

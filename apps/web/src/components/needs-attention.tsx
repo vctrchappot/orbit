@@ -2,16 +2,23 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { ChevronRight } from "lucide-react";
 import type { Issue } from "@compute-hub/api-client";
-import { Card, CardHeader, cn } from "@compute-hub/ui";
+import { buttonVariants, cn } from "@compute-hub/ui";
 import { api } from "@/lib/api";
 
-const DOT: Record<Issue["severity"], string> = { error: "bg-danger", warning: "bg-warning", info: "bg-info" };
+const DOT: Record<Issue["severity"], string> = { error: "bg-danger", warning: "bg-warning", info: "bg-warning" };
+const SHOWN = 3;
 
-/** Problems across the fleet. Renders nothing while everything is fine. */
-export function NeedsAttention() {
+function target(i: Issue): { href: string; label: string } {
+  if (!i.device_id) return { href: "/settings#updates", label: "Open updates" };
+  if (i.title.endsWith("agent is outdated") || i.title.endsWith("update failed")) return { href: "/settings#updates", label: "Open updates" };
+  return { href: `/devices/${i.device_id}`, label: "Open device" };
+}
+
+/** Problems across the fleet, worst first. Renders nothing while everything is fine. */
+export function NeedsAttention({ className }: { className?: string }) {
   const [issues, setIssues] = useState<Issue[]>([]);
+  const [all, setAll] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -29,23 +36,34 @@ export function NeedsAttention() {
   }, []);
 
   if (issues.length === 0) return null;
+  const hidden = issues.length - SHOWN;
   return (
-    <Card>
-      <CardHeader title="Needs attention" />
-      <ul className="divide-y divide-border">
-        {issues.map((i) => (
-          <li key={`${i.device_id}:${i.title}`}>
-            <Link href={i.device_id ? `/devices/${i.device_id}` : "/settings#updates"} className="flex items-center gap-3 px-4 py-2.5 hover:bg-muted/50 sm:px-5">
-              <span aria-hidden className={cn("h-1.5 w-1.5 shrink-0 rounded-full", DOT[i.severity])} />
-              <span className="min-w-0 flex-1">
-                <span className="block text-[13px] text-foreground">{i.title}</span>
-                <span className="block text-xs break-words text-muted-foreground">{i.detail}</span>
-              </span>
-              <ChevronRight className="h-4 w-4 shrink-0 text-subtle-foreground" />
-            </Link>
-          </li>
-        ))}
+    <section aria-label="Needs attention" className={className}>
+      <ul className="space-y-2">
+        {(all ? issues : issues.slice(0, SHOWN)).map((i) => {
+          const to = target(i);
+          return (
+            <li key={`${i.device_id}:${i.title}`} className="flex items-start gap-3">
+              <span aria-hidden className={cn("mt-3 h-2 w-2 shrink-0 rounded-[2px]", DOT[i.severity])} />
+              <p className="min-w-0 flex-1 py-1.5 text-sm break-words text-muted-foreground">
+                <span className="font-medium text-foreground">{i.title}.</span> {i.detail}
+              </p>
+              <Link href={to.href} className={buttonVariants({ variant: "secondary" })}>
+                {to.label}
+              </Link>
+            </li>
+          );
+        })}
       </ul>
-    </Card>
+      {hidden > 0 && (
+        <button
+          type="button"
+          onClick={() => setAll((v) => !v)}
+          className="mt-2 ml-5 rounded-md text-sm text-muted-foreground hover:text-foreground"
+        >
+          {all ? "Show fewer" : `Show ${hidden} more`}
+        </button>
+      )}
+    </section>
   );
 }

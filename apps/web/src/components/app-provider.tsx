@@ -69,7 +69,7 @@ function applyTheme(theme: Theme) {
   root.classList.add("theme-switching");
   root.classList.toggle("dark", theme === "dark");
   root.style.colorScheme = theme;
-  document.querySelector('meta[name="theme-color"]:not([media])')?.setAttribute("content", theme === "dark" ? "#0a0a0a" : "#fafafa");
+  document.querySelector('meta[name="theme-color"]:not([media])')?.setAttribute("content", theme === "dark" ? "#10151d" : "#f2f5f9");
   window.requestAnimationFrame(() => window.requestAnimationFrame(() => root.classList.remove("theme-switching")));
 }
 
@@ -387,7 +387,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             <div
               key={t.id}
               role={t.tone === "error" ? "alert" : "status"}
-              className="pointer-events-auto flex w-full max-w-sm items-start gap-2.5 rounded-xl border border-border bg-elevated px-3.5 py-3 text-[13px] text-foreground shadow-[var(--shadow-pop)] motion-safe:animate-toast-in"
+              className="pointer-events-auto flex w-full max-w-sm items-start gap-2.5 rounded-xl border border-border bg-elevated px-3.5 py-3 text-sm text-foreground shadow-[var(--shadow-pop)] motion-safe:animate-toast-in"
             >
               <Icon
                 className={cn(

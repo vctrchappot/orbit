@@ -132,17 +132,17 @@ export default function ActivityPage() {
                             <p className="font-medium text-foreground">{auditLabel(a.action)}</p>
                             {a.outcome !== "success" && <Badge tone={tone}>{a.outcome}</Badge>}
                           </div>
-                          <p className="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">
+                          <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
                             {actorLabel(a)}
                             {deviceName ? ` · ${deviceName}` : a.resource_type ? ` · ${a.resource_type.replace(/_/g, " ")}` : ""}
                             {a.ip_address ? <span className="font-mono"> · {a.ip_address}</span> : null}
                           </p>
-                          <p className="mt-0.5 hidden font-mono text-[10.5px] text-subtle-foreground sm:block">{a.action}</p>
+                          <p className="mt-0.5 hidden font-mono text-xs text-subtle-foreground sm:block">{a.action}</p>
                         </div>
                         <time
                           dateTime={a.created_at}
                           title={absoluteTime(a.created_at)}
-                          className="shrink-0 pt-0.5 text-[11px] tabular-nums text-subtle-foreground"
+                          className="shrink-0 pt-0.5 text-xs tabular-nums text-subtle-foreground"
                         >
                           {formatRelativeTime(a.created_at)}
                         </time>
@@ -153,7 +153,7 @@ export default function ActivityPage() {
               </Card>
             </section>
           ))}
-          <p className="text-center text-[11px] text-subtle-foreground">Showing the {recentAudit.length} most recent events</p>
+          <p className="text-center text-xs text-subtle-foreground">Showing the {recentAudit.length} most recent events</p>
         </div>
       )}
     </div>

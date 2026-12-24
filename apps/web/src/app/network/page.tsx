@@ -25,7 +25,7 @@ function Mono({ value }: { value: string }) {
   if (!value) return <span className="text-subtle-foreground">—</span>;
   return (
     <span className="inline-flex items-center gap-1">
-      <span className="font-mono text-[11.5px] tabular-nums">{value}</span>
+      <span className="font-mono text-xs tabular-nums">{value}</span>
       <CopyButton
         value={value}
         label={`Copy ${value}`}
@@ -36,7 +36,7 @@ function Mono({ value }: { value: string }) {
 }
 
 function ProbeBadge({ probe }: { probe?: DeviceProbe }) {
-  if (!probe) return <span className="text-[11px] text-subtle-foreground">Not probed</span>;
+  if (!probe) return <span className="text-xs text-subtle-foreground">Not probed</span>;
   if (probe.targets.length === 0) return <Badge tone="neutral">No IP</Badge>;
   const hit = probe.targets.find((t) => t.reachable);
   if (probe.reachable && hit) {
@@ -148,7 +148,7 @@ export default function NetworkPage() {
                       </Link>
                       <StatusBadge status={d.status} />
                     </div>
-                    <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 text-[11px]">
+                    <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 text-xs">
                       <div>
                         <dt className="text-subtle-foreground">Tailscale</dt>
                         <dd className="font-mono text-foreground">{tailnetAddress(d) || "—"}</dd>
@@ -187,7 +187,7 @@ export default function NetworkPage() {
           <Card className="hidden overflow-hidden md:block">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="border-b border-border bg-muted/50 text-[11px] tracking-wider text-muted-foreground uppercase">
+                <thead className="border-b border-border bg-muted/50 text-xs tracking-wider text-muted-foreground uppercase">
                   <tr>
                     <th className="px-4 py-2.5 font-medium">Device</th>
                     <th className="px-4 py-2.5 font-medium">Agent</th>
@@ -229,7 +229,7 @@ export default function NetworkPage() {
                         </td>
                         <td className="px-4 py-2.5 text-right">
                           {d.is_demo ? (
-                            <span className="text-[11px] text-subtle-foreground">—</span>
+                            <span className="text-xs text-subtle-foreground">—</span>
                           ) : (
                             <Button
                               variant="ghost"

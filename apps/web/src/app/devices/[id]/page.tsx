@@ -117,7 +117,7 @@ function MetricTile({
       </div>
       <div>
         <p className="text-2xl leading-none font-semibold tracking-tight tabular-nums text-foreground">{value}</p>
-        {sub && <p className="mt-1.5 truncate text-[11px] text-muted-foreground">{sub}</p>}
+        {sub && <p className="mt-1.5 truncate text-xs text-muted-foreground">{sub}</p>}
       </div>
       {children && <div className="mt-auto">{children}</div>}
     </Card>
@@ -313,11 +313,11 @@ export default function DeviceDetailPage() {
           <DeviceGlyph device={d} size="lg" />
           <div className="min-w-0 space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-[22px] leading-tight font-semibold tracking-tight text-foreground">{d.name}</h1>
+              <h1 className="text-2xl leading-tight font-semibold tracking-tight text-foreground">{d.name}</h1>
               <StatusBadge status={d.status} />
               {d.is_demo && <Badge tone="demo">Demo data</Badge>}
             </div>
-            <p className="text-[13px] text-muted-foreground">
+            <p className="text-sm text-muted-foreground">
               {platformLine(d)}
               {d.cpu_model ? ` · ${d.cpu_model}` : ""}
               {d.gpu_model ? ` · ${d.gpu_model}` : ""}
@@ -380,7 +380,7 @@ export default function DeviceDetailPage() {
         <section aria-labelledby="telemetry-heading" className="space-y-3">
           <div className="flex items-center justify-between">
             <h2 id="telemetry-heading" className="text-sm font-semibold tracking-tight text-foreground">Telemetry</h2>
-            <span className="text-[11px] text-subtle-foreground">
+            <span className="text-xs text-subtle-foreground">
               {stale ? `Last reported ${formatRelativeTime(d.last_metrics_at ?? d.last_seen_at)}. Values may be outdated` : "Last ~15 minutes · live"}
             </span>
           </div>
@@ -425,7 +425,7 @@ export default function DeviceDetailPage() {
                 {gpu.utilization_percent != null ? (
                   <Sparkline points={history.gpu} max={100} label="GPU usage" format={(v) => `${v.toFixed(0)}%`} />
                 ) : (
-                  <p className="text-[11px] text-subtle-foreground">Live load isn&apos;t exposed for this adapter</p>
+                  <p className="text-xs text-subtle-foreground">Live load isn&apos;t exposed for this adapter</p>
                 )}
               </MetricTile>
             )}
@@ -546,7 +546,7 @@ export default function DeviceDetailPage() {
           {d.agent_enrolled && (
             <section aria-labelledby="services-heading" className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 id="services-heading" className="text-[13px] font-medium text-foreground">
+                <h2 id="services-heading" className="text-sm font-medium text-foreground">
                   Detected services
                 </h2>
                 {d.services.length > 0 && (
@@ -621,10 +621,10 @@ export default function DeviceDetailPage() {
                       {busy ? <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-r-transparent" /> : <Icon className="h-4 w-4" />}
                     </span>
                     <span className="min-w-0">
-                      <span className={cn("block text-[13px] font-medium", blocker ? "text-muted-foreground" : "text-foreground")}>
+                      <span className={cn("block text-sm font-medium", blocker ? "text-muted-foreground" : "text-foreground")}>
                         {def.label}
                       </span>
-                      <span className="block truncate text-[11px] text-subtle-foreground">
+                      <span className="block truncate text-xs text-subtle-foreground">
                         {blocker ?? (def.requires_confirm ? `Asks for confirmation${def.min_role === "admin" ? " · admin" : ""}` : "Runs immediately")}
                       </span>
                     </span>
@@ -664,10 +664,10 @@ export default function DeviceDetailPage() {
                   detail.wake_requests.map((w) => (
                     <li key={w.id} className="flex items-center justify-between gap-3 rounded-lg px-2.5 py-2.5">
                       <div className="min-w-0">
-                        <p className="font-mono text-[11.5px] text-foreground">
+                        <p className="font-mono text-xs text-foreground">
                           {w.mac_address} → {w.broadcast_address}:{w.port}
                         </p>
-                        <p className="truncate text-[11px] text-muted-foreground">
+                        <p className="truncate text-xs text-muted-foreground">
                           {w.requested_by_email} · <time dateTime={w.sent_at} title={absoluteTime(w.sent_at)}>{formatRelativeTime(w.sent_at)}</time>
                           {w.reconnected_at && ` · back online ${formatRelativeTime(w.reconnected_at)}`}
                           {w.error_message && ` · ${w.error_message}`}
@@ -689,7 +689,7 @@ export default function DeviceDetailPage() {
                         <p className="font-medium text-foreground">
                           {describeAction(a, capabilities?.actions, d)}
                         </p>
-                        <p className="truncate text-[11px] text-muted-foreground">
+                        <p className="truncate text-xs text-muted-foreground">
                           {a.message || a.requested_by_email} · <time dateTime={a.created_at} title={absoluteTime(a.created_at)}>{formatRelativeTime(a.created_at)}</time>
                           {a.duration_ms != null && ` · ${a.duration_ms} ms`}
                         </p>
@@ -708,7 +708,7 @@ export default function DeviceDetailPage() {
                     <li key={a.id} className="flex items-center justify-between gap-3 rounded-lg px-2.5 py-2.5">
                       <div className="min-w-0">
                         <p className="font-medium text-foreground">{auditLabel(a.action)}</p>
-                        <p className="truncate text-[11px] text-muted-foreground">
+                        <p className="truncate text-xs text-muted-foreground">
                           {actorLabel(a)} · <time dateTime={a.created_at} title={absoluteTime(a.created_at)}>{formatRelativeTime(a.created_at)}</time>
                         </p>
                       </div>
@@ -747,7 +747,7 @@ export default function DeviceDetailPage() {
                 {d.agent_enrolled && (
                   <li className="flex flex-wrap items-center justify-between gap-3 py-3">
                     <div className="min-w-0 flex-1 basis-56">
-                      <p className="text-[13px] font-medium text-foreground">Revoke agent credentials</p>
+                      <p className="text-sm font-medium text-foreground">Revoke agent credentials</p>
                       <p className="text-xs text-muted-foreground">Disconnects the agent. The device and its history stay.</p>
                     </div>
                     <Button variant="outline" size="sm" onClick={() => setRevokeOpen(true)}>
@@ -757,7 +757,7 @@ export default function DeviceDetailPage() {
                 )}
                 <li className="flex flex-wrap items-center justify-between gap-3 py-3">
                   <div className="min-w-0 flex-1 basis-56">
-                    <p className="text-[13px] font-medium text-foreground">Delete device</p>
+                    <p className="text-sm font-medium text-foreground">Delete device</p>
                     <p className="text-xs text-muted-foreground">Removes it with all metrics, wake history and actions.</p>
                   </div>
                   <Button variant="outline" size="sm" className="text-danger hover:border-danger/40 hover:bg-danger/10" onClick={() => setDeleteOpen(true)}>

@@ -268,7 +268,7 @@ export function DeviceFormModal({
     }
   };
 
-  const legend = "mb-2 text-[11px] font-medium tracking-wide text-subtle-foreground uppercase";
+  const legend = "mb-2 text-xs font-medium tracking-wide text-subtle-foreground uppercase";
 
   return (
     <Modal
@@ -323,10 +323,10 @@ export function DeviceFormModal({
           <legend className={legend}>Wake-on-LAN</legend>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Field label="Ethernet MAC address" htmlFor="dev-mac" hint="The wired adapter that receives magic packets.">
-              <Input id="dev-mac" value={macAddress} onChange={(e) => setMacAddress(e.target.value)} placeholder="AA:BB:CC:DD:EE:FF" className="font-mono text-[13px]" autoCapitalize="characters" spellCheck={false} />
+              <Input id="dev-mac" value={macAddress} onChange={(e) => setMacAddress(e.target.value)} placeholder="AA:BB:CC:DD:EE:FF" className="font-mono text-sm" autoCapitalize="characters" spellCheck={false} />
             </Field>
             <Field label="Broadcast address" htmlFor="dev-bcast" hint="Optional. Defaults to 255.255.255.255.">
-              <Input id="dev-bcast" value={broadcastAddress} onChange={(e) => setBroadcastAddress(e.target.value)} placeholder="192.168.1.255" className="font-mono text-[13px]" inputMode="decimal" />
+              <Input id="dev-bcast" value={broadcastAddress} onChange={(e) => setBroadcastAddress(e.target.value)} placeholder="192.168.1.255" className="font-mono text-sm" inputMode="decimal" />
             </Field>
             <Field label="Wake support" htmlFor="dev-wol" className="sm:col-span-2" hint="Mark as verified only after a real wake brought the agent back online.">
               <Select id="dev-wol" value={wolSupported} onChange={(e) => setWolSupported(e.target.value as WolSupport)}>
@@ -343,10 +343,10 @@ export function DeviceFormModal({
           <legend className={legend}>Network & notes</legend>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Field label="Tailscale IP" htmlFor="dev-ts">
-              <Input id="dev-ts" value={tailscaleIp} onChange={(e) => setTailscaleIp(e.target.value)} placeholder="100.x.y.z" className="font-mono text-[13px]" inputMode="decimal" />
+              <Input id="dev-ts" value={tailscaleIp} onChange={(e) => setTailscaleIp(e.target.value)} placeholder="100.x.y.z" className="font-mono text-sm" inputMode="decimal" />
             </Field>
             <Field label="LAN IP" htmlFor="dev-lan">
-              <Input id="dev-lan" value={lanIp} onChange={(e) => setLanIp(e.target.value)} placeholder="192.168.1.x" className="font-mono text-[13px]" inputMode="decimal" />
+              <Input id="dev-lan" value={lanIp} onChange={(e) => setLanIp(e.target.value)} placeholder="192.168.1.x" className="font-mono text-sm" inputMode="decimal" />
             </Field>
             <Field label="Notes" htmlFor="dev-notes" className="sm:col-span-2">
               <Input id="dev-notes" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Optional" />

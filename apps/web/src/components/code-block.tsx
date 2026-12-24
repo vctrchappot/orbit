@@ -25,7 +25,7 @@ export function CodeBlock({ value, title }: { value: string; title: string }) {
           {copied ? "Copied" : "Copy"}
         </Button>
       </div>
-      <pre className="max-h-40 overflow-auto p-3 font-mono text-[11.5px] leading-relaxed break-all whitespace-pre-wrap text-foreground select-all">{value}</pre>
+      <pre className="max-h-40 overflow-auto p-3 font-mono text-xs leading-relaxed break-all whitespace-pre-wrap text-foreground select-all">{value}</pre>
     </div>
   );
 }

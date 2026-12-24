@@ -186,7 +186,7 @@ function ContainerRow({ device, c, actions, controllable }: { device: Device; c:
       />
       <div className="min-w-0 flex-1">
         <p className="line-clamp-2 font-medium break-words text-foreground" title={c.name}>{c.name}</p>
-        <p className="truncate text-[11px] text-muted-foreground">
+        <p className="truncate text-xs text-muted-foreground">
           <span className="font-mono">{c.image}</span> · {c.status}
         </p>
       </div>
@@ -275,7 +275,7 @@ function ContainerRow({ device, c, actions, controllable }: { device: Device; c:
 
 function KeepRunning({ actions, service, target, name }: { actions: Actions; service: ServiceId; target: string; name: string }) {
   return (
-    <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-[11px] text-muted-foreground" title={`Restart ${name} when it stops`}>
+    <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-xs text-muted-foreground" title={`Restart ${name} when it stops`}>
       <input
         type="checkbox"
         checked={actions.watched(service, target)}
@@ -319,7 +319,7 @@ function AppRow({ device, a, actions, controllable }: { device: Device; a: AppSt
       <span aria-hidden className={cn("h-1.5 w-1.5 shrink-0 rounded-full", running ? "bg-success" : "bg-subtle-foreground/50")} />
       <div className="min-w-0 flex-1">
         <p className="line-clamp-2 font-medium break-words text-foreground" title={a.name}>{a.name}</p>
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           {SERVICE_STATUS[a.state]?.label ?? a.state}
           {a.port ? ` · port ${a.port}` : ""}
           {a.kind === "unit" ? " · system service" : ""}
@@ -384,7 +384,7 @@ export function ServiceCard({ device, service, actions }: { device: Device; serv
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <h3 className="text-sm font-semibold text-foreground">{meta.label}</h3>
-            {service.version && <span className="font-mono text-[11px] text-muted-foreground">{service.version}</span>}
+            {service.version && <span className="font-mono text-xs text-muted-foreground">{service.version}</span>}
           </div>
           <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{service.detail || meta.blurb}</p>
         </div>
@@ -400,8 +400,8 @@ export function ServiceCard({ device, service, actions }: { device: Device; serv
             return (
               <li key={m.name} className="flex items-center gap-3 py-2 text-xs">
                 <div className="min-w-0 flex-1">
-                  <p className="truncate font-mono text-[11.5px] text-foreground">{m.name}</p>
-                  <p className="text-[11px] text-muted-foreground">
+                  <p className="truncate font-mono text-xs text-foreground">{m.name}</p>
+                  <p className="text-xs text-muted-foreground">
                     {m.size_bytes ? formatBytes(m.size_bytes) : "—"}
                     {m.vram_bytes ? ` · ${formatBytes(m.vram_bytes)} in GPU memory` : ""}
                     {m.expires_at && !m.expires_at.startsWith("0001") ? ` · unloads ${formatRelativeTime(m.expires_at)}` : ""}
@@ -444,7 +444,7 @@ export function ServiceCard({ device, service, actions }: { device: Device; serv
       {service.id === "docker" && service.status === "running" && (
         <div className="mx-4 mb-3">
           {containers.length === 0 ? (
-            <p className="rounded-lg border border-dashed border-border px-3 py-3 text-center text-[11px] text-muted-foreground">No containers</p>
+            <p className="rounded-lg border border-dashed border-border px-3 py-3 text-center text-xs text-muted-foreground">No containers</p>
           ) : (
             <>
               <ul className="divide-y divide-border rounded-lg border border-border px-3">
@@ -456,7 +456,7 @@ export function ServiceCard({ device, service, actions }: { device: Device; serv
                 <button
                   type="button"
                   onClick={() => setShowAll((v) => !v)}
-                  className="mt-1.5 text-[11px] font-medium text-accent hover:underline"
+                  className="mt-1.5 text-xs font-medium text-accent hover:underline"
                 >
                   {showAll ? "Show fewer" : `Show all ${containers.length} containers`}
                 </button>
@@ -467,7 +467,7 @@ export function ServiceCard({ device, service, actions }: { device: Device; serv
       )}
 
       {hasFooter && <div className="mt-auto flex min-h-11 flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-2">
-        <p className="min-w-0 flex-1 text-[11px] leading-snug text-subtle-foreground">
+        <p className="min-w-0 flex-1 text-xs leading-snug text-subtle-foreground">
           {stale && service.checked_at ? (
             <span title={absoluteTime(service.checked_at)}>Last reported {formatRelativeTime(service.checked_at)} · </span>
           ) : null}
@@ -533,7 +533,7 @@ export function DeviceServices({ device, columns = 2 }: { device: Device; column
           ))}
         </div>
       )}
-      {missing.length > 0 && <p className="px-1 text-[11px] text-subtle-foreground">Not detected: {missing.join(", ")}</p>}
+      {missing.length > 0 && <p className="px-1 text-xs text-subtle-foreground">Not detected: {missing.join(", ")}</p>}
       {actions.modal}
     </div>
   );

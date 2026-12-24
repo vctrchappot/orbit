@@ -248,7 +248,7 @@ export default function JobsPage() {
                         ))}
                       </div>
 
-                      <div className="rounded-lg border border-border bg-zinc-950 p-3 font-mono text-[11px] leading-relaxed text-zinc-200">
+                      <div className="rounded-lg border border-border bg-zinc-950 p-3 font-mono text-xs leading-relaxed text-zinc-200">
                         {logs.length === 0 ? (
                           <span className="text-zinc-500">No log lines yet…</span>
                         ) : (
@@ -350,14 +350,14 @@ export default function JobsPage() {
                           >
                             {r.title}
                           </Link>
-                          <p className="truncate text-[11px] text-muted-foreground">{r.detail}</p>
+                          <p className="truncate text-xs text-muted-foreground">{r.detail}</p>
                         </div>
                       </div>
                       <div className="flex shrink-0 items-center gap-2.5">
                         <Badge tone={r.tone}>{r.status}</Badge>
                         <span
                           title={absoluteTime(r.at)}
-                          className="hidden w-16 text-right tabular-nums text-[11px] text-muted-foreground sm:inline"
+                          className="hidden w-16 text-right tabular-nums text-xs text-muted-foreground sm:inline"
                         >
                           {formatRelativeTime(r.at)}
                         </span>

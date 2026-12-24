@@ -59,7 +59,7 @@ function RunnerLog({ runner }: { runner: string }) {
         const el = e.currentTarget;
         follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
       }}
-      className="max-h-80 overflow-auto rounded-lg border border-border bg-zinc-950 p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-all text-zinc-200"
+      className="max-h-80 overflow-auto rounded-lg border border-border bg-zinc-950 p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-all text-zinc-200"
     >
       {error || (lines === null ? "Loading…" : lines.length === 0 ? "No output yet." : lines.join("\n"))}
     </pre>

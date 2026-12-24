@@ -25,7 +25,7 @@ export const viewport: Viewport = {
 
 // Runs before first paint so the saved (or OS) theme applies without a flash.
 // Static string, no user input; mirrors applyTheme() in app-provider.tsx.
-const THEME_INIT = `(function(){try{var p=localStorage.getItem("ch-theme");var d=p==="dark"||(p!=="light"&&matchMedia("(prefers-color-scheme: dark)").matches);var r=document.documentElement;r.classList.toggle("dark",d);r.style.colorScheme=d?"dark":"light";var m=document.createElement("meta");m.name="theme-color";m.content=d?"#0a0a0a":"#fafafa";document.head.appendChild(m);}catch(e){}})();`;
+const THEME_INIT = `(function(){try{var p=localStorage.getItem("ch-theme");var d=p==="dark"||(p!=="light"&&matchMedia("(prefers-color-scheme: dark)").matches);var r=document.documentElement;r.classList.toggle("dark",d);r.style.colorScheme=d?"dark":"light";var m=document.createElement("meta");m.name="theme-color";m.content=d?"#10151d":"#f2f5f9";document.head.appendChild(m);}catch(e){}})();`;
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (

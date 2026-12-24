@@ -217,7 +217,7 @@ export default function DevicesPage() {
                     <div className="mt-2 flex items-center gap-2">
                       <StatusBadge status={d.status} />
                       {d.status !== "online" && d.last_seen_at && (
-                        <span className="text-[11px] text-subtle-foreground">{formatRelativeTime(d.last_seen_at)}</span>
+                        <span className="text-xs text-subtle-foreground">{formatRelativeTime(d.last_seen_at)}</span>
                       )}
                     </div>
                   </div>
@@ -233,7 +233,7 @@ export default function DevicesPage() {
           {/* Desktop: dense table */}
           <Card className="hidden overflow-hidden md:block">
             <table className="w-full text-left text-xs">
-              <thead className="border-b border-border bg-muted/50 text-[11px] tracking-wider text-muted-foreground uppercase">
+              <thead className="border-b border-border bg-muted/50 text-xs tracking-wider text-muted-foreground uppercase">
                 <tr>
                   <th scope="col" className="px-4 py-2.5 font-medium">Device</th>
                   <th scope="col" className="px-4 py-2.5 font-medium">Status</th>
@@ -265,7 +265,7 @@ export default function DevicesPage() {
                               </Link>
                               {d.is_demo && <Badge tone="demo">Demo</Badge>}
                             </div>
-                            <p className="max-w-[28ch] truncate text-[11px] text-muted-foreground">
+                            <p className="max-w-[28ch] truncate text-xs text-muted-foreground">
                               {platformLine(d)}
                               {d.cpu_model ? ` · ${d.cpu_model}` : ""}
                             </p>
@@ -276,7 +276,7 @@ export default function DevicesPage() {
                         <div className="space-y-1">
                           <StatusBadge status={d.status} />
                           {!online && (
-                            <p className="text-[11px] text-subtle-foreground">
+                            <p className="text-xs text-subtle-foreground">
                               {d.last_seen_at ? `Seen ${formatRelativeTime(d.last_seen_at)}` : d.agent_enrolled ? "Never connected" : "No agent"}
                             </p>
                           )}
@@ -286,23 +286,23 @@ export default function DevicesPage() {
                         {online && m ? (
                           <div className="space-y-1.5">
                             <div className="flex items-center gap-2">
-                              <span className="w-8 text-[11px] text-muted-foreground">CPU</span>
+                              <span className="w-8 text-xs text-muted-foreground">CPU</span>
                               <Meter percent={m.cpu_usage_percent} label={`${d.name} CPU`} className="flex-1" />
-                              <span className="w-8 text-right text-[11px] tabular-nums">{m.cpu_usage_percent?.toFixed(0) ?? "—"}%</span>
+                              <span className="w-8 text-right text-xs tabular-nums">{m.cpu_usage_percent?.toFixed(0) ?? "—"}%</span>
                             </div>
                             <div className="flex items-center gap-2">
-                              <span className="w-8 text-[11px] text-muted-foreground">RAM</span>
+                              <span className="w-8 text-xs text-muted-foreground">RAM</span>
                               <Meter percent={memPercent(d)} label={`${d.name} memory`} className="flex-1" />
-                              <span className="w-8 text-right text-[11px] tabular-nums">{memPercent(d)?.toFixed(0) ?? "—"}%</span>
+                              <span className="w-8 text-right text-xs tabular-nums">{memPercent(d)?.toFixed(0) ?? "—"}%</span>
                             </div>
                           </div>
                         ) : (
-                          <span className="text-[11px] text-subtle-foreground">
+                          <span className="text-xs text-subtle-foreground">
                             {d.memory_bytes ? `${formatBytes(d.memory_bytes)} RAM` : "—"}
                           </span>
                         )}
                       </td>
-                      <td className="hidden px-4 py-3 font-mono text-[11px] text-muted-foreground lg:table-cell">
+                      <td className="hidden px-4 py-3 font-mono text-xs text-muted-foreground lg:table-cell">
                         <div className="text-foreground">{lanAddress(d) || tailnetAddress(d) || "—"}</div>
                         <div className="text-subtle-foreground">{d.mac_address || "no MAC"}</div>
                       </td>

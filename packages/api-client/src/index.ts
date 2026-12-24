@@ -172,6 +172,24 @@ export interface Issue {
   title: string;
   detail: string;
 }
+
+/** When devices were online, from their heartbeats, and what is scheduled next. */
+export interface Timeline {
+  from: string;
+  to: string;
+  online: Record<string, { from: string; to: string }[]>;
+  planned: PlannedRun[];
+}
+
+export interface PlannedRun {
+  at: string;
+  workflow_id: string;
+  workflow_name: string;
+  devices: { id: string; effect: "wake" | "sleep_when_idle" | "run" }[];
+  /** The start also depends on another device being online. */
+  conditional: boolean;
+}
+
 export type ServiceStatus = "running" | "stopped" | "not_installed" | "unknown";
 export type ServiceControl = "start" | "stop" | "restart" | "unload_model";
 
@@ -919,6 +937,10 @@ export class ComputeHubClient {
 
   getAgentLogs(id: string) {
     return this.request<{ lines?: string[]; error?: string }>(`/api/v1/devices/${encodeURIComponent(id)}/agent-logs`);
+  }
+
+  getTimeline() {
+    return this.request<Timeline>("/api/v1/timeline");
   }
 
   getDiagnostics() {

@@ -190,8 +190,8 @@ function GpuRow({ g }: { g: Gpu }) {
     <li className="space-y-2.5 py-3 first:pt-0 last:pb-0">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <p className="truncate text-[13px] font-medium text-foreground">{g.name}</p>
-          <p className="text-[11px] text-muted-foreground">
+          <p className="truncate text-sm font-medium text-foreground">{g.name}</p>
+          <p className="text-xs text-muted-foreground">
             {gpuVendorLabel(g.vendor)}
             {facts.length > 0 && ` · ${facts.join(" · ")}`}
           </p>
@@ -205,7 +205,7 @@ function GpuRow({ g }: { g: Gpu }) {
         )}
       </div>
       {g.utilization_percent != null && <Meter percent={g.utilization_percent} label={`${g.name} load`} />}
-      <dl className="flex flex-wrap justify-between gap-x-4 gap-y-1 text-[11px]">
+      <dl className="flex flex-wrap justify-between gap-x-4 gap-y-1 text-xs">
         <div className="flex gap-1.5">
           <dt className="text-subtle-foreground">{g.memory_shared ? "Unified memory in use" : "VRAM"}</dt>
           <dd className="tabular-nums text-foreground">

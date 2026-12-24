@@ -55,7 +55,7 @@ export function AuthScreen() {
           <h1 className="text-2xl font-semibold tracking-[-0.03em] text-foreground">
             {isSetup ? "Set up Orbit" : "Sign in to Orbit"}
           </h1>
-          <p className="mt-1.5 max-w-xs text-[13px] leading-relaxed text-muted-foreground">
+          <p className="mt-1.5 max-w-xs text-sm leading-relaxed text-muted-foreground">
             {isSetup
               ? "Create the first admin account using the one-time token printed in the control plane's log."
               : "Your self-hosted control plane for the devices you own."}
@@ -69,14 +69,14 @@ export function AuthScreen() {
                 <Field
                   label="Setup token"
                   htmlFor="setup-token"
-                  hint={<>Look for <code className="rounded bg-muted px-1 py-0.5 text-[10.5px]">setup_token=</code> in the core service output.</>}
+                  hint={<>Look for <code className="rounded bg-muted px-1 py-0.5 text-xs">setup_token=</code> in the core service output.</>}
                 >
                   <SecretInput
                     id="setup-token"
                     required
                     value={setupToken}
                     onChange={(e) => setSetupToken(e.target.value)}
-                    className="font-mono text-[13px]"
+                    className="font-mono text-sm"
                     autoFocus
                   />
                 </Field>
@@ -152,7 +152,7 @@ export function AuthScreen() {
           </form>
         </Card>
 
-        <div className="flex items-center justify-center gap-4 text-[11px] text-subtle-foreground">
+        <div className="flex items-center justify-center gap-4 text-xs text-subtle-foreground">
           <span className="inline-flex items-center gap-1.5">
             <Lock className="h-3 w-3" /> Self-hosted
           </span>

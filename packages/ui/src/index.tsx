@@ -26,17 +26,17 @@ export function buttonVariants({
   return cn(
     "relative inline-flex select-none items-center justify-center gap-2 whitespace-nowrap rounded-lg font-medium transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background  disabled:pointer-events-none disabled:opacity-50 [&_svg]:shrink-0",
     variant === "default" &&
-      "border border-primary bg-primary text-primary-foreground hover:bg-primary/85",
-    variant === "secondary" && "bg-secondary text-secondary-foreground hover:bg-muted",
+      "bg-primary text-primary-foreground hover:bg-primary/85",
+    variant === "secondary" && "bg-secondary text-secondary-foreground hover:bg-border-strong/60",
     variant === "outline" &&
-      "border border-border bg-card text-foreground shadow-[var(--shadow-card)] hover:border-border-strong hover:bg-muted/60",
+      "bg-secondary text-secondary-foreground hover:bg-border-strong/60",
     variant === "ghost" && "text-muted-foreground hover:bg-muted hover:text-foreground",
     variant === "destructive" &&
       "bg-destructive text-destructive-foreground hover:bg-destructive/90",
     variant === "danger-ghost" && "text-danger hover:bg-danger/10",
     size === "xs" && "h-7 px-2.5 text-xs",
-    size === "sm" && "h-8 px-3 text-[13px]",
-    size === "md" && "h-8 px-3 text-[13px]",
+    size === "sm" && "h-8 px-3 text-sm",
+    size === "md" && "h-8 px-3 text-sm",
     size === "lg" && "h-10 px-4 text-sm",
     size === "icon" && "h-8 w-8",
     size === "icon-sm" && "h-8 w-8",
@@ -76,7 +76,7 @@ export function Card({ className, ...props }: React.HTMLAttributes<HTMLDivElemen
   return (
     <div
       className={cn(
-        "rounded-xl border border-border bg-card text-card-foreground shadow-[var(--shadow-card)]",
+        "rounded-xl border border-border bg-card text-card-foreground dark:border-transparent",
         className
       )}
       {...props}
@@ -102,7 +102,7 @@ export function CardHeader({
       <div className="flex min-w-0 items-start gap-2.5">
         {icon && <span className="mt-0.5 text-muted-foreground [&_svg]:h-4 [&_svg]:w-4">{icon}</span>}
         <div className="min-w-0">
-          <h2 className="text-[13px] font-medium text-foreground">{title}</h2>
+          <h2 className="text-sm font-medium text-foreground">{title}</h2>
           {description && <p className="mt-0.5 text-xs text-muted-foreground">{description}</p>}
         </div>
       </div>
@@ -129,15 +129,14 @@ export function Badge({
   return (
     <span
       className={cn(
-        "inline-flex h-5 shrink-0 items-center gap-1.5 rounded-full border px-2 text-[11px] leading-none font-medium whitespace-nowrap",
-        tone === "neutral" && "border-border bg-muted/70 text-muted-foreground",
-        tone === "success" && "border-success/20 bg-success/10 text-success",
-        tone === "warning" && "border-warning/25 bg-warning/10 text-warning",
-        tone === "danger" && "border-danger/25 bg-danger/10 text-danger",
-        tone === "info" && "border-info/25 bg-info/10 text-info",
-        tone === "accent" && "border-accent/25 bg-accent/10 text-accent",
-        tone === "demo" &&
-          "border-violet-500/25 bg-violet-500/10 text-violet-700 dark:text-violet-300",
+        "inline-flex h-5 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-xs leading-none font-medium whitespace-nowrap",
+        tone === "neutral" && "bg-muted text-muted-foreground",
+        tone === "success" && "bg-success/10 text-success",
+        tone === "warning" && "bg-warning/10 text-warning",
+        tone === "danger" && "bg-danger/10 text-danger",
+        tone === "info" && "bg-muted text-info",
+        tone === "accent" && "bg-accent/10 text-accent",
+        tone === "demo" && "bg-muted text-muted-foreground",
         className
       )}
       {...props}
@@ -161,7 +160,7 @@ export function statusLabel(status: DeviceStatusValue): string {
 
 export function StatusDot({ status, className }: { status: DeviceStatusValue; className?: string }) {
   const meta = STATUS_META[status];
-  const pulsing = status === "online" || status === "waking";
+  const pulsing = status === "waking";
   return (
     <span className={cn("relative inline-flex h-2 w-2 shrink-0", className)} aria-hidden="true">
       {pulsing && (
@@ -170,7 +169,7 @@ export function StatusDot({ status, className }: { status: DeviceStatusValue; cl
             "absolute inline-flex h-full w-full rounded-full opacity-50 motion-safe:animate-ping",
             meta.dot
           )}
-          style={{ animationDuration: status === "waking" ? "1.2s" : "2.4s" }}
+          style={{ animationDuration: "1.2s" }}
         />
       )}
       <span className={cn("relative inline-flex h-2 w-2 rounded-full", meta.dot)} />
@@ -181,10 +180,16 @@ export function StatusDot({ status, className }: { status: DeviceStatusValue; cl
 export function StatusBadge({ status, className }: { status: DeviceStatusValue; className?: string }) {
   const meta = STATUS_META[status];
   return (
-    <Badge tone={meta.tone} className={className}>
+    <span
+      className={cn(
+        "inline-flex shrink-0 items-center gap-1.5 text-xs whitespace-nowrap",
+        meta.tone === "neutral" ? "text-muted-foreground" : "text-foreground",
+        className
+      )}
+    >
       <StatusDot status={status} />
       {meta.label}
-    </Badge>
+    </span>
   );
 }
 
@@ -253,7 +258,7 @@ export function MetricBar({
         <span className="font-medium tabular-nums text-foreground">{valueText}</span>
       </div>
       <Meter percent={percent} label={label} />
-      {subtext && <p className="text-[11px] text-muted-foreground">{subtext}</p>}
+      {subtext && <p className="text-xs text-muted-foreground">{subtext}</p>}
     </div>
   );
 }
@@ -300,7 +305,7 @@ export function Sparkline({
 
   if (points.length < 2) {
     return (
-      <div className={cn("flex items-center text-[11px] text-subtle-foreground", className)} style={{ height }}>
+      <div className={cn("flex items-center text-xs text-subtle-foreground", className)} style={{ height }}>
         {emptyLabel}
       </div>
     );
@@ -407,7 +412,7 @@ export function Sparkline({
       />
       {active && hover != null && (
         <div
-          className="pointer-events-none absolute -top-9 z-10 -translate-x-1/2 rounded-md border border-border bg-elevated px-2 py-1 text-[11px] whitespace-nowrap text-foreground shadow-[var(--shadow-pop)]"
+          className="pointer-events-none absolute -top-9 z-10 -translate-x-1/2 rounded-md border border-border bg-elevated px-2 py-1 text-xs whitespace-nowrap text-foreground shadow-[var(--shadow-pop)]"
           style={{ left: `${Math.min(88, Math.max(12, xr(hover) * 100))}%` }}
         >
           <span className="font-semibold tabular-nums">{format(active.v)}</span>
@@ -470,11 +475,11 @@ export function StatTile({
           </span>
         )}
       </div>
-      <p className="mt-2.5 font-mono text-2xl leading-none font-medium tracking-tight tabular-nums text-foreground">
+      <p className="mt-2 text-2xl font-semibold tracking-tight tabular-nums text-foreground">
         {value}
-        {suffix && <span className="ml-1 text-sm font-normal text-muted-foreground">{suffix}</span>}
+        {suffix && <span className="ml-1.5 text-base font-normal text-muted-foreground">{suffix}</span>}
       </p>
-      {hint && <p className="mt-2 truncate text-[11px] text-muted-foreground">{hint}</p>}
+      {hint && <p className="mt-2 truncate text-xs text-muted-foreground">{hint}</p>}
       {children}
     </Card>
   );
@@ -495,7 +500,7 @@ export function DataRow({
       <dd
         className={cn(
           "flex min-w-0 items-center gap-1 text-right font-medium text-foreground",
-          mono && "font-mono text-[11.5px] tabular-nums"
+          mono && "font-mono text-xs tabular-nums"
         )}
       >
         {children}
@@ -545,7 +550,7 @@ export function Kbd({ className, ...props }: React.HTMLAttributes<HTMLElement>) 
   return (
     <kbd
       className={cn(
-        "inline-flex h-5 min-w-5 items-center justify-center rounded border border-border bg-muted px-1 font-sans text-[10px] font-medium text-muted-foreground",
+        "inline-flex h-5 min-w-5 items-center justify-center rounded border border-border bg-muted px-1 font-sans text-xs font-medium text-muted-foreground",
         className
       )}
       {...props}
@@ -612,11 +617,11 @@ export function SectionHeader({
   eyebrow?: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-col gap-3 border-b border-border pb-5 sm:flex-row sm:items-end sm:justify-between">
+    <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
       <div className="min-w-0 space-y-1">
         {eyebrow && <div className="text-xs text-muted-foreground">{eyebrow}</div>}
-        <h1 className="text-2xl leading-tight font-semibold tracking-[-0.025em] text-foreground">{title}</h1>
-        {description && <p className="max-w-2xl text-[13px] text-muted-foreground">{description}</p>}
+        <h1 className="text-2xl font-semibold tracking-[-0.02em] text-balance text-foreground">{title}</h1>
+        {description && <p className="max-w-2xl text-sm text-muted-foreground">{description}</p>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </div>
@@ -628,7 +633,7 @@ export function SectionHeader({
 /* -------------------------------------------------------------------------- */
 
 const fieldBase =
-  "flex h-8 w-full rounded-lg border border-border bg-background px-2.5 text-[13px] text-foreground transition-[border-color,box-shadow] placeholder:text-subtle-foreground hover:border-border-strong focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/25 focus-visible:outline-none disabled:opacity-50 aria-invalid:border-danger max-sm:h-10 max-sm:text-base";
+  "flex h-8 w-full rounded-lg border border-border bg-background px-2.5 text-sm text-foreground transition-[border-color,box-shadow] placeholder:text-subtle-foreground hover:border-border-strong focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/25 focus-visible:outline-none disabled:opacity-50 aria-invalid:border-danger max-sm:h-10 max-sm:text-[16px]";
 
 export const Input = React.forwardRef<HTMLInputElement, React.InputHTMLAttributes<HTMLInputElement>>(
   function Input({ className, ...props }, ref) {
@@ -679,7 +684,7 @@ export function Field({
     <div className={cn("space-y-1.5", className)}>
       <Label htmlFor={htmlFor}>{label}</Label>
       {children}
-      {hint && <p className="text-[11px] leading-relaxed text-muted-foreground">{hint}</p>}
+      {hint && <p className="text-xs leading-relaxed text-muted-foreground">{hint}</p>}
     </div>
   );
 }
@@ -743,7 +748,7 @@ export function SegmentedControl<T extends string>({
             onKeyDown={(e) => onKey(e, i)}
             className={cn(
               "inline-flex shrink-0 items-center gap-1.5 rounded-md font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              size === "sm" ? "h-7 px-2.5 text-xs" : "h-8 px-3 text-[13px]",
+              size === "sm" ? "h-7 px-2.5 text-xs" : "h-8 px-3 text-sm",
               selected
                 ? "bg-card text-foreground shadow-[0_1px_2px_rgb(0_0_0/0.08)] dark:bg-elevated dark:shadow-[0_0_0_1px_rgb(255_255_255/0.06)]"
                 : "text-muted-foreground hover:text-foreground"
@@ -754,7 +759,7 @@ export function SegmentedControl<T extends string>({
             {o.count != null && (
               <span
                 className={cn(
-                  "tabular-nums text-[10.5px]",
+                  "tabular-nums text-xs",
                   selected ? "text-muted-foreground" : "text-subtle-foreground"
                 )}
               >
@@ -824,7 +829,7 @@ export function Tabs<T extends string>({
             onClick={() => onChange(o.value)}
             onKeyDown={(e) => onKey(e, i)}
             className={cn(
-              "-mb-px flex h-10 shrink-0 items-center gap-1.5 border-b-2 px-3 text-[13px] whitespace-nowrap transition-colors outline-none focus-visible:bg-muted",
+              "-mb-px flex h-10 shrink-0 items-center gap-1.5 border-b-2 px-3 text-sm whitespace-nowrap transition-colors outline-none focus-visible:bg-muted",
               selected
                 ? "border-foreground font-medium text-foreground"
                 : "border-transparent text-muted-foreground hover:text-foreground"
@@ -832,7 +837,7 @@ export function Tabs<T extends string>({
           >
             {o.label}
             {o.count != null && (
-              <span className="rounded-full bg-muted px-1.5 text-[10.5px] leading-4 tabular-nums text-muted-foreground">{o.count}</span>
+              <span className="rounded-full bg-muted px-1.5 text-xs leading-4 tabular-nums text-muted-foreground">{o.count}</span>
             )}
           </button>
         );
@@ -862,10 +867,10 @@ export function Callout({
         "flex flex-col gap-3 rounded-xl border px-4 py-3 text-xs sm:flex-row sm:items-center",
         tone === "neutral" && "border-border bg-muted/40 text-muted-foreground",
         tone === "warning" && "border-warning/25 bg-warning/[0.06] text-foreground",
-        tone === "info" && "border-info/25 bg-info/[0.06] text-foreground",
+        tone === "info" && "border-border bg-muted/40 text-foreground",
         tone === "danger" && "border-danger/25 bg-danger/[0.06] text-foreground",
         tone === "success" && "border-success/25 bg-success/[0.06] text-foreground",
-        tone === "demo" && "border-violet-500/25 bg-violet-500/[0.06] text-foreground",
+        tone === "demo" && "border-border bg-muted/40 text-foreground",
         className
       )}
     >
@@ -878,7 +883,7 @@ export function Callout({
               tone === "info" && "text-info",
               tone === "danger" && "text-danger",
               tone === "success" && "text-success",
-              tone === "demo" && "text-violet-600 dark:text-violet-300"
+              tone === "demo" && "text-muted-foreground"
             )}
           >
             {icon}

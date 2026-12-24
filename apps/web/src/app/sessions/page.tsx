@@ -281,7 +281,7 @@ export default function SessionsPage() {
                 <Label htmlFor="sess-key">
                   SSH Private Key (PEM){serverKeySet ? " — optional, server key configured" : ""}
                 </Label>
-                <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+                <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
                   <KeyRound className="h-3 w-3" /> Never persisted
                 </span>
               </div>
@@ -339,7 +339,7 @@ export default function SessionsPage() {
                       {l.available ? "Ready" : "Unavailable"}
                     </Badge>
                   </div>
-                  <p className="mt-1 text-[11px] text-muted-foreground">{l.status_note}</p>
+                  <p className="mt-1 text-xs text-muted-foreground">{l.status_note}</p>
                   {l.available && (
                     <div className="mt-2.5 flex flex-wrap gap-1.5">
                       {l.rdp_profile ? (
@@ -409,12 +409,12 @@ export default function SessionsPage() {
                       >
                         {dev?.name ?? s.device_id}
                       </Link>
-                      <span className="font-mono text-[11px] text-muted-foreground">
+                      <span className="font-mono text-xs text-muted-foreground">
                         {s.ssh_username ? `${s.ssh_username}@` : ""}
                         {s.target_host}:{s.target_port}
                       </span>
                     </div>
-                    <p className="mt-0.5 text-[11px] text-muted-foreground">
+                    <p className="mt-0.5 text-xs text-muted-foreground">
                       {s.user_email} · Started {formatRelativeTime(s.started_at)}
                       {s.duration_seconds != null ? ` · ${s.duration_seconds}s` : ""}
                       {s.error_message ? ` · ${s.error_message}` : ""}

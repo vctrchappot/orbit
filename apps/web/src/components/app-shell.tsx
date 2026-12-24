@@ -3,115 +3,106 @@
 import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import {
-  Activity,
-  LayoutDashboard,
-  Laptop,
-  LogOut,
-  Menu,
-  Moon,
-  PanelLeftClose,
-  PanelLeftOpen,
-  RefreshCw,
-  Search,
-  Sun,
-  WifiOff,
-  X,
-} from "lucide-react";
+import { LogOut, Moon, RefreshCw, Search, Settings, Sun, WifiOff } from "lucide-react";
 import { Button, Kbd, cn } from "@compute-hub/ui";
 import { useApp } from "@/components/app-provider";
 import { AuthScreen } from "@/components/auth-screen";
 import { CommandPalette } from "@/components/command-palette";
 import { Logo } from "@/components/logo";
-import { useDialogBehavior } from "@/components/modal";
-import { NAV_GROUPS, SETTINGS_ITEM, currentNavItem, isActive, type NavItem } from "@/components/nav";
+import { NAV_SECTIONS, SETTINGS_ITEM, currentSection, isActive } from "@/components/nav";
 
-function NavLink({
-  item,
-  pathname,
-  collapsed = false,
-  onNavigate,
-}: {
-  item: NavItem;
-  pathname: string;
-  collapsed?: boolean;
-  onNavigate?: () => void;
-}) {
-  const active = isActive(pathname, item.href);
-  const Icon = item.icon;
-  return (
-    <Link
-      href={item.href}
-      onClick={onNavigate}
-      aria-current={active ? "page" : undefined}
-      title={collapsed ? item.label : undefined}
-      className={cn(
-        "flex h-8 items-center gap-2.5 rounded-lg text-[13px] transition-colors",
-        collapsed ? "w-8 justify-center" : "px-2.5",
-        active ? "bg-muted font-medium text-foreground" : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
-      )}
-    >
-      <Icon className={cn("h-4 w-4 shrink-0", active && "text-foreground")} strokeWidth={1.75} />
-      <span className={cn("flex-1 truncate", collapsed && "sr-only")}>{item.label}</span>
-    </Link>
-  );
-}
+const MENU_ITEM =
+  "flex h-9 w-full items-center gap-2.5 rounded-md px-2.5 text-sm text-foreground transition-colors hover:bg-muted max-lg:h-11";
 
-/** Slash separator for the breadcrumb trail. */
-function Slash({ className }: { className?: string }) {
-  return (
-    <span aria-hidden="true" className={cn("text-base font-light text-border-strong select-none", className)}>
-      /
-    </span>
-  );
-}
+function AccountMenu({ pathname }: { pathname: string }) {
+  const { user, theme, toggleTheme, logout } = useApp();
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
 
-function LiveIndicator({ state, compact = false }: { state: "connected" | "connecting" | "offline"; compact?: boolean }) {
-  const label = state === "connected" ? "Live" : state === "connecting" ? "Connecting" : "Reconnecting";
+  useEffect(() => setOpen(false), [pathname]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: PointerEvent) => {
+      if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setOpen(false);
+      buttonRef.current?.focus();
+    };
+    window.addEventListener("pointerdown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  if (!user) return null;
+  const initials = user.name
+    .split(/\s+/)
+    .map((p) => p[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
+
   return (
     <div
-      role="status"
-      aria-label={`Live updates: ${label}`}
-      title={
-        state === "connected"
-          ? "Receiving live updates over WebSocket"
-          : "Live stream unavailable. Falling back to polling every 20s"
-      }
-      className="flex h-6 items-center gap-1.5 rounded-full border border-border px-2 text-[11px] text-muted-foreground"
+      ref={rootRef}
+      className="relative"
+      onBlur={(e) => {
+        if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setOpen(false);
+      }}
     >
-      <span
+      <button
+        ref={buttonRef}
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        aria-controls="account-menu"
+        aria-label="Account and settings"
         className={cn(
-          "h-1.5 w-1.5 rounded-full",
-          state === "connected" ? "bg-success" : state === "connecting" ? "animate-pulse bg-warning" : "bg-subtle-foreground"
+          "flex h-8 w-8 items-center justify-center rounded-full bg-secondary text-xs font-medium text-foreground transition-colors hover:bg-border-strong/60 max-lg:h-9 max-lg:w-9",
+          isActive(pathname, SETTINGS_ITEM.href) && "ring-2 ring-accent"
         )}
-      />
-      <span className={cn(compact ? "sr-only" : "max-sm:sr-only")}>{label}</span>
+      >
+        {initials || "U"}
+      </button>
+      {open && (
+        <div
+          id="account-menu"
+          className="absolute top-full right-0 z-50 mt-2 w-56 rounded-xl border border-border bg-elevated p-1.5 shadow-[var(--shadow-pop)] motion-safe:animate-scale-in"
+        >
+          <div className="px-2.5 pt-1.5 pb-2.5">
+            <p className="truncate text-sm font-medium text-foreground">{user.name}</p>
+            <p className="truncate text-xs text-muted-foreground">{user.email}</p>
+          </div>
+          <Link href={SETTINGS_ITEM.href} onClick={() => setOpen(false)} className={MENU_ITEM}>
+            <Settings className="h-4 w-4 text-muted-foreground" />
+            Settings
+          </Link>
+          <button type="button" onClick={toggleTheme} className={MENU_ITEM}>
+            {theme === "dark" ? <Sun className="h-4 w-4 text-muted-foreground" /> : <Moon className="h-4 w-4 text-muted-foreground" />}
+            {theme === "dark" ? "Light theme" : "Dark theme"}
+          </button>
+          <button type="button" onClick={logout} className={MENU_ITEM}>
+            <LogOut className="h-4 w-4 text-muted-foreground" />
+            Sign out
+          </button>
+        </div>
+      )}
     </div>
   );
 }
 
+const FRAME = "mx-auto w-full max-w-6xl px-4 sm:px-6 lg:px-10";
+
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const { loading, user, authStatus, theme, toggleTheme, wsState, logout, devices } = useApp();
-  const [mobileOpen, setMobileOpen] = useState(false);
+  const { loading, user, authStatus, wsState } = useApp();
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [collapsed, setCollapsed] = useState(false);
-  const drawerRef = useRef<HTMLDivElement>(null);
-  useDialogBehavior(mobileOpen, () => setMobileOpen(false), drawerRef);
-
-  useEffect(() => {
-    setCollapsed(localStorage.getItem("ch-sidebar") === "collapsed");
-  }, []);
-
-  const toggleSidebar = () =>
-    setCollapsed((v) => {
-      localStorage.setItem("ch-sidebar", v ? "expanded" : "collapsed");
-      return !v;
-    });
-
-  useEffect(() => {
-    setMobileOpen(false);
-  }, [pathname]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -147,7 +138,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <WifiOff className="h-5 w-5" />
         </div>
         <h1 className="text-base font-semibold text-foreground">Control plane unreachable</h1>
-        <p className="mt-1.5 max-w-sm text-[13px] leading-relaxed text-muted-foreground">
+        <p className="mt-1.5 max-w-sm text-sm leading-relaxed text-muted-foreground">
           The dashboard couldn&apos;t reach <code className="rounded bg-muted px-1 py-0.5 text-xs">services/core</code>. Check that it is
           running and that you&apos;re connected to your tailnet.
         </p>
@@ -163,93 +154,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     return <AuthScreen />;
   }
 
-  const current = currentNavItem(pathname);
-  const isDeviceDetail = pathname.startsWith("/devices/");
-  const onlineCount = devices.filter((d) => d.status === "online" && !d.is_demo).length;
-  const initials = user.name
-    .split(/\s+/)
-    .map((p) => p[0])
-    .join("")
-    .slice(0, 2)
-    .toUpperCase();
-
-  const sidebar = (onNavigate?: () => void, mini = false) => (
-    <div className="flex h-full flex-col">
-      <div className={cn("flex h-12 shrink-0 items-center border-b border-border", mini ? "justify-center" : "justify-between px-4")}>
-        <Link href="/" onClick={onNavigate} className="flex items-center gap-2.5 rounded-md" aria-label="Orbit home">
-          <Logo className="h-5 w-5" />
-          {!mini && <span className="text-[13px] font-semibold tracking-tight text-foreground">Orbit</span>}
-        </Link>
-        {onNavigate && (
-          <Button variant="ghost" size="icon-sm" onClick={onNavigate} aria-label="Close navigation">
-            <X className="h-4 w-4" />
-          </Button>
-        )}
-      </div>
-
-      <nav className={cn("flex-1 space-y-4 overflow-y-auto py-3", mini ? "px-3" : "px-2.5")} aria-label="Main navigation">
-        {NAV_GROUPS.map((group, i) => (
-          <div key={group.label} className="space-y-px">
-            {mini ? (
-              i > 0 && <div className="mb-3 border-t border-border" aria-hidden="true" />
-            ) : (
-              <p className="px-2.5 pb-1.5 text-[10.5px] font-medium tracking-wider text-subtle-foreground uppercase">{group.label}</p>
-            )}
-            {group.items.map((item) => (
-              <NavLink key={item.href} item={item} pathname={pathname} collapsed={mini} onNavigate={onNavigate} />
-            ))}
-          </div>
-        ))}
-      </nav>
-
-      <div className={cn("space-y-px border-t border-border py-2", mini ? "px-3" : "px-2.5")}>
-        <NavLink item={SETTINGS_ITEM} pathname={pathname} collapsed={mini} onNavigate={onNavigate} />
-        {!onNavigate && (
-          <button
-            type="button"
-            onClick={toggleSidebar}
-            aria-label={mini ? "Expand sidebar" : "Collapse sidebar"}
-            aria-expanded={!mini}
-            title={mini ? "Expand sidebar" : undefined}
-            className={cn(
-              "flex h-8 items-center gap-2.5 rounded-lg text-[13px] text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground",
-              mini ? "w-8 justify-center" : "w-full px-2.5"
-            )}
-          >
-            {mini ? <PanelLeftOpen className="h-4 w-4" strokeWidth={1.75} /> : <PanelLeftClose className="h-4 w-4" strokeWidth={1.75} />}
-            {!mini && "Collapse"}
-          </button>
-        )}
-      </div>
-
-      <div className={cn("flex items-center border-t border-border py-2.5", mini ? "flex-col gap-1.5 px-3" : "gap-2.5 px-4")}>
-        <span
-          title={mini ? `${user.name} · ${user.role}` : undefined}
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-border bg-muted text-[10px] font-medium text-foreground"
-        >
-          {initials || "U"}
-        </span>
-        {!mini && (
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-xs font-medium text-foreground">{user.name}</p>
-            <p className="truncate text-[11px] text-muted-foreground capitalize">{user.role}</p>
-          </div>
-        )}
-        <Button variant="ghost" size="icon-sm" className="h-7 w-7" onClick={logout} aria-label="Sign out" title="Sign out">
-          <LogOut className="h-3.5 w-3.5" />
-        </Button>
-      </div>
-    </div>
-  );
-
-  const tabs: Array<{ label: string; href: string; icon: typeof Laptop }> = [
-    { label: "Overview", href: "/", icon: LayoutDashboard },
-    { label: "Devices", href: "/devices", icon: Laptop },
-    { label: "Activity", href: "/activity", icon: Activity },
-  ];
+  const section = currentSection(pathname);
 
   return (
-    <div className="flex min-h-dvh bg-background text-foreground">
+    <div className="flex min-h-dvh flex-col bg-background text-foreground">
       <a
         href="#main"
         className="sr-only z-[80] rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground focus:not-sr-only focus:fixed focus:top-3 focus:left-3"
@@ -257,149 +165,104 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         Skip to content
       </a>
 
-      {/* Desktop sidebar */}
-      <aside
-        className={cn(
-          "hidden shrink-0 border-r border-border bg-card transition-[width] duration-150 lg:sticky lg:top-0 lg:block lg:h-dvh",
-          collapsed ? "w-14" : "w-56"
-        )}
-      >
-        {sidebar(undefined, collapsed)}
-      </aside>
+      <header className="pt-safe sticky top-0 z-30 bg-background">
+        <div className={cn(FRAME, "flex h-14 items-center gap-3")}>
+          <Link href="/" aria-label="Orbit home" className="shrink-0 rounded-md">
+            <Logo className="h-6 w-6" />
+          </Link>
+          <nav aria-label="Main" className="ml-3 hidden items-center gap-1 lg:flex">
+            {NAV_SECTIONS.map((s) => {
+              const active = s === section;
+              return (
+                <Link
+                  key={s.href}
+                  href={s.href}
+                  aria-current={active ? (pathname === s.href ? "page" : "true") : undefined}
+                  className={cn(
+                    "flex h-8 items-center rounded-md px-2.5 text-sm transition-colors",
+                    active ? "font-medium text-foreground" : "text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  {s.label}
+                </Link>
+              );
+            })}
+          </nav>
 
-      {/* Mobile drawer */}
-      {mobileOpen && (
-        <div
-          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[3px] motion-safe:animate-fade-in lg:hidden"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setMobileOpen(false);
-          }}
-        >
-          <div
-            ref={drawerRef}
-            role="dialog"
-            aria-modal="true"
-            aria-label="Navigation"
-            className="pt-safe pb-safe h-full w-[17rem] max-w-[85vw] border-r border-border bg-card shadow-[var(--shadow-pop)] motion-safe:animate-drawer-in"
-          >
-            {sidebar(() => setMobileOpen(false))}
+          <div className="ml-auto flex shrink-0 items-center gap-2.5">
+            {/* Quiet while all is well; only a lost connection deserves attention. */}
+            <span role="status" className="text-xs text-warning">
+              {wsState === "offline" && "Reconnecting…"}
+            </span>
+            <button
+              type="button"
+              onClick={() => setPaletteOpen(true)}
+              aria-label="Search or run"
+              className="flex h-8 items-center gap-2 rounded-lg bg-card px-2.5 text-sm text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground max-lg:h-9"
+            >
+              <Search className="h-4 w-4" />
+              <span className="max-sm:hidden">Search or run</span>
+              <Kbd className="max-lg:hidden">⌘K</Kbd>
+            </button>
+            <AccountMenu pathname={pathname} />
           </div>
         </div>
-      )}
 
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="pt-safe sticky top-0 z-30 border-b border-border bg-background/85 backdrop-blur-md">
-          <div className="flex h-12 items-center justify-between gap-3 px-4 sm:px-6">
-            <div className="flex min-w-0 items-center gap-2">
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                className="-ml-1.5 lg:hidden"
-                onClick={() => setMobileOpen(true)}
-                aria-label="Open navigation"
-              >
-                <Menu className="h-[18px] w-[18px]" />
-              </Button>
-              <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-2 text-[13px]">
-                <Link href="/" className="hidden shrink-0 text-muted-foreground hover:text-foreground sm:block">
-                  Orbit
-                </Link>
-                {current && (
-                  <>
-                    <Slash className="hidden sm:inline" />
-                    {isDeviceDetail ? (
-                      <Link href="/devices" className="shrink-0 text-muted-foreground hover:text-foreground">
-                        {current.label}
-                      </Link>
-                    ) : (
-                      <span aria-current="page" className="truncate font-medium text-foreground">
-                        {current.label}
-                      </span>
+        {section?.pages && (
+          <nav aria-label={section.label} className="border-b border-border">
+            <div className={cn(FRAME, "flex gap-5 overflow-x-auto [scrollbar-width:none]")}>
+              {section.pages.map((p) => {
+                const active = isActive(pathname, p.href);
+                return (
+                  <Link
+                    key={p.href}
+                    href={p.href}
+                    aria-current={active ? (pathname === p.href ? "page" : "true") : undefined}
+                    className={cn(
+                      "-mb-px flex h-10 shrink-0 items-center border-b-2 text-sm whitespace-nowrap transition-colors",
+                      active
+                        ? "border-accent font-medium text-foreground"
+                        : "border-transparent text-muted-foreground hover:text-foreground"
                     )}
-                  </>
-                )}
-                {isDeviceDetail && (
-                  <>
-                    <Slash />
-                    <span aria-current="page" className="truncate font-medium text-foreground">
-                      {devices.find((d) => pathname === `/devices/${d.id}`)?.name ?? "Device"}
-                    </span>
-                  </>
-                )}
-              </nav>
+                  >
+                    {p.label}
+                  </Link>
+                );
+              })}
             </div>
+          </nav>
+        )}
+      </header>
 
-            <div className="flex shrink-0 items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setPaletteOpen(true)}
-                className="hidden h-8 w-56 items-center gap-2 rounded-lg border border-border bg-card pr-1.5 pl-2.5 text-xs text-subtle-foreground transition-colors hover:border-border-strong hover:text-muted-foreground md:flex"
-              >
-                <Search className="h-3.5 w-3.5" />
-                <span className="flex-1 text-left">Search…</span>
-                <Kbd>⌘K</Kbd>
-              </button>
-              <Button variant="ghost" size="icon-sm" onClick={() => setPaletteOpen(true)} aria-label="Search" className="md:hidden">
-                <Search className="h-4 w-4" />
-              </Button>
-              {onlineCount > 0 && (
-                <span className="hidden text-[11px] text-muted-foreground tabular-nums xl:inline">{onlineCount} online</span>
-              )}
-              <LiveIndicator state={wsState} />
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                onClick={toggleTheme}
-                aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
-                title="Toggle theme"
-              >
-                {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-              </Button>
-            </div>
-          </div>
-        </header>
-
-        <main
-          id="main"
-          key={pathname}
-          className="mx-auto w-full max-w-6xl flex-1 px-4 pt-6 pb-[calc(6rem+env(safe-area-inset-bottom))] motion-safe:animate-rise-in sm:px-6 lg:px-10 lg:pt-8 lg:pb-16"
-        >
-          {children}
-        </main>
-      </div>
-
-      {/* Mobile tab bar (iPhone PWA) */}
-      <nav
-        aria-label="Primary"
-        className="pb-safe fixed inset-x-0 bottom-0 z-40 border-t border-border bg-background/85 backdrop-blur-xl backdrop-saturate-150 lg:hidden"
+      <main
+        id="main"
+        key={pathname}
+        className={cn(FRAME, "flex-1 pt-6 pb-[calc(6rem+env(safe-area-inset-bottom))] lg:pt-8 lg:pb-16")}
       >
-        <div className="mx-auto grid h-14 max-w-md grid-cols-4">
-          {tabs.map((t) => {
-            const active = isActive(pathname, t.href);
-            const Icon = t.icon;
+        {children}
+      </main>
+
+      {/* Tab bar for phones and the installed app */}
+      <nav aria-label="Main" className="pb-safe fixed inset-x-0 bottom-0 z-40 border-t border-border bg-background lg:hidden">
+        <div className="mx-auto grid h-14 max-w-md grid-cols-5">
+          {NAV_SECTIONS.map((s) => {
+            const active = s === section;
+            const Icon = s.icon;
             return (
               <Link
-                key={t.href}
-                href={t.href}
-                aria-current={active ? "page" : undefined}
+                key={s.href}
+                href={s.href}
+                aria-current={active ? (pathname === s.href ? "page" : "true") : undefined}
                 className={cn(
-                  "flex flex-col items-center justify-center gap-0.5 text-[10.5px] font-medium transition-colors",
-                  active ? "text-foreground" : "text-subtle-foreground"
+                  "flex flex-col items-center justify-center gap-0.5 text-xs transition-colors",
+                  active ? "font-medium text-foreground" : "text-muted-foreground"
                 )}
               >
                 <Icon className="h-5 w-5" strokeWidth={active ? 2.1 : 1.8} />
-                {t.label}
+                {s.label}
               </Link>
             );
           })}
-          <button
-            type="button"
-            onClick={() => setMobileOpen(true)}
-            className="flex flex-col items-center justify-center gap-0.5 text-[10.5px] font-medium text-subtle-foreground"
-          >
-            <Menu className="h-5 w-5" strokeWidth={1.8} />
-            More
-          </button>
         </div>
       </nav>
 

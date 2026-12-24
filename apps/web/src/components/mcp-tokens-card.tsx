@@ -169,7 +169,7 @@ export function McpTokensCard() {
                           {t.role}
                         </Badge>
                       </div>
-                      <p className="mt-0.5 text-[11px] text-muted-foreground">
+                      <p className="mt-0.5 text-xs text-muted-foreground">
                         <span className="font-mono">{t.token_prefix}…</span>
                         <span> · {t.scopes.join(", ")}</span>
                         {t.last_used_at && (
@@ -247,7 +247,7 @@ export function McpTokensCard() {
                       onChange={() => toggleScope(sc)}
                       className="rounded border-border"
                     />
-                    <span className="font-mono text-[11px]">{sc}</span>
+                    <span className="font-mono text-xs">{sc}</span>
                   </label>
                 ))}
               </div>
@@ -286,7 +286,7 @@ export function McpTokensCard() {
             </div>
             <div className="space-y-1.5">
               <Label>MCP Client Config Snippet</Label>
-              <pre className="max-h-48 overflow-auto rounded-lg border border-border bg-muted p-3 font-mono text-[11px] text-foreground">
+              <pre className="max-h-48 overflow-auto rounded-lg border border-border bg-muted p-3 font-mono text-xs text-foreground">
                 {mcpSnippet}
               </pre>
             </div>

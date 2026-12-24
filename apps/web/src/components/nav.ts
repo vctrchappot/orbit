@@ -3,8 +3,8 @@ import {
   Boxes,
   FolderOpen,
   GitBranch,
+  House,
   Laptop,
-  LayoutDashboard,
   ListChecks,
   Network,
   Server,
@@ -20,42 +20,42 @@ export interface NavItem {
   phase?: string;
 }
 
-export interface NavGroup {
-  label: string;
-  items: NavItem[];
+/** A top-level destination. Its pages share one row of tabs below the header. */
+export interface NavSection extends NavItem {
+  pages?: NavItem[];
 }
 
-export const NAV_GROUPS: NavGroup[] = [
+const DEVICES: NavItem = { label: "Devices", href: "/devices", icon: Laptop };
+const WORKFLOWS: NavItem = { label: "Workflows", href: "/workflows", icon: GitBranch };
+
+export const NAV_SECTIONS: NavSection[] = [
+  { label: "Home", href: "/", icon: House },
   {
-    label: "Fleet",
-    items: [
-      { label: "Overview", href: "/", icon: LayoutDashboard },
-      { label: "Devices", href: "/devices", icon: Laptop },
+    ...DEVICES,
+    pages: [
+      { ...DEVICES, label: "All devices" },
+      { label: "Files", href: "/files", icon: FolderOpen },
+      { label: "Sessions", href: "/sessions", icon: Terminal },
       { label: "Network", href: "/network", icon: Network },
     ],
   },
+  { label: "Services", href: "/services", icon: Server },
   {
-    label: "Operations",
-    items: [
-      { label: "Services", href: "/services", icon: Server },
-      { label: "Workflows", href: "/workflows", icon: GitBranch },
-      { label: "Sessions", href: "/sessions", icon: Terminal },
-      { label: "Files", href: "/files", icon: FolderOpen },
-      { label: "CI/CD", href: "/ci", icon: Boxes },
-      { label: "Jobs", href: "/jobs", icon: ListChecks },
-      { label: "Activity", href: "/activity", icon: Activity },
-    ],
+    ...WORKFLOWS,
+    label: "Automations",
+    pages: [WORKFLOWS, { label: "Jobs", href: "/jobs", icon: ListChecks }, { label: "CI/CD", href: "/ci", icon: Boxes }],
   },
+  { label: "Activity", href: "/activity", icon: Activity },
 ];
 
 export const SETTINGS_ITEM: NavItem = { label: "Settings", href: "/settings", icon: Settings };
 
-export const ALL_NAV_ITEMS: NavItem[] = [...NAV_GROUPS.flatMap((g) => g.items), SETTINGS_ITEM];
+export const ALL_NAV_ITEMS: NavItem[] = [...NAV_SECTIONS.flatMap((s) => s.pages ?? [s]), SETTINGS_ITEM];
 
 export function isActive(pathname: string, href: string): boolean {
   return href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`);
 }
 
-export function currentNavItem(pathname: string): NavItem | undefined {
-  return ALL_NAV_ITEMS.find((i) => isActive(pathname, i.href));
+export function currentSection(pathname: string): NavSection | undefined {
+  return NAV_SECTIONS.find((s) => (s.pages ?? [s]).some((p) => isActive(pathname, p.href)));
 }
