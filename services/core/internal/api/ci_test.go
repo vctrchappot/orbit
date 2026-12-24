@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -21,6 +22,7 @@ type fakeGitHub struct {
 	runner  string
 	created []string
 	deleted int
+	id      int // of the one job, 7 by default
 }
 
 func (g *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -31,7 +33,11 @@ func (g *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := strings.TrimPrefix(r.URL.Path, "/repos/me/app")
-	job := map[string]any{"id": 7, "run_id": 1, "name": "build", "workflow_name": "CI", "head_branch": "main",
+	id := g.id
+	if id == 0 {
+		id = 7
+	}
+	job := map[string]any{"id": id, "run_id": 1, "name": "build", "workflow_name": "CI", "head_branch": "main",
 		"labels": []string{"self-hosted", "orbit", "orbit-m"}, "status": g.status, "runner_name": g.runner}
 	if g.status == "completed" {
 		job["conclusion"] = "success"
@@ -47,7 +53,7 @@ func (g *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"workflow_runs": runs})
 	case path == "/actions/runs/1/jobs":
 		_ = json.NewEncoder(w).Encode(map[string]any{"jobs": []any{job}})
-	case path == "/actions/jobs/7":
+	case path == fmt.Sprintf("/actions/jobs/%d", id):
 		_ = json.NewEncoder(w).Encode(job)
 	case path == "/actions/runners/generate-jitconfig":
 		var in struct {
@@ -215,7 +221,7 @@ func TestCIStopsWhenTheRepositoryTurnsPublic(t *testing.T) {
 	gh.mu.Unlock()
 	testServer.ci.Tick(context.Background())
 	overview, _ := ciGet(t, client, ts.URL+"/api/v1/ci")
-	if len(gh.created) != 0 || !strings.Contains(overview, "public now") {
+	if len(gh.created) != 0 || !strings.Contains(overview, "repository is public") {
 		t.Fatalf("runners %v: %s", gh.created, overview)
 	}
 }
@@ -255,5 +261,99 @@ func TestCIWakesASleepingDevice(t *testing.T) {
 	overview, _ := ciGet(t, client, ts.URL+"/api/v1/ci")
 	if !strings.Contains(overview, "waking desktop") {
 		t.Fatalf("no note: %s", overview)
+	}
+}
+
+// manyRepos serves several repositories, each with its own fakeGitHub.
+type manyRepos map[string]*fakeGitHub
+
+func (m manyRepos) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	for name, g := range m {
+		if rest, ok := strings.CutPrefix(r.URL.Path, "/repos/"+name); ok {
+			r.URL.Path = "/repos/me/app" + rest
+			g.ServeHTTP(w, r)
+			return
+		}
+	}
+	w.WriteHeader(http.StatusNotFound)
+}
+
+func TestCIServesSeveralRepositories(t *testing.T) {
+	ts, client, _, _ := newTestServer(t)
+	loginAsOwner(t, ts, client)
+	one := &fakeGitHub{private: true, status: "queued", id: 7}
+	two := &fakeGitHub{private: true, status: "queued", id: 8}
+	broken := &fakeGitHub{private: true, status: "queued", id: 9}
+	hubSrv := httptest.NewServer(manyRepos{"me/one": one, "me/two": two, "me/broken": broken})
+	t.Cleanup(hubSrv.Close)
+	testServer.ci.API, testServer.cfg.GitHubAPI = hubSrv.URL, hubSrv.URL
+
+	save := func(token string, repos ...string) int {
+		return putJSON(t, client, ts.URL+"/api/v1/ci/settings", map[string]any{"repos": repos, "token": token,
+			"enabled": true, "password": "a-very-strong-password-123"})
+	}
+	two.private = false
+	if code := save("gh-token", "me/one", "me/two"); code != http.StatusUnprocessableEntity {
+		t.Fatalf("one public repository must refuse the list, got %d", code)
+	}
+	two.private = true
+	if code := save("gh-token", "me/one", "not a repo"); code != http.StatusBadRequest {
+		t.Fatalf("malformed name: %d", code)
+	}
+	if code := save("gh-token", "me/one"); code != http.StatusNoContent {
+		t.Fatalf("settings: %d", code)
+	}
+	if code := save("", "me/two"); code != http.StatusBadRequest {
+		t.Fatalf("the token must not move to other repositories, got %d", code)
+	}
+	if code := save("", "me/one", "me/two", "ME/Two", "me/broken"); code != http.StatusNoContent {
+		t.Fatalf("adding repositories: %d", code)
+	}
+	if got := testServer.ci.Settings().Repos; !slices.Equal(got, []string{"me/one", "me/two", "me/broken"}) {
+		t.Fatalf("repos: %v", got)
+	}
+
+	ciCaps := map[string]any{"arch": "x64", "cpus": 8, "memory_mb": 16384, "max_jobs": 4, "running": []string{}}
+	box := enrollAndConnect(t, ts, client, "builder", map[string]any{"ci": ciCaps})
+	broken.mu.Lock()
+	broken.private = false
+	broken.mu.Unlock()
+
+	// The jobs carry the same labels, and still each repository gets its own
+	// runner. The third one only reports its problem.
+	testServer.ci.Tick(context.Background())
+	box.next(t, "ci_run")
+	box.next(t, "ci_run")
+	testServer.ci.Tick(context.Background())
+	if len(one.created) != 1 || len(two.created) != 1 || len(broken.created) != 0 {
+		t.Fatalf("runners: %v %v %v", one.created, two.created, broken.created)
+	}
+	_, out := ciGet(t, client, ts.URL+"/api/v1/ci")
+	errs := out["repo_errors"].(map[string]any)
+	if len(errs) != 1 || !strings.Contains(errs["me/broken"].(string), "public") {
+		t.Fatalf("errors: %v", errs)
+	}
+
+	// Turning public also withdraws a runner that has no job yet.
+	two.mu.Lock()
+	two.private = false
+	two.mu.Unlock()
+	testServer.ci.Recheck = time.Nanosecond
+	testServer.ci.Tick(context.Background())
+	if c := box.next(t, "ci_cancel"); c["name"] != two.created[0] || two.deleted != 1 || one.deleted != 0 {
+		t.Fatalf("cancel %v, deleted %d and %d", c, one.deleted, two.deleted)
+	}
+
+	// Disconnecting drops the job of that repository only.
+	if code := save("", "me/one"); code != http.StatusNoContent {
+		t.Fatalf("removing: %d", code)
+	}
+	testServer.ci.Tick(context.Background())
+	_, out = ciGet(t, client, ts.URL+"/api/v1/ci")
+	for _, v := range out["jobs"].([]any) {
+		j := v.(map[string]any)
+		if want := map[bool]string{true: "queued", false: "completed"}[j["repo"] == "me/one"]; j["status"] != want {
+			t.Fatalf("job: %v", j)
+		}
 	}
 }

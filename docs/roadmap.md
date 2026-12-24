@@ -77,6 +77,10 @@
 - [ ] Verified with a real GitHub token, repository and container runtime
 - [ ] Verified on the VIVO laptop, including priority of the control plane under load
 
+## v0.9 — CI for several repositories
+- [x] Up to 20 private repositories share the devices and one token
+- [ ] Verified with a second real repository
+
 ## Open
 - [ ] GitHub billing: CI and release workflows do not start until it is fixed
 - [ ] Terminal, wake and sleep verified on real Windows and Linux hardware

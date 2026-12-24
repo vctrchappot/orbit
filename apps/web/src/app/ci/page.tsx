@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Boxes, ExternalLink, Settings2 } from "lucide-react";
+import { Boxes, ExternalLink, Settings2, X } from "lucide-react";
 import { ApiError, formatRelativeTime, type CIJob, type CINode, type CIOverview, type CIRunner } from "@compute-hub/api-client";
 import { Badge, Button, Callout, Card, CardBody, CardHeader, CopyButton, EmptyState, Field, Input, SectionHeader, type Tone } from "@compute-hub/ui";
 import { api } from "@/lib/api";
@@ -71,7 +71,7 @@ export default function CIPage() {
   const [failed, setFailed] = useState(false);
   const [openLog, setOpenLog] = useState("");
   const [editing, setEditing] = useState(false);
-  const [form, setForm] = useState({ repo: "", token: "", enabled: true, suspend_minutes: 10, password: "" });
+  const [form, setForm] = useState({ repos: [] as string[], repo: "", token: "", enabled: true, suspend_minutes: 10, password: "" });
   const [formError, setFormError] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -100,23 +100,38 @@ export default function CIPage() {
   if (!data) return <p className="text-sm text-muted-foreground">{failed ? "Cannot reach the server." : "Loading…"}</p>;
 
   const settings = data.settings;
+  const connected = settings.repos.length > 0;
+  const repoErrors = Object.entries(data.repo_errors ?? {});
   const jobs = data.jobs ?? [];
   const runners = data.runners ?? [];
   const nodes = data.nodes ?? [];
   const nodeName = (id: string) => nodes.find((n) => n.device_id === id)?.name ?? "removed device";
 
   const edit = () => {
-    setForm({ repo: settings.repo, token: "", enabled: settings.repo ? settings.enabled : true, suspend_minutes: settings.suspend_minutes, password: "" });
+    setForm({ repos: settings.repos, repo: "", token: "", enabled: connected ? settings.enabled : true, suspend_minutes: settings.suspend_minutes, password: "" });
     setFormError("");
     setEditing(true);
   };
+
+  // Also takes several at once, for example from a pasted list.
+  const withTyped = () => {
+    const repos = [...form.repos];
+    for (const r of form.repo.split(/[\s,]+/).filter(Boolean)) {
+      if (!repos.some((x) => x.toLowerCase() === r.toLowerCase())) repos.push(r);
+    }
+    return repos;
+  };
+  const addRepo = () => setForm({ ...form, repos: withTyped(), repo: "" });
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     setFormError("");
     try {
-      await api.setCISettings(form);
+      const { token, enabled, suspend_minutes, password } = form;
+      const repos = withTyped();
+      // Without a repository there is nothing to start: that disconnects.
+      await api.setCISettings({ repos, token, enabled: enabled && repos.length > 0, suspend_minutes, password });
       setEditing(false);
       await load();
     } catch (err) {
@@ -151,31 +166,36 @@ export default function CIPage() {
         actions={
           isAdmin && (
             <Button variant="outline" size="sm" onClick={edit}>
-              <Settings2 className="h-3.5 w-3.5" /> {settings.repo ? "Settings" : "Connect"}
+              <Settings2 className="h-3.5 w-3.5" /> {connected ? "Settings" : "Connect"}
             </Button>
           )
         }
       />
 
-      {data.error && <Callout tone="warning">Could not reach GitHub or schedule: {data.error}</Callout>}
-      {settings.repo && !settings.enabled && <Callout tone="info">CI is paused. No new runners are started.</Callout>}
+      {data.error && <Callout tone="warning">Could not schedule: {data.error}</Callout>}
+      {repoErrors.map(([repo, reason]) => (
+        <Callout key={repo} tone="warning">
+          {repo}: {reason}
+        </Callout>
+      ))}
+      {connected && !settings.enabled && <Callout tone="info">CI is paused. No new runners are started.</Callout>}
 
-      {!settings.repo && (
+      {!connected && (
         <Card>
           <EmptyState
             icon={<Boxes />}
             title="No repository connected"
-            description="Connect a private GitHub repository, then allow CI on a device: compute-hub-agent configure --allow-ci"
-            action={isAdmin ? <Button size="sm" onClick={edit}>Connect repository</Button> : undefined}
+            description="Connect your private GitHub repositories, then allow CI on a device: compute-hub-agent configure --allow-ci"
+            action={isAdmin ? <Button size="sm" onClick={edit}>Connect repositories</Button> : undefined}
           />
         </Card>
       )}
 
-      {settings.repo && (
+      {connected && (
         <Card>
           <CardHeader
             title="Jobs"
-            description={`${settings.repo}${data.polled_at ? ` · checked ${formatRelativeTime(data.polled_at)}` : ""}`}
+            description={`${settings.repos.length === 1 ? settings.repos[0] : `${settings.repos.length} repositories`}${data.polled_at ? ` · checked ${formatRelativeTime(data.polled_at)}` : ""}`}
           />
           <CardBody className="divide-y divide-border py-0 sm:py-0">
             {jobs.length === 0 && (
@@ -195,7 +215,7 @@ export default function CIPage() {
                         <ExternalLink className="h-3 w-3 shrink-0 text-muted-foreground" />
                       </a>
                       <p className="text-xs break-words text-muted-foreground">
-                        {j.branch} · {formatRelativeTime(j.queued_at)}
+                        {j.repo} · {j.branch} · {formatRelativeTime(j.queued_at)}
                         {j.note ? ` · ${j.note}` : ""}
                       </p>
                     </div>
@@ -228,7 +248,7 @@ export default function CIPage() {
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-medium">{nodeName(r.device_id)}</p>
                       <p className="text-xs break-words text-muted-foreground">
-                        {r.cpus} CPU · {gb(r.memory_mb)} · {formatRelativeTime(r.created_at)}
+                        {r.repo} · {r.cpus} CPU · {gb(r.memory_mb)} · {formatRelativeTime(r.created_at)}
                         {r.message ? ` · ${r.message}` : ""}
                       </p>
                     </div>
@@ -301,13 +321,43 @@ export default function CIPage() {
       <Modal
         open={editing}
         onClose={() => setEditing(false)}
-        title="GitHub repository"
-        description="Only private repositories are accepted: anyone could run code on your devices through a public one. The token needs Administration (read and write) and Actions (read) on this repository."
+        title="GitHub repositories"
+        description="Only private repositories are accepted: anyone could run code on your devices through a public one. The token needs Administration (read and write) and Actions (read) on every repository listed here."
         className="sm:max-w-md"
       >
         <form className="space-y-3" onSubmit={(e) => void save(e)}>
-          <Field label="Repository" htmlFor="ci-repo">
-            <Input id="ci-repo" placeholder="owner/name" autoCapitalize="none" autoComplete="off" value={form.repo} onChange={(e) => setForm({ ...form, repo: e.target.value })} />
+          {form.repos.length > 0 && (
+            <ul aria-label="Repositories" className="divide-y divide-border rounded-lg border border-border">
+              {form.repos.map((r) => (
+                <li key={r} className="flex items-center justify-between gap-2 py-1 pr-1 pl-3">
+                  <span className="min-w-0 truncate text-sm">{r}</span>
+                  <Button type="button" size="xs" variant="ghost" aria-label={`Remove ${r}`} onClick={() => setForm({ ...form, repos: form.repos.filter((x) => x !== r) })}>
+                    <X className="h-3.5 w-3.5" />
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <Field label="Add repository" htmlFor="ci-repo">
+            <div className="flex gap-2">
+              <Input
+                id="ci-repo"
+                placeholder="owner/name"
+                autoCapitalize="none"
+                autoComplete="off"
+                value={form.repo}
+                onChange={(e) => setForm({ ...form, repo: e.target.value })}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && form.repo.trim()) {
+                    e.preventDefault();
+                    addRepo();
+                  }
+                }}
+              />
+              <Button type="button" variant="outline" disabled={!form.repo.trim()} onClick={addRepo}>
+                Add
+              </Button>
+            </div>
           </Field>
           <Field label="Access token" htmlFor="ci-token" hint={settings.has_token ? "A token is stored. Leave empty to keep it." : undefined}>
             <Input id="ci-token" type="password" autoComplete="off" value={form.token} onChange={(e) => setForm({ ...form, token: e.target.value })} />

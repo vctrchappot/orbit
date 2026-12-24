@@ -1,6 +1,6 @@
 # CI/CD mit GitHub Actions auf eigenen Geräten
 
-Orbit fragt GitHub alle 30 Sekunden nach wartenden Jobs, sucht ein Gerät aus, weckt es bei
+Orbit fragt GitHub alle 30 Sekunden nach wartenden Jobs aller verbundenen Repositories, sucht ein Gerät aus, weckt es bei
 Bedarf und startet dort einen Runner für genau einen Job in einem Wegwerf-Container. GitHub
 muss den Server nie erreichen: Es gibt keinen Webhook und keinen offenen Port.
 
@@ -38,20 +38,28 @@ mit `--ci-image localhost/orbit-runner` wählen.
 
 ### 2. GitHub-Token
 
-Unter GitHub → Settings → Developer settings → Fine-grained tokens, nur für das eine
-Repository:
+Ein Token gilt für alle verbundenen Repositories. Unter GitHub → Settings → Developer settings
+→ Fine-grained tokens, mit **Only select repositories** und genau den Repositories, die Orbit
+bedienen soll:
 
 - **Administration:** Read and write (Runner registrieren und entfernen)
 - **Actions:** Read-only (Jobs lesen)
 
 Die Dokumentation von GitHub nennt für die Runner-Registrierung Admin-Zugriff auf das
-Repository. Ob genau diese zwei Rechte reichen, wurde noch nicht mit einem echten Token
+Repository. Ein Fine-grained Token gilt nur für Repositories eines Besitzers. Ob genau diese zwei Rechte reichen, wurde noch nicht mit einem echten Token
 geprüft. Reicht es nicht, steht die Meldung von GitHub oben auf der CI-Seite.
 
 ### 3. Im Dashboard
 
-**CI/CD → Connect**, Repository und Token eintragen, mit dem Passwort bestätigen. Öffentliche
-Repositories werden abgelehnt, auch wenn ein verbundenes Repository später öffentlich wird (Prüfung alle 5 Minuten): Sonst könnte jeder per Pull Request Code auf deinen Geräten
+**CI/CD → Connect**, Repositories (höchstens 20) und Token eintragen, mit dem Passwort
+bestätigen. Kommt später eines dazu, zuerst den Token bei GitHub dafür freigeben, dann das
+Repository unter **Settings** ergänzen. Der gespeicherte Token bleibt, solange mindestens ein
+bisheriges Repository verbunden bleibt. Ein entferntes Repository verliert seine laufenden Jobs.
+
+Alle Repositories teilen sich die Geräte, der älteste wartende Job kommt zuerst. Ist eines nicht
+erreichbar, steht der Grund auf der CI-Seite und die anderen laufen weiter.
+
+Öffentliche Repositories werden abgelehnt, auch wenn ein verbundenes Repository später öffentlich wird (Prüfung alle 5 Minuten): Sonst könnte jeder per Pull Request Code auf deinen Geräten
 ausführen.
 
 ### 4. In den Workflows
@@ -72,6 +80,10 @@ Jobs laufen immer in Linux-Containern, `windows` und `macos` werden abgelehnt.
 Die Workflows dieses Repositories wechseln mit der Repository-Variable
 `ORBIT_RUNS_ON = ["self-hosted","orbit","orbit-m"]` auf die eigenen Geräte. Ohne die Variable
 bleibt alles auf den Runnern von GitHub.
+
+Bei anderen Repositories geht es genauso: `runs-on: ${{ fromJSON(vars.ORBIT_RUNS_ON || '"ubuntu-latest"') }}`
+in den Workflow und die Variable im jeweiligen Repository setzen. GitHub kennt für private
+Accounts keine gemeinsamen Variablen.
 
 ## Wohin ein Job geht
 

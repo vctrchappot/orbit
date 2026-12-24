@@ -80,8 +80,10 @@ export interface CINode {
 }
 
 export interface CIOverview {
-  settings: { repo: string; has_token: boolean; enabled: boolean; suspend_minutes: number };
+  settings: { repos: string[]; has_token: boolean; enabled: boolean; suspend_minutes: number };
   error: string;
+  /** Repositories that are not served right now, with the reason. */
+  repo_errors: Record<string, string>;
   polled_at?: string;
   jobs: CIJob[];
   runners: CIRunner[];
@@ -917,7 +919,7 @@ export class ComputeHubClient {
     return this.request<void>(`/api/v1/ci/runners/${encodeURIComponent(runner)}/cancel`, { method: "POST", body: "{}" });
   }
 
-  setCISettings(payload: { repo: string; token: string; enabled: boolean; suspend_minutes: number; password: string }) {
+  setCISettings(payload: { repos: string[]; token: string; enabled: boolean; suspend_minutes: number; password: string }) {
     return this.request<void>("/api/v1/ci/settings", { method: "PUT", body: JSON.stringify(payload) });
   }
 

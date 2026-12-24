@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Orbit Control Plane API
-  version: 0.8.3
+  version: 0.9.0
   description: |
     Self-hosted personal infrastructure control plane API.
     All management endpoints require authentication and role-based authorization.
@@ -717,7 +717,7 @@ paths:
       summary: 'CI queue, runners, devices and settings (the token is never returned)'
       description: 'viewer+.'
       responses:
-        "200": { description: '{settings, error, polled_at?, jobs[], runners[], nodes[], sizes[]}' }
+        "200": { description: '{settings: {repos[], has_token, enabled, suspend_minutes}, error, repo_errors: {repo: reason}, polled_at?, jobs[], runners[], nodes[], sizes[]}' }
   /ci/runners/{name}/log:
     get:
       summary: 'Output of one runner, at most 5000 lines'
@@ -733,16 +733,18 @@ paths:
         "204": { description: 'Stopped' }
   /ci/settings:
     put:
-      summary: 'Connect a private GitHub repository'
-      description: 'Browser session, admin. Public repositories are refused. An empty token keeps the stored one for the same repository.'
+      summary: 'Connect private GitHub repositories (at most 20)'
+      description: 'Browser session, admin. The list replaces the previous one. Public repositories are refused. All repositories share one token; an empty token keeps the stored one as long as one of its repositories stays connected.'
       requestBody:
-        description: '{repo, token?, enabled, suspend_minutes, password}'
+        description: '{repos[], token?, enabled, suspend_minutes, password}'
         content:
           application/json:
             schema: { type: object }
       responses:
         "204": { description: 'Saved' }
-        "422": { description: 'The repository is public' }
+        "400": { description: 'Invalid settings, for example a malformed repository name' }
+        "422": { description: 'A repository is public' }
+        "502": { description: 'The token cannot read every repository; the message names them' }
   /ci/nodes/{id}:
     put:
       summary: 'Use a device for CI or not, and mark the primary node'

@@ -423,7 +423,7 @@ class FakeGitHub:
 
 def ci_job(api, device, github):
     """A queued GitHub job runs on the agent and its output reaches the server."""
-    status, body = api.call("/ci/settings", {"repo": "me/app", "token": "gh-token", "enabled": True,
+    status, body = api.call("/ci/settings", {"repos": ["me/app"], "token": "gh-token", "enabled": True,
                                              "suspend_minutes": 0, "password": PASSWORD}, method="PUT")
     check(status == 204, f"repository connected ({status} {body})")
     # The agent runs next to the server here; treat it as a separate node.

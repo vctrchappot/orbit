@@ -23,7 +23,12 @@ import (
 
 // Settings live in a 0600 file next to the data, because they hold the token.
 type Settings struct {
-	Repo    string `json:"repo"`
+	// Repos all share the one token and the devices.
+	Repos []string `json:"repos"`
+	// Repo is the first of Repos. Orbit once knew only one repository: files
+	// from then are still read, and writing it lets such a version take over
+	// again after a rollback.
+	Repo    string `json:"repo,omitempty"`
 	Token   string `json:"token,omitempty"`
 	Enabled bool   `json:"enabled"`
 	// SuspendMinutes puts a device woken for CI back to sleep once unused this
@@ -32,6 +37,56 @@ type Settings struct {
 }
 
 var repoRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$`)
+
+// MaxRepos keeps polling within GitHub's 5000 requests an hour: an idle
+// repository takes two every 30 seconds.
+const MaxRepos = 20
+
+// ErrPublic refuses repositories that anyone could open a pull request against:
+// that would run a stranger's code on the user's machines.
+var ErrPublic = errors.New("the repository is public, so no runners are started")
+
+// repoID compares repositories the way GitHub does, ignoring case.
+func repoID(repo string) string { return strings.ToLower(repo) }
+
+func (s Settings) has(repo string) bool {
+	return slices.ContainsFunc(s.Repos, func(r string) bool { return strings.EqualFold(r, repo) })
+}
+
+func (s *Settings) normalize() {
+	in := s.Repos
+	if len(in) == 0 {
+		in = []string{s.Repo}
+	}
+	s.Repos, s.Repo = []string{}, ""
+	for _, r := range in {
+		if r = strings.TrimSpace(r); r != "" && !s.has(r) {
+			s.Repos = append(s.Repos, r)
+		}
+	}
+	if len(s.Repos) > 0 {
+		s.Repo = s.Repos[0]
+	}
+	s.Token = strings.TrimSpace(s.Token)
+}
+
+func (s Settings) validate() error {
+	for _, r := range s.Repos {
+		if !repoRE.MatchString(r) {
+			return fmt.Errorf("%q must look like owner/name", r)
+		}
+	}
+	if len(s.Repos) > MaxRepos {
+		return fmt.Errorf("at most %d repositories can be connected", MaxRepos)
+	}
+	if s.Enabled && (len(s.Repos) == 0 || s.Token == "") {
+		return errors.New("a repository and a token are needed")
+	}
+	if s.SuspendMinutes < 0 || s.SuspendMinutes > 240 {
+		return errors.New("suspend minutes must be 0 to 240")
+	}
+	return nil
+}
 
 // Hub is the part of the agent hub scheduling needs.
 type Hub interface {
@@ -55,15 +110,25 @@ type Manager struct {
 	// Timings, shortened by tests.
 	Interval, Grace, Unclaimed, WakeWait, Recheck time.Duration
 
-	mu     sync.Mutex // serialises ticks and settings changes
-	gh     *GitHub
+	mu     sync.Mutex            // serialises ticks and settings changes
+	repos  map[string]*repoState // by repoID
 	waking map[string]time.Time
+
+	stateMu sync.Mutex
+	state   State
+}
+
+type repoState struct {
+	gh *GitHub
 	// When the repository was last confirmed to be private.
 	privateAt time.Time
+}
 
-	stateMu  sync.Mutex
-	lastErr  string
-	lastPoll time.Time
+// State is the outcome of the last poll.
+type State struct {
+	Error  string            // scheduling as a whole
+	Repos  map[string]string // repository → why it is not served
+	Polled time.Time
 }
 
 func (m *Manager) defaults() {
@@ -89,28 +154,56 @@ func (m *Manager) Settings() Settings {
 	if b, err := os.ReadFile(m.path()); err == nil {
 		_ = json.Unmarshal(b, &s)
 	}
+	s.normalize()
 	return s
 }
 
-// SaveSettings keeps the stored token when none is given, unless the repository
-// changes: a token never moves to another repository silently.
+// Complete cleans up new settings and checks them. Without a token the stored
+// one is kept, as long as one of its repositories stays connected: it never
+// moves to a different set of repositories silently.
+func (m *Manager) Complete(s Settings) (Settings, error) {
+	s.normalize()
+	if old := m.Settings(); s.Token == "" && slices.ContainsFunc(s.Repos, old.has) {
+		s.Token = old.Token
+	}
+	return s, s.validate()
+}
+
+// CheckRepos makes sure that the token reads every repository and that all of
+// them are private.
+func (m *Manager) CheckRepos(ctx context.Context, s Settings) error {
+	errs := make([]error, len(s.Repos))
+	each(len(s.Repos), func(i int) {
+		private, err := (&GitHub{API: m.API, Repo: s.Repos[i], Token: s.Token}).Private(ctx)
+		if err == nil && !private {
+			err = ErrPublic
+		}
+		if err != nil {
+			errs[i] = fmt.Errorf("%s: %w", s.Repos[i], err)
+		}
+	})
+	return errors.Join(errs...)
+}
+
+// each calls fn for 0..n-1, a few at a time.
+func each(n int, fn func(i int)) {
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, 5)
+	for i := range n {
+		wg.Add(1)
+		slots <- struct{}{}
+		go func() {
+			defer func() { <-slots; wg.Done() }()
+			fn(i)
+		}()
+	}
+	wg.Wait()
+}
+
+// SaveSettings stores settings that went through Complete.
 func (m *Manager) SaveSettings(s Settings) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	old := m.Settings()
-	s.Repo = strings.TrimSpace(s.Repo)
-	if s.Token == "" && s.Repo == old.Repo {
-		s.Token = old.Token
-	}
-	if s.Repo != "" && !repoRE.MatchString(s.Repo) {
-		return errors.New("repository must look like owner/name")
-	}
-	if s.Enabled && (s.Repo == "" || s.Token == "") {
-		return errors.New("a repository and a token are needed")
-	}
-	if s.SuspendMinutes < 0 || s.SuspendMinutes > 240 {
-		return errors.New("suspend minutes must be 0 to 240")
-	}
 	if err := os.MkdirAll(m.Dir, 0o700); err != nil {
 		return err
 	}
@@ -119,30 +212,34 @@ func (m *Manager) SaveSettings(s Settings) error {
 	if err := os.WriteFile(tmp, b, 0o600); err != nil {
 		return err
 	}
-	m.gh = nil
-	m.privateAt = time.Time{}
-	m.setState("")
+	m.repos = nil
+	m.setState("", nil)
 	return os.Rename(tmp, m.path())
 }
 
-func (m *Manager) setState(err string) {
+func (m *Manager) setState(err string, repos map[string]string) {
 	m.stateMu.Lock()
-	m.lastErr, m.lastPoll = err, time.Now().UTC()
+	m.state = State{Error: err, Repos: repos, Polled: time.Now().UTC()}
 	m.stateMu.Unlock()
 }
 
-// State reports the last poll of GitHub.
-func (m *Manager) State() (string, time.Time) {
+// State reports the last poll of GitHub. Its map must not be changed.
+func (m *Manager) State() State {
 	m.stateMu.Lock()
 	defer m.stateMu.Unlock()
-	return m.lastErr, m.lastPoll
+	return m.state
 }
 
-func (m *Manager) client(s Settings) *GitHub {
-	if m.gh == nil || m.gh.Repo != s.Repo || m.gh.Token != s.Token {
-		m.gh = &GitHub{API: m.API, Repo: s.Repo, Token: s.Token}
+func (m *Manager) repo(s Settings, repo string) *repoState {
+	st := m.repos[repoID(repo)]
+	if st == nil || st.gh.Token != s.Token {
+		st = &repoState{gh: &GitHub{API: m.API, Repo: repo, Token: s.Token}}
+		if m.repos == nil {
+			m.repos = map[string]*repoState{}
+		}
+		m.repos[repoID(repo)] = st
 	}
-	return m.gh
+	return st
 }
 
 // Run polls until ctx ends.
@@ -178,34 +275,59 @@ func (m *Manager) Tick(ctx context.Context) {
 		m.expire(ctx)
 		return
 	}
-	gh := m.client(s)
-	// A repository can be made public after it was connected.
-	if time.Since(m.privateAt) > m.Recheck {
-		private, err := gh.Private(ctx)
-		if err != nil {
-			m.setState(err.Error())
-			m.Logger.Warn("ci repository check failed", "error", err)
-			return
-		}
-		if !private {
-			m.setState("the repository is public now, so no runners are started")
-			m.expire(ctx)
-			return
-		}
-		m.privateAt = time.Now()
+	polls := map[string]*poll{}
+	list := make([]*poll, len(s.Repos))
+	for i, repo := range s.Repos {
+		list[i] = &poll{name: repo, state: m.repo(s, repo)}
+		polls[repoID(repo)] = list[i]
 	}
-	listed, err := gh.OpenJobs(ctx)
-	if err != nil {
-		m.setState(err.Error())
-		m.Logger.Warn("ci poll failed", "error", err)
-		return
-	}
-	m.setState("")
-	if err := m.schedule(ctx, s, gh, listed); err != nil {
+	each(len(list), func(i int) { list[i].run(ctx, m.Recheck) })
+	failed := ""
+	if err := m.schedule(ctx, s, polls); err != nil {
 		m.Logger.Warn("ci scheduling failed", "error", err)
-		m.setState(err.Error())
+		failed = err.Error()
 	}
+	errs := map[string]string{}
+	for _, p := range list {
+		if p.err != nil {
+			m.Logger.Warn("ci poll failed", "repo", p.name, "error", p.err)
+			errs[p.name] = p.err.Error()
+		}
+	}
+	m.setState(failed, errs)
 }
+
+// poll is what one tick learned about one repository. With err set nothing is
+// started for it, and the other repositories carry on.
+type poll struct {
+	name  string
+	state *repoState
+	jobs  []Job
+	err   error
+}
+
+func (p *poll) run(ctx context.Context, recheck time.Duration) {
+	// One slow repository must not hold up the others for long.
+	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	// A repository can be made public after it was connected.
+	if time.Since(p.state.privateAt) > recheck {
+		private, err := p.state.gh.Private(ctx)
+		if err == nil && !private {
+			err = ErrPublic
+		}
+		if err != nil {
+			p.err = err
+			return
+		}
+		p.state.privateAt = time.Now()
+	}
+	p.jobs, p.err = p.state.gh.OpenJobs(ctx)
+}
+
+// queueKey groups what is interchangeable: a runner is registered with one
+// repository and never takes a job of another.
+func queueKey(repo string, labels []string) string { return repoID(repo) + " " + labelKey(labels) }
 
 func labelKey(labels []string) string {
 	l := make([]string, 0, len(labels))
@@ -218,8 +340,9 @@ func labelKey(labels []string) string {
 	return strings.Join(l, ",")
 }
 
-// syncJobs brings the stored jobs in line with GitHub.
-func (m *Manager) syncJobs(ctx context.Context, s Settings, gh *GitHub, listed []Job) ([]model.CIJob, error) {
+// syncJobs brings the stored jobs in line with GitHub. Jobs of a repository
+// that could not be read stay as they are.
+func (m *Manager) syncJobs(ctx context.Context, polls map[string]*poll) ([]model.CIJob, error) {
 	known, err := m.Store.CIJobs(ctx, 100)
 	if err != nil {
 		return nil, err
@@ -229,7 +352,7 @@ func (m *Manager) syncJobs(ctx context.Context, s Settings, gh *GitHub, listed [
 		byID[j.ID] = j
 	}
 	seen := map[int64]bool{}
-	apply := func(g Job) error {
+	apply := func(repo string, g Job) error {
 		if _, ours, _ := ParseLabels(g.Labels); !ours {
 			return nil
 		}
@@ -239,7 +362,7 @@ func (m *Manager) syncJobs(ctx context.Context, s Settings, gh *GitHub, listed [
 			if queued.IsZero() {
 				queued = time.Now().UTC()
 			}
-			j = model.CIJob{ID: g.ID, Repo: s.Repo, RunID: g.RunID, Name: g.Name, Workflow: g.WorkflowName,
+			j = model.CIJob{ID: g.ID, Repo: repo, RunID: g.RunID, Name: g.Name, Workflow: g.WorkflowName,
 				Branch: g.HeadBranch, URL: g.HTMLURL, Labels: g.Labels, QueuedAt: queued}
 		}
 		status := g.Status
@@ -260,10 +383,15 @@ func (m *Manager) syncJobs(ctx context.Context, s Settings, gh *GitHub, listed [
 		m.Hub.Broadcast("ci.updated", map[string]any{"job_id": j.ID})
 		return nil
 	}
-	for _, g := range listed {
-		seen[g.ID] = true
-		if err := apply(g); err != nil {
-			return nil, err
+	for _, p := range polls {
+		if p.err != nil {
+			continue
+		}
+		for _, g := range p.jobs {
+			seen[g.ID] = true
+			if err := apply(p.name, g); err != nil {
+				return nil, err
+			}
 		}
 	}
 	// A job that left the lists has finished, or its run was deleted.
@@ -271,24 +399,25 @@ func (m *Manager) syncJobs(ctx context.Context, s Settings, gh *GitHub, listed [
 		if j.Status == "completed" || seen[j.ID] {
 			continue
 		}
-		var g Job
-		var err error
 		// Jobs of a repository that was disconnected are dropped.
-		if j.Repo == s.Repo {
-			g, err = gh.Job(ctx, j.ID)
-		} else {
-			err = errGone
+		g, err := Job{}, errGone
+		if p := polls[repoID(j.Repo)]; p != nil {
+			if p.err != nil {
+				continue
+			}
+			if g, err = p.state.gh.Job(ctx, j.ID); err != nil && !errors.Is(err, errGone) {
+				p.err = err
+				continue
+			}
 		}
-		if errors.Is(err, errGone) {
+		if err != nil {
 			g = Job{ID: j.ID, Labels: j.Labels, Status: "completed", Conclusion: "cancelled"}
-		} else if err != nil {
-			return nil, err
 		}
-		if err := apply(g); err != nil {
+		if err := apply(j.Repo, g); err != nil {
 			return nil, err
 		}
 	}
-	return m.Store.CIJobs(ctx, 50)
+	return m.Store.CIJobs(ctx, 100)
 }
 
 // Nodes is every device that offers CI, with what is already running on it.
@@ -336,8 +465,8 @@ func sameHost(a, b string) bool {
 	return a != "" && short(a) == short(b)
 }
 
-func (m *Manager) schedule(ctx context.Context, s Settings, gh *GitHub, listed []Job) error {
-	jobs, err := m.syncJobs(ctx, s, gh, listed)
+func (m *Manager) schedule(ctx context.Context, s Settings, polls map[string]*poll) error {
+	jobs, err := m.syncJobs(ctx, polls)
 	if err != nil {
 		return err
 	}
@@ -352,12 +481,12 @@ func (m *Manager) schedule(ctx context.Context, s Settings, gh *GitHub, listed [
 		return err
 	}
 
-	// Demand: queued jobs by label set. Supply: runners not yet claimed.
+	// Demand: queued jobs by repository and label set. Supply: runners not yet claimed.
 	supply := map[string]int{}
 	demand := map[string]int{}
 	for _, j := range jobs {
 		if j.Status == "queued" {
-			demand[labelKey(j.Labels)]++
+			demand[queueKey(j.Repo, j.Labels)]++
 		}
 	}
 	for _, r := range runners {
@@ -366,13 +495,23 @@ func (m *Manager) schedule(ctx context.Context, s Settings, gh *GitHub, listed [
 		}
 		job, claimed := claimedBy[r.Name]
 		age := time.Since(r.CreatedAt)
-		key := labelKey(r.Labels)
+		key := queueKey(r.Repo, r.Labels)
 		req, _, _ := ParseLabels(r.Labels)
+		var gh *GitHub // nil once the repository is disconnected
+		p := polls[repoID(r.Repo)]
+		if p != nil {
+			gh = p.state.gh
+		}
 		switch {
 		case claimed && job.Status == "completed" && time.Since(job.UpdatedAt) > m.Grace:
 			m.stop(ctx, gh, r, "done", "")
 		case age > time.Duration(req.Size.Minutes)*time.Minute:
 			m.stop(ctx, gh, r, "failed", fmt.Sprintf("stopped after %d minutes", req.Size.Minutes))
+		case !claimed && p != nil && errors.Is(p.err, ErrPublic):
+			// It would take the next job, which could be a stranger's.
+			m.stop(ctx, gh, r, "failed", ErrPublic.Error())
+		case p != nil && p.err != nil:
+			// Whether it has a job is unknown now, so only the limit applies.
 		case !m.Hub.IsAgentConnected(r.DeviceID):
 			// A claimed job keeps running through a network blip. GitHub fails
 			// it if the runner stays away.
@@ -398,10 +537,11 @@ func (m *Manager) schedule(ctx context.Context, s Settings, gh *GitHub, listed [
 		}
 	}
 	for _, j := range jobs {
-		if j.Status != "queued" {
+		p := polls[repoID(j.Repo)]
+		if j.Status != "queued" || p == nil || p.err != nil {
 			continue
 		}
-		key := labelKey(j.Labels)
+		key := queueKey(j.Repo, j.Labels)
 		if supply[key] > 0 {
 			supply[key]--
 			m.note(ctx, j, "runner starting")
@@ -419,7 +559,7 @@ func (m *Manager) schedule(ctx context.Context, s Settings, gh *GitHub, listed [
 		d := Pick(req, nodes)
 		switch {
 		case d.Run != nil:
-			if err := m.start(ctx, s, gh, *d.Run, req, j); err != nil {
+			if err := m.start(ctx, p.state.gh, *d.Run, req, j); err != nil {
 				m.note(ctx, j, err.Error())
 				continue
 			}
@@ -433,6 +573,11 @@ func (m *Manager) schedule(ctx context.Context, s Settings, gh *GitHub, listed [
 			m.note(ctx, j, d.Reason)
 		}
 	}
+	// A public repository's jobs never start, so no device stays awake for them.
+	jobs = slices.DeleteFunc(jobs, func(j model.CIJob) bool {
+		p := polls[repoID(j.Repo)]
+		return p != nil && errors.Is(p.err, ErrPublic)
+	})
 	m.suspend(ctx, s, jobs, nodes, cfg)
 	return nil
 }
@@ -475,7 +620,7 @@ func (m *Manager) gone(ctx context.Context, r model.CIRunner) bool {
 func recentFailures(runners []model.CIRunner, key string) string {
 	n, msg := 0, ""
 	for _, r := range runners { // newest first
-		if r.Active() || labelKey(r.Labels) != key {
+		if r.Active() || queueKey(r.Repo, r.Labels) != key {
 			continue
 		}
 		if r.Status != "failed" || r.FinishedAt == nil || time.Since(*r.FinishedAt) > 10*time.Minute {
@@ -491,7 +636,7 @@ func recentFailures(runners []model.CIRunner, key string) string {
 	return msg
 }
 
-func (m *Manager) start(ctx context.Context, s Settings, gh *GitHub, n Node, req Request, j model.CIJob) error {
+func (m *Manager) start(ctx context.Context, gh *GitHub, n Node, req Request, j model.CIJob) error {
 	b := make([]byte, 6)
 	if _, err := rand.Read(b); err != nil {
 		return err
@@ -501,7 +646,7 @@ func (m *Manager) start(ctx context.Context, s Settings, gh *GitHub, n Node, req
 	if err != nil {
 		return fmt.Errorf("could not register a runner: %w", err)
 	}
-	r := model.CIRunner{Name: name, DeviceID: n.DeviceID, GitHubID: id, Repo: s.Repo, Labels: j.Labels,
+	r := model.CIRunner{Name: name, DeviceID: n.DeviceID, GitHubID: id, Repo: j.Repo, Labels: j.Labels,
 		CPUs: req.Size.CPUs, MemoryMB: req.Size.MemoryMB, Status: "starting", CreatedAt: time.Now().UTC()}
 	if err := m.Store.CreateCIRunner(ctx, r); err != nil {
 		_ = gh.DeleteRunner(ctx, id)
@@ -518,7 +663,7 @@ func (m *Manager) start(ctx context.Context, s Settings, gh *GitHub, n Node, req
 	}
 	m.Audit.Record(ctx, audit.Entry{ActorType: "system", DeviceID: &n.DeviceID, Action: "ci.runner.started",
 		ResourceType: "ci_runner", ResourceID: name, Outcome: "success",
-		Details: map[string]any{"repo": s.Repo, "job": j.Name, "labels": j.Labels, "branch": j.Branch}})
+		Details: map[string]any{"repo": j.Repo, "job": j.Name, "labels": j.Labels, "branch": j.Branch}})
 	m.Hub.Broadcast("ci.updated", map[string]any{"runner": name})
 	return nil
 }
@@ -551,8 +696,8 @@ func (m *Manager) Cancel(ctx context.Context, name, by string) error {
 	}
 	s := m.Settings()
 	var gh *GitHub
-	if s.Repo == r.Repo && s.Token != "" {
-		gh = m.client(s)
+	if s.has(r.Repo) && s.Token != "" {
+		gh = m.repo(s, r.Repo).gh
 	}
 	m.stop(ctx, gh, r, "failed", "stopped by "+by)
 	return nil

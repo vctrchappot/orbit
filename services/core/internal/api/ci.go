@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"os"
-	"strings"
 
 	"github.com/vctr/compute-hub/services/core/internal/audit"
 	"github.com/vctr/compute-hub/services/core/internal/ci"
@@ -60,13 +59,17 @@ func (s *Server) handleCIOverview(w http.ResponseWriter, r *http.Request) {
 		rows = append(rows, ciNodeRow{n.DeviceID, n.Name, n.Online, n.Primary, n.Enabled, n.CI, n.Jobs})
 	}
 	set := s.ci.Settings()
-	lastErr, polled := s.ci.State()
-	out := map[string]any{
-		"settings": map[string]any{"repo": set.Repo, "has_token": set.Token != "", "enabled": set.Enabled, "suspend_minutes": set.SuspendMinutes},
-		"error":    lastErr, "jobs": jobs, "runners": runners, "nodes": rows, "sizes": ci.Sizes,
+	state := s.ci.State()
+	repoErrs := state.Repos
+	if repoErrs == nil {
+		repoErrs = map[string]string{}
 	}
-	if !polled.IsZero() {
-		out["polled_at"] = polled
+	out := map[string]any{
+		"settings": map[string]any{"repos": set.Repos, "has_token": set.Token != "", "enabled": set.Enabled, "suspend_minutes": set.SuspendMinutes},
+		"error":    state.Error, "repo_errors": repoErrs, "jobs": jobs, "runners": runners, "nodes": rows, "sizes": ci.Sizes,
+	}
+	if !state.Polled.IsZero() {
+		out["polled_at"] = state.Polled
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -88,34 +91,31 @@ func (s *Server) handleCISettings(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_body", "Invalid JSON payload")
 		return
 	}
-	// Whoever sets the repository decides which code runs on the devices.
+	// Whoever sets the repositories decides which code runs on the devices.
 	if !s.confirmPassword(w, r, req.Password) {
 		return
 	}
-	next := req.Settings
-	next.Repo, next.Token = strings.TrimSpace(next.Repo), strings.TrimSpace(next.Token)
+	next, err := s.ci.Complete(req.Settings)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_settings", err.Error())
+		return
+	}
 	if next.Enabled {
-		token := next.Token
-		if old := s.ci.Settings(); token == "" && old.Repo == next.Repo {
-			token = old.Token
-		}
-		private, err := (&ci.GitHub{API: s.cfg.GitHubAPI, Repo: next.Repo, Token: token}).Private(r.Context())
-		if err != nil {
-			writeError(w, http.StatusBadGateway, "check_failed", "Could not read the repository: "+err.Error())
+		err := s.ci.CheckRepos(r.Context(), next)
+		if errors.Is(err, ci.ErrPublic) {
+			writeError(w, http.StatusUnprocessableEntity, "public_repository", "Only private repositories may use your devices as runners. "+err.Error())
 			return
 		}
-		// Anyone could open a pull request against a public repository and run
-		// code on the user's machines.
-		if !private {
-			writeError(w, http.StatusUnprocessableEntity, "public_repository", "Only private repositories may use your devices as runners")
+		if err != nil {
+			writeError(w, http.StatusBadGateway, "check_failed", "Could not read every repository. "+err.Error())
 			return
 		}
 	}
 	if err := s.ci.SaveSettings(next); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_settings", err.Error())
+		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to save the settings")
 		return
 	}
-	s.auditCI(r, "ci.settings", next.Repo, "success", map[string]any{"enabled": next.Enabled, "suspend_minutes": next.SuspendMinutes})
+	s.auditCI(r, "ci.settings", "", "success", map[string]any{"repos": next.Repos, "enabled": next.Enabled, "suspend_minutes": next.SuspendMinutes})
 	s.hub.Broadcast("ci.updated", map[string]any{})
 	w.WriteHeader(http.StatusNoContent)
 }
