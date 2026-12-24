@@ -15,7 +15,7 @@ import {
   type ServiceInfo,
   type Watch,
 } from "@compute-hub/api-client";
-import { Badge, Button, Card, cn } from "@compute-hub/ui";
+import { Badge, Button, cn } from "@compute-hub/ui";
 import { api } from "@/lib/api";
 import { useApp } from "@/components/app-provider";
 import { ConfirmModal } from "@/components/modal";
@@ -185,9 +185,9 @@ function ContainerRow({ device, c, actions, controllable }: { device: Device; c:
         className={cn("h-1.5 w-1.5 shrink-0 rounded-full", running ? "bg-success" : c.state === "restarting" ? "bg-warning" : "bg-subtle-foreground/50")}
       />
       <div className="min-w-0 flex-1">
-        <p className="line-clamp-2 font-medium break-words text-foreground" title={c.name}>{c.name}</p>
+        <p className="line-clamp-2 text-sm font-medium break-words text-foreground" title={c.name}>{c.name}</p>
         <p className="truncate text-xs text-muted-foreground">
-          <span className="font-mono">{c.image}</span> · {c.status}
+          <span className="font-mono">{c.image}</span>, {c.status}
         </p>
       </div>
       {controllable && <KeepRunning actions={actions} service="docker" target={c.id} name={c.name} />}
@@ -318,11 +318,11 @@ function AppRow({ device, a, actions, controllable }: { device: Device; a: AppSt
     <li className="flex items-center gap-3 py-2 text-xs">
       <span aria-hidden className={cn("h-1.5 w-1.5 shrink-0 rounded-full", running ? "bg-success" : "bg-subtle-foreground/50")} />
       <div className="min-w-0 flex-1">
-        <p className="line-clamp-2 font-medium break-words text-foreground" title={a.name}>{a.name}</p>
+        <p className="line-clamp-2 text-sm font-medium break-words text-foreground" title={a.name}>{a.name}</p>
         <p className="text-xs text-muted-foreground">
           {SERVICE_STATUS[a.state]?.label ?? a.state}
-          {a.port ? ` · port ${a.port}` : ""}
-          {a.kind === "unit" ? " · system service" : ""}
+          {a.port ? `, port ${a.port}` : ""}
+          {a.kind === "unit" ? ", system service" : ""}
         </p>
       </div>
       {controllable && (
@@ -340,7 +340,7 @@ function AppRow({ device, a, actions, controllable }: { device: Device; a: AppSt
 }
 
 /** One service adapter's latest report, with the controls the agent allows. */
-export function ServiceCard({ device, service, actions }: { device: Device; service: ServiceInfo; actions: Actions }) {
+export function ServiceItem({ device, service, actions }: { device: Device; service: ServiceInfo; actions: Actions }) {
   const meta = serviceMeta(service.id);
   const Icon = meta.icon;
   const status = SERVICE_STATUS[service.status] ?? SERVICE_STATUS.unknown;
@@ -355,7 +355,6 @@ export function ServiceCard({ device, service, actions }: { device: Device; serv
   const visibleContainers = showAll ? containers : containers.slice(0, 5);
 
   const showNote = Boolean(service.control_note) && !controls.some((c) => c !== "unload_model");
-  const hasFooter = service.id === "ollama" || Boolean(service.endpoint) || showNote || (stale && Boolean(service.checked_at));
 
   const lifecycle = (op: "start" | "stop" | "restart") => {
     const type = `service_${op}` as ServiceActionType;
@@ -375,36 +374,67 @@ export function ServiceCard({ device, service, actions }: { device: Device; serv
     });
   };
 
+  const lifecycleButton = (op: "start" | "stop" | "restart", icon: React.ReactNode) => (
+    <ControlButton
+      icon={icon}
+      label={`${op[0].toUpperCase()}${op.slice(1)} ${meta.label}`}
+      danger={op === "stop"}
+      pending={actions.isPending(`${service.id}:${op}`)}
+      blocked={blocked}
+      onClick={() => lifecycle(op)}
+    />
+  );
+  const detail = service.detail || meta.blurb;
+  const running = service.status === "running";
+  const items = "border-t border-border pl-7 divide-y divide-border";
+
   return (
-    <Card className={cn("flex flex-col", stale && "opacity-80")}>
-      <div className="flex items-start gap-3 p-4 pb-3">
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border bg-muted/60 text-muted-foreground">
-          <Icon className="h-4 w-4" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <h3 className="text-sm font-semibold text-foreground">{meta.label}</h3>
-            {service.version && <span className="font-mono text-xs text-muted-foreground">{service.version}</span>}
-          </div>
-          <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{service.detail || meta.blurb}</p>
+    <li className={cn("border-b border-border", stale && "opacity-80")}>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3">
+        <Icon aria-hidden="true" className="h-4 w-4 shrink-0 self-start text-muted-foreground mt-0.5 -mr-1" />
+        <div className="min-w-0 flex-1 basis-40">
+          <h3 className="text-sm font-medium text-foreground">
+            {meta.label}
+            {service.version && <span className="ml-2 font-mono text-xs font-normal text-muted-foreground">{service.version}</span>}
+          </h3>
+          <p className="text-sm break-words text-muted-foreground">
+            {detail}
+            {service.endpoint && !detail.includes(service.endpoint) && <span className="ml-2 font-mono text-xs">{service.endpoint}</span>}
+          </p>
+          {showNote && <p className="text-sm text-subtle-foreground">{service.control_note}</p>}
+          {stale && service.checked_at && (
+            <p className="text-sm text-subtle-foreground" title={absoluteTime(service.checked_at)}>
+              Last reported {formatRelativeTime(service.checked_at)}
+            </p>
+          )}
         </div>
-        <Badge tone={status.tone} className="shrink-0">
-          {status.label}
-        </Badge>
+        {service.id === "ollama" && controls.length > 0 && (
+          <div className="flex shrink-0 items-center gap-2">
+            {controls.includes("start") && <KeepRunning actions={actions} service="ollama" target="" name="Ollama" />}
+            {controls.includes("start") && !running && lifecycleButton("start", <CirclePlay className="h-3.5 w-3.5" />)}
+            {controls.includes("restart") && running && lifecycleButton("restart", <RotateCw className="h-3.5 w-3.5" />)}
+            {controls.includes("stop") && running && lifecycleButton("stop", <CircleStop className="h-3.5 w-3.5" />)}
+          </div>
+        )}
+        {service.id !== "app" && <Badge tone={status.tone}>{status.label}</Badge>}
       </div>
 
-      {service.id === "ollama" && service.status === "running" && (service.models?.length ?? 0) > 0 && (
-        <ul className="mx-4 mb-3 divide-y divide-border rounded-lg border border-border px-3">
+      {service.id === "ollama" && running && (service.models?.length ?? 0) > 0 && (
+        <ul className={items}>
           {service.models!.map((m) => {
             const key = `ollama:unload:${m.name}`;
             return (
-              <li key={m.name} className="flex items-center gap-3 py-2 text-xs">
+              <li key={m.name} className="flex items-center gap-3 py-2">
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-mono text-xs text-foreground">{m.name}</p>
                   <p className="text-xs text-muted-foreground">
-                    {m.size_bytes ? formatBytes(m.size_bytes) : "—"}
-                    {m.vram_bytes ? ` · ${formatBytes(m.vram_bytes)} in GPU memory` : ""}
-                    {m.expires_at && !m.expires_at.startsWith("0001") ? ` · unloads ${formatRelativeTime(m.expires_at)}` : ""}
+                    {[
+                      m.size_bytes ? formatBytes(m.size_bytes) : "",
+                      m.vram_bytes ? `${formatBytes(m.vram_bytes)} in GPU memory` : "",
+                      m.expires_at && !m.expires_at.startsWith("0001") ? `unloads ${formatRelativeTime(m.expires_at)}` : "",
+                    ]
+                      .filter(Boolean)
+                      .join(", ")}
                   </p>
                 </div>
                 {controls.includes("unload_model") && (
@@ -434,107 +464,45 @@ export function ServiceCard({ device, service, actions }: { device: Device; serv
       )}
 
       {service.id === "app" && (
-        <ul className={cn("mx-4 divide-y divide-border rounded-lg border border-border px-3", hasFooter ? "mb-3" : "mb-4")}>
+        <ul className={items}>
           {(service.apps ?? []).map((a) => (
             <AppRow key={a.id} device={device} a={a} actions={actions} controllable={controls.length > 0} />
           ))}
         </ul>
       )}
 
-      {service.id === "docker" && service.status === "running" && (
-        <div className="mx-4 mb-3">
-          {containers.length === 0 ? (
-            <p className="rounded-lg border border-dashed border-border px-3 py-3 text-center text-xs text-muted-foreground">No containers</p>
-          ) : (
-            <>
-              <ul className="divide-y divide-border rounded-lg border border-border px-3">
-                {visibleContainers.map((c) => (
-                  <ContainerRow key={c.id} device={device} c={c} actions={actions} controllable={controls.length > 0} />
-                ))}
-              </ul>
-              {containers.length > 5 && (
-                <button
-                  type="button"
-                  onClick={() => setShowAll((v) => !v)}
-                  className="mt-1.5 text-xs font-medium text-accent hover:underline"
-                >
-                  {showAll ? "Show fewer" : `Show all ${containers.length} containers`}
-                </button>
-              )}
-            </>
+      {service.id === "docker" && running && containers.length > 0 && (
+        <>
+          <ul className={items}>
+            {visibleContainers.map((c) => (
+              <ContainerRow key={c.id} device={device} c={c} actions={actions} controllable={controls.length > 0} />
+            ))}
+          </ul>
+          {containers.length > 5 && (
+            <button type="button" onClick={() => setShowAll((v) => !v)} className="mb-3 ml-7 text-sm font-medium text-accent hover:underline">
+              {showAll ? "Show fewer" : `Show all ${containers.length} containers`}
+            </button>
           )}
-        </div>
+        </>
       )}
-
-      {hasFooter && <div className="mt-auto flex min-h-11 flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-2">
-        <p className="min-w-0 flex-1 text-xs leading-snug text-subtle-foreground">
-          {stale && service.checked_at ? (
-            <span title={absoluteTime(service.checked_at)}>Last reported {formatRelativeTime(service.checked_at)} · </span>
-          ) : null}
-          {service.endpoint && <span className="font-mono">{service.endpoint}</span>}
-          {showNote && <span className="mt-0.5 block">{service.control_note}</span>}
-        </p>
-        {service.id === "ollama" && (
-          <div className="flex shrink-0 items-center gap-1">
-            {controls.includes("start") && <KeepRunning actions={actions} service="ollama" target="" name="Ollama" />}
-            {controls.includes("start") && service.status !== "running" && (
-              <ControlButton
-                icon={<CirclePlay className="h-3.5 w-3.5" />}
-                label="Start Ollama"
-                pending={actions.isPending("ollama:start")}
-                blocked={blocked}
-                onClick={() => lifecycle("start")}
-              />
-            )}
-            {controls.includes("restart") && service.status === "running" && (
-              <ControlButton
-                icon={<RotateCw className="h-3.5 w-3.5" />}
-                label="Restart Ollama"
-                pending={actions.isPending("ollama:restart")}
-                blocked={blocked}
-                onClick={() => lifecycle("restart")}
-              />
-            )}
-            {controls.includes("stop") && service.status === "running" && (
-              <ControlButton
-                icon={<CircleStop className="h-3.5 w-3.5" />}
-                label="Stop Ollama"
-                danger
-                pending={actions.isPending("ollama:stop")}
-                blocked={blocked}
-                onClick={() => lifecycle("stop")}
-              />
-            )}
-          </div>
-        )}
-      </div>}
-    </Card>
+    </li>
   );
 }
 
-/** Grid of a device's installed services plus a line naming what wasn't found. */
-export function DeviceServices({ device, columns = 2 }: { device: Device; columns?: 1 | 2 | 3 }) {
+/** A device's installed services plus a line naming what wasn't found. */
+export function DeviceServices({ device }: { device: Device }) {
   const actions = useServiceActions(device);
   const services = device.services ?? [];
-  const installed = installedServices(device);
   const missing = services.filter((s) => s.status === "not_installed").map((s) => serviceMeta(s.id).label);
   return (
-    <div className="space-y-3">
-      {installed.length > 0 && (
-        <div
-          className={cn(
-            "grid grid-cols-1 gap-3",
-            columns >= 2 && "md:grid-cols-2",
-            columns === 3 && "xl:grid-cols-3"
-          )}
-        >
-          {installed.map((s) => (
-            <ServiceCard key={s.id} device={device} service={s} actions={actions} />
-          ))}
-        </div>
-      )}
-      {missing.length > 0 && <p className="px-1 text-xs text-subtle-foreground">Not detected: {missing.join(", ")}</p>}
+    <>
+      <ul>
+        {installedServices(device).map((s) => (
+          <ServiceItem key={s.id} device={device} service={s} actions={actions} />
+        ))}
+      </ul>
+      {missing.length > 0 && <p className="pt-3 text-sm text-subtle-foreground">Not detected: {missing.join(", ")}</p>}
       {actions.modal}
-    </div>
+    </>
   );
 }

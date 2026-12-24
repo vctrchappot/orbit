@@ -1,19 +1,15 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import Link from "next/link";
 import { Loader2, Power } from "lucide-react";
-import { formatBytes, formatRelativeTime, formatUptime, type Device, type WakeRequest } from "@compute-hub/api-client";
-import { Badge, Button, Card, Meter, StatusBadge, cn } from "@compute-hub/ui";
+import { type Device, type WakeRequest } from "@compute-hub/api-client";
+import { Button, cn } from "@compute-hub/ui";
 import { useApp } from "@/components/app-provider";
-import { primaryGpu } from "@/lib/services";
 import {
   WAKE_BLOCKER_TEXT,
   deviceIcon,
   formatElapsed,
-  memPercent,
   pendingWake,
-  platformLine,
   wakeBlocker,
 } from "@/lib/device";
 
@@ -125,93 +121,5 @@ export function WakeProgress({ device, wake }: { device: Device; wake: WakeReque
         </p>
       </div>
     </div>
-  );
-}
-
-export function DeviceCard({ device: d }: { device: Device }) {
-  const m = d.metrics;
-  const online = d.status === "online";
-  const memPct = memPercent(d);
-  const gpu = primaryGpu(d);
-  const compact = gpu?.utilization_percent != null;
-  return (
-    <Card className="group relative flex min-w-0 flex-col transition-colors hover:border-border-strong">
-      <div className="flex items-start gap-3 p-4 pb-3">
-        <DeviceGlyph device={d} />
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            <Link
-              href={`/devices/${d.id}`}
-              className="truncate text-sm font-semibold tracking-tight text-foreground after:absolute after:inset-0 after:rounded-xl after:content-[''] focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-ring"
-            >
-              {d.name}
-            </Link>
-          </div>
-          <p className="mt-0.5 truncate text-xs text-muted-foreground">
-            {[d.cpu_model, d.gpu_model].filter(Boolean).join(" · ") || platformLine(d)}
-          </p>
-        </div>
-        <StatusBadge status={d.status} />
-      </div>
-
-      {online && m ? (
-        <div className={cn("grid gap-x-4 gap-y-3 px-4 pb-4", gpu?.utilization_percent != null ? "grid-cols-3" : "grid-cols-2")}>
-          <div className="space-y-1.5">
-            <div className="flex items-baseline justify-between text-xs">
-              <span className="text-muted-foreground">CPU</span>
-              <span className="font-medium tabular-nums text-foreground">
-                {m.cpu_usage_percent != null ? `${m.cpu_usage_percent.toFixed(0)}%` : "—"}
-              </span>
-            </div>
-            <Meter percent={m.cpu_usage_percent} label="CPU usage" />
-          </div>
-          <div className="space-y-1.5">
-            <div className="flex items-baseline justify-between text-xs">
-              <span className="text-muted-foreground">Memory</span>
-              <span className="font-medium tabular-nums text-foreground">
-                {m.memory_used_bytes && m.memory_total_bytes
-                  ? compact && memPct != null
-                    ? `${memPct.toFixed(0)}%`
-                    : `${formatBytes(m.memory_used_bytes)} / ${formatBytes(m.memory_total_bytes)}`
-                  : "—"}
-              </span>
-            </div>
-            <Meter percent={memPct} label="Memory usage" />
-          </div>
-          {gpu?.utilization_percent != null && (
-            <div className="space-y-1.5">
-              <div className="flex items-baseline justify-between text-xs">
-                <span className="text-muted-foreground">GPU</span>
-                <span className="font-medium tabular-nums text-foreground">{gpu.utilization_percent.toFixed(0)}%</span>
-              </div>
-              <Meter percent={gpu.utilization_percent} label="GPU usage" />
-            </div>
-          )}
-        </div>
-      ) : (
-        <div className="mx-4 mb-4 flex items-center justify-between gap-2 rounded-lg border border-dashed border-border px-3 py-2.5 text-xs text-muted-foreground">
-          <span className="flex min-w-0 items-center gap-2 truncate">
-            {d.is_demo && <Badge tone="demo">Demo</Badge>}
-            {d.is_demo
-              ? "Sample record · no live data"
-              : !d.agent_enrolled
-                ? "No agent enrolled yet"
-                : `Offline · last seen ${formatRelativeTime(d.last_seen_at)}`}
-          </span>
-          {d.memory_bytes ? <span className="shrink-0 tabular-nums">{formatBytes(d.memory_bytes)} RAM</span> : null}
-        </div>
-      )}
-
-      <div className="mt-auto flex min-h-11 items-center justify-between gap-2 border-t border-border px-4 py-2 text-xs text-muted-foreground">
-        <span className="truncate tabular-nums">
-          {online
-            ? `Up ${formatUptime(m?.uptime_seconds)}${m?.battery_percent != null ? ` · ${Math.round(m.battery_percent)}% battery` : ""}`
-            : platformLine(d)}
-        </span>
-        <span className="relative z-10">
-          <WakeButton device={d} size="xs" variant="outline" hideWhenBlocked />
-        </span>
-      </div>
-    </Card>
   );
 }

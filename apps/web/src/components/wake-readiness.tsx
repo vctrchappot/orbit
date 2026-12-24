@@ -2,14 +2,14 @@
 
 import { useEffect, useState } from "react";
 import { CircleAlert, CircleCheck, CircleX } from "lucide-react";
-import { Card, CardHeader } from "@compute-hub/ui";
+import { Section } from "@compute-hub/ui";
 import type { Device, WakeCheck } from "@compute-hub/api-client";
 import { api } from "@/lib/api";
 
 const ICONS = {
-  ok: <CircleCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-success" aria-label="OK" />,
-  warn: <CircleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning" aria-label="Check" />,
-  fail: <CircleX className="mt-0.5 h-3.5 w-3.5 shrink-0 text-danger" aria-label="Problem" />,
+  ok: <CircleCheck className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-label="OK" />,
+  warn: <CircleAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-label="Check" />,
+  fail: <CircleX className="mt-0.5 h-4 w-4 shrink-0 text-danger" aria-label="Problem" />,
 };
 
 /** What Orbit can observe about waking this device, worst findings first. */
@@ -31,9 +31,8 @@ export function WakeReadiness({ device }: { device: Device }) {
   const rank = { fail: 0, warn: 1, ok: 2 };
 
   return (
-    <Card>
-      <CardHeader title="Wake readiness" />
-      <ul className="divide-y divide-border px-4 py-1 sm:px-5">
+    <Section title="Can it be woken?" description={device.wol_note || undefined}>
+      <ul className="divide-y divide-border">
         {[...checks]
           .sort((a, b) => rank[a.status] - rank[b.status])
           .map((c) => (
@@ -41,11 +40,11 @@ export function WakeReadiness({ device }: { device: Device }) {
               {ICONS[c.status]}
               <div className="min-w-0 space-y-0.5">
                 <p className="text-sm text-foreground">{c.title}</p>
-                {c.detail && <p className="text-xs break-words text-muted-foreground">{c.detail}</p>}
+                {c.detail && <p className="text-sm break-words text-muted-foreground">{c.detail}</p>}
               </div>
             </li>
           ))}
       </ul>
-    </Card>
+    </Section>
   );
 }

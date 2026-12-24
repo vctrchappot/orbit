@@ -112,3 +112,13 @@ export function lanAddress(d: Device): string {
 export function tailnetAddress(d: Device): string {
   return d.tailscale_ip || d.detected_tailscale_ip || "";
 }
+
+/** Name, middle and value or action: every device and load row shares these columns. */
+export const ROW_COLUMNS = "md:grid md:grid-cols-[13rem_minmax(0,1fr)_7.5rem] md:items-center md:gap-x-6";
+
+export type DeviceSection = "overview" | "services" | "files" | "remote" | "activity" | "settings";
+
+/** Address of a device's tab. "terminal" opens the Remote tab and asks for the password. */
+export function deviceHref(id: string, section?: DeviceSection | "terminal"): string {
+  return `/devices/${id}${section && section !== "overview" ? `#${section}` : ""}`;
+}

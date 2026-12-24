@@ -2,12 +2,12 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { CornerDownLeft, KeyRound, Monitor, Moon, Power, Search, Sun } from "lucide-react";
+import { CornerDownLeft, FolderOpen, KeyRound, Monitor, Moon, Power, Search, SquareTerminal, Sun } from "lucide-react";
 import { Kbd, StatusDot, cn, statusLabel } from "@compute-hub/ui";
 import { useApp } from "@/components/app-provider";
 import { useDialogBehavior } from "@/components/modal";
 import { ALL_NAV_ITEMS } from "@/components/nav";
-import { wakeBlocker } from "@/lib/device";
+import { deviceHref, wakeBlocker } from "@/lib/device";
 
 interface PaletteItem {
   id: string;
@@ -57,7 +57,10 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   const items = useMemo<PaletteItem[]>(() => {
     const go = (href: string) => () => {
       onClose();
-      router.push(href);
+      const [path, hash] = href.split("#");
+      // Already on this page: only the tab changes, which the page reads from the hash.
+      if (hash && path === window.location.pathname) window.location.hash = hash;
+      else router.push(href);
     };
     const deviceItems: PaletteItem[] = devices.map((d) => ({
       id: `dev-${d.id}`,
@@ -84,13 +87,37 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
             },
           }))
       : [];
+    const online = devices.filter((d) => d.status === "online" && !d.is_demo);
+    const deviceActions: PaletteItem[] = [
+      ...online
+        .filter((d) => user?.role === "admin" && d.capabilities.terminal)
+        .map((d) => ({
+          id: `term-${d.id}`,
+          label: `Open terminal on ${d.name}`,
+          group: "Actions" as const,
+          keywords: "shell ssh console remote",
+          icon: <SquareTerminal className="h-4 w-4" />,
+          run: go(deviceHref(d.id, "terminal")),
+        })),
+      ...online
+        .filter((d) => canOperate && (d.capabilities.file_roots?.length ?? 0) > 0)
+        .map((d) => ({
+          id: `files-${d.id}`,
+          label: `Browse files on ${d.name}`,
+          group: "Actions" as const,
+          keywords: "folder download upload",
+          icon: <FolderOpen className="h-4 w-4" />,
+          run: go(deviceHref(d.id, "files")),
+        })),
+    ];
     const actionItems: PaletteItem[] = [
+      ...deviceActions,
       ...wakeItems,
       ...(user?.role === "admin"
         ? [
             {
               id: "act-enroll",
-              label: "Enroll a device",
+              label: "Add a device",
               group: "Actions" as const,
               keywords: "agent token add new",
               icon: <KeyRound className="h-4 w-4" />,
@@ -201,7 +228,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={onKeyDown}
-            placeholder="Search devices, actions, pages…"
+            placeholder="Search or run"
             className="h-12 w-full bg-transparent text-[16px] text-foreground outline-none placeholder:text-subtle-foreground sm:text-base"
             autoComplete="off"
             spellCheck={false}

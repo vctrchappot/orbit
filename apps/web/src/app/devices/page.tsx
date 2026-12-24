@@ -2,41 +2,121 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { ChevronRight, KeyRound, Laptop, LayoutGrid, List, Plus, Search, X } from "lucide-react";
-import { formatBytes, formatRelativeTime } from "@compute-hub/api-client";
-import { Badge, Button, Card, EmptyState, Input, Meter, SectionHeader, SegmentedControl, StatusBadge } from "@compute-hub/ui";
+import { Activity, ChevronDown, KeyRound, Laptop, Plus, Search, X } from "lucide-react";
+import { ApiError, type Device, type DeviceProbe } from "@compute-hub/api-client";
+import { Button, CopyButton, EmptyState, Input, Meter, SectionHeader, SegmentedControl, buttonVariants, cn } from "@compute-hub/ui";
+import { api } from "@/lib/api";
 import { useApp } from "@/components/app-provider";
 import { DeviceFormModal, EnrollDeviceModal } from "@/components/device-modals";
 import { AgentUpdatesBanner } from "@/components/agent-updates";
-import { DeviceCard, DeviceGlyph, WakeButton } from "@/components/device-ui";
-import { WOL_META, lanAddress, memPercent, platformLine, sortDevices, tailnetAddress } from "@/lib/device";
+import { MENU_ITEM, Menu } from "@/components/menu";
+import { WakeButton } from "@/components/device-ui";
+import { deviceHref, lanAddress, memPercent, osLabel, sortDevices, tailnetAddress } from "@/lib/device";
+import { doingNow } from "@/lib/now";
 
 type Filter = "all" | "online" | "offline" | "enrolled" | "demo";
-type View = "cards" | "list";
 
-const VIEW_KEY = "orbit-devices-view";
+function Load({ label, percent }: { label: string; percent?: number | null }) {
+  return (
+    <div className="flex items-center gap-2 text-sm">
+      <span className="w-14 text-muted-foreground">{label}</span>
+      <Meter percent={percent} label={label} className="flex-1" />
+      <span className="w-9 text-right text-foreground tabular-nums">{percent != null ? `${percent.toFixed(0)}%` : "—"}</span>
+    </div>
+  );
+}
+
+function Reach({ probe }: { probe: DeviceProbe }) {
+  const hit = probe.targets.find((t) => t.reachable);
+  return (
+    <span title={probe.summary} className={hit ? "text-foreground" : "text-warning"}>
+      {hit
+        ? `Answers${hit.latency_ms != null ? ` in ${hit.latency_ms.toFixed(1)} ms` : ""}`
+        : probe.targets.length === 0
+          ? "No address to check"
+          : "Does not answer"}
+    </span>
+  );
+}
+
+function DeviceRow({ device: d, probe }: { device: Device; probe?: DeviceProbe }) {
+  const online = d.status === "online";
+  const addresses = [tailnetAddress(d), lanAddress(d)].filter(Boolean);
+  return (
+    <li className="relative grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-3 border-b border-border py-3.5 transition-colors hover:bg-card md:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)_6rem] md:gap-x-8">
+      <div className="min-w-0">
+        <Link
+          href={deviceHref(d.id)}
+          title={d.name}
+          className={cn(
+            "block truncate text-base font-semibold after:absolute after:inset-0 after:content-[''] focus-visible:outline-none focus-visible:after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-ring",
+            online ? "text-foreground" : "text-muted-foreground"
+          )}
+        >
+          {d.name}
+        </Link>
+        <p className="flex items-center gap-2 text-sm text-foreground">
+          <span aria-hidden="true" className={cn("h-2 w-2 shrink-0 rounded-full", online ? "bg-success" : "bg-border-strong")} />
+          <span className="sr-only">{online ? "Online" : "Offline"}.</span>
+          <span className="truncate">{d.is_demo ? "Demo record" : doingNow(d)}</span>
+        </p>
+        <p className="truncate text-sm text-muted-foreground">{[osLabel(d.os), d.cpu_model].filter(Boolean).join(", ")}</p>
+      </div>
+      <div className={cn("space-y-1 max-md:order-last max-md:col-span-2", !online && "max-md:hidden")}>
+        {online && (
+          <>
+            <Load label="CPU" percent={d.metrics?.cpu_usage_percent} />
+            <Load label="Memory" percent={memPercent(d)} />
+          </>
+        )}
+      </div>
+      <div className="hidden min-w-0 text-sm text-muted-foreground md:block">
+        {addresses.map((a) => (
+          <p key={a} className="flex items-center gap-1 font-mono">
+            <span className="truncate">{a}</span>
+            <CopyButton value={a} label="Copy address" className="relative z-10" />
+          </p>
+        ))}
+        {addresses.length === 0 && <p>No address known</p>}
+        {probe ? <Reach probe={probe} /> : !online && !d.is_demo && d.wol_supported === "unsupported" && <p>Cannot be woken</p>}
+      </div>
+      <div className="relative z-10 justify-self-end">
+        {online ? (
+          <Link href={deviceHref(d.id)} className={buttonVariants({ variant: "secondary", className: "max-md:h-10" })}>
+            Open<span className="sr-only"> {d.name}</span>
+          </Link>
+        ) : (
+          <WakeButton device={d} variant="outline" hideWhenBlocked className="max-md:h-10" />
+        )}
+      </div>
+    </li>
+  );
+}
 
 export default function DevicesPage() {
-  const { devices, user } = useApp();
+  const { devices, user, toast } = useApp();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const [enrollOpen, setEnrollOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [label, setLabel] = useState("");
-  const [view, setView] = useState<View>("cards");
-
-  // Read after mount: the server render has no access to the browser's storage.
-  useEffect(() => {
-    if (window.localStorage.getItem(VIEW_KEY) === "list") setView("list");
-  }, []);
-
-  const chooseView = (next: View) => {
-    setView(next);
-    window.localStorage.setItem(VIEW_KEY, next);
-  };
+  const [probes, setProbes] = useState<Record<string, DeviceProbe>>({});
+  const [probing, setProbing] = useState(false);
 
   const canEdit = user?.role === "admin" || user?.role === "operator";
   const isAdmin = user?.role === "admin";
+
+  const probeAll = async () => {
+    setProbing(true);
+    try {
+      const res = await api.probeAllNetwork();
+      setProbes(Object.fromEntries(res.probes.map((p) => [p.device_id, p])));
+    } catch (err) {
+      toast(err instanceof ApiError ? err.message : "The check failed", "error");
+    } finally {
+      setProbing(false);
+    }
+  };
 
   // Deep link from the command palette: /devices?enroll=1
   useEffect(() => {
@@ -83,19 +163,35 @@ export default function DevicesPage() {
     <div className="space-y-6">
       <SectionHeader
         title="Devices"
-        description="Your managed computers, their agents, and Wake-on-LAN details."
         actions={
           <>
             {canEdit && (
-              <Button variant="outline" onClick={() => setAddOpen(true)}>
-                <Plus className="h-3.5 w-3.5" />
-                Register
-              </Button>
+              <Menu
+                trigger={
+                  <>
+                    {probing ? "Checking…" : "More"}
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  </>
+                }
+                triggerClassName={buttonVariants({ variant: "secondary" })}
+                className="max-sm:right-auto max-sm:left-0"
+              >
+                {devices.some((d) => !d.is_demo) && (
+                  <button type="button" className={MENU_ITEM} disabled={probing} onClick={() => void probeAll()}>
+                    <Activity />
+                    Check connections
+                  </button>
+                )}
+                <button type="button" className={MENU_ITEM} onClick={() => setAddOpen(true)}>
+                  <Plus />
+                  Add without agent
+                </button>
+              </Menu>
             )}
             {isAdmin && (
               <Button onClick={() => setEnrollOpen(true)}>
                 <KeyRound className="h-3.5 w-3.5" />
-                Enroll agent
+                Add device
               </Button>
             )}
           </>
@@ -126,18 +222,7 @@ export default function DevicesPage() {
             </button>
           )}
         </div>
-        <div className="flex items-center justify-between gap-2 md:justify-end">
-          <SegmentedControl label="Filter devices" value={filter} onChange={setFilter} options={filterOptions} className="min-w-0" />
-          <SegmentedControl
-            label="Layout"
-            value={view}
-            onChange={chooseView}
-            options={[
-              { value: "cards", label: <><LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" /><span className="sr-only">Cards</span></> },
-              { value: "list", label: <><List className="h-3.5 w-3.5" aria-hidden="true" /><span className="sr-only">List</span></> },
-            ]}
-          />
-        </div>
+        <SegmentedControl label="Filter devices" value={filter} onChange={setFilter} options={filterOptions} className="min-w-0" />
       </div>
 
       {labels.length > 0 && (
@@ -162,7 +247,7 @@ export default function DevicesPage() {
           title={devices.length === 0 ? "No devices yet" : "No matching devices"}
           description={
             devices.length === 0
-              ? "Enroll an agent to add a device with live status, or register one manually for Wake-on-LAN only."
+              ? "Add a device with its agent to see it live, or without one just to wake it."
               : "Try a different search or filter."
           }
           action={
@@ -179,148 +264,16 @@ export default function DevicesPage() {
                 Clear filters
               </Button>
             ) : isAdmin ? (
-              <Button onClick={() => setEnrollOpen(true)}>Enroll agent</Button>
+              <Button onClick={() => setEnrollOpen(true)}>Add device</Button>
             ) : undefined
           }
         />
-      ) : view === "cards" ? (
-        <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+      ) : (
+        <ul className="border-t border-border">
           {filtered.map((d) => (
-            <li key={d.id} className="flex min-w-0 [&>*]:flex-1">
-              <DeviceCard device={d} />
-            </li>
+            <DeviceRow key={d.id} device={d} probe={probes[d.id]} />
           ))}
         </ul>
-      ) : (
-        <>
-          {/* Phone & tablet: compact rows */}
-          <ul className="space-y-2 md:hidden">
-            {filtered.map((d) => (
-              <li key={d.id}>
-                <Card className="relative flex items-center gap-3 p-3.5 transition-colors active:bg-muted/50">
-                  <DeviceGlyph device={d} />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      <Link
-                        href={`/devices/${d.id}`}
-                        className="truncate text-sm font-medium text-foreground after:absolute after:inset-0 after:content-['']"
-                      >
-                        {d.name}
-                      </Link>
-                      {d.is_demo && <Badge tone="demo">Demo</Badge>}
-                    </div>
-                    <p className="truncate text-xs text-muted-foreground">
-                      {d.status === "online" && d.metrics?.cpu_usage_percent != null
-                        ? `CPU ${d.metrics.cpu_usage_percent.toFixed(0)}% · ${platformLine(d)}`
-                        : platformLine(d)}
-                    </p>
-                    <div className="mt-2 flex items-center gap-2">
-                      <StatusBadge status={d.status} />
-                      {d.status !== "online" && d.last_seen_at && (
-                        <span className="text-xs text-subtle-foreground">{formatRelativeTime(d.last_seen_at)}</span>
-                      )}
-                    </div>
-                  </div>
-                  <div className="relative z-10 flex items-center gap-1">
-                    <WakeButton device={d} size="xs" variant="outline" hideWhenBlocked />
-                    <ChevronRight className="h-4 w-4 text-subtle-foreground" />
-                  </div>
-                </Card>
-              </li>
-            ))}
-          </ul>
-
-          {/* Desktop: dense table */}
-          <Card className="hidden overflow-hidden md:block">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-border bg-muted/50 text-xs tracking-wider text-muted-foreground uppercase">
-                <tr>
-                  <th scope="col" className="px-4 py-2.5 font-medium">Device</th>
-                  <th scope="col" className="px-4 py-2.5 font-medium">Status</th>
-                  <th scope="col" className="hidden px-4 py-2.5 font-medium lg:table-cell">Load</th>
-                  <th scope="col" className="hidden px-4 py-2.5 font-medium lg:table-cell">Network</th>
-                  <th scope="col" className="px-4 py-2.5 font-medium">Wake</th>
-                  <th scope="col" className="px-4 py-2.5 text-right font-medium">
-                    <span className="sr-only">Actions</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {filtered.map((d) => {
-                  const m = d.metrics;
-                  const online = d.status === "online";
-                  const wol = WOL_META[d.wol_supported];
-                  return (
-                    <tr key={d.id} className="group relative transition-colors hover:bg-muted/40">
-                      <td className="px-4 py-3">
-                        <div className="flex items-center gap-3">
-                          <DeviceGlyph device={d} size="sm" />
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-1.5">
-                              <Link
-                                href={`/devices/${d.id}`}
-                                className="truncate font-medium text-foreground after:absolute after:inset-0 after:content-[''] focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset"
-                              >
-                                {d.name}
-                              </Link>
-                              {d.is_demo && <Badge tone="demo">Demo</Badge>}
-                            </div>
-                            <p className="max-w-[28ch] truncate text-xs text-muted-foreground">
-                              {platformLine(d)}
-                              {d.cpu_model ? ` · ${d.cpu_model}` : ""}
-                            </p>
-                          </div>
-                        </div>
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="space-y-1">
-                          <StatusBadge status={d.status} />
-                          {!online && (
-                            <p className="text-xs text-subtle-foreground">
-                              {d.last_seen_at ? `Seen ${formatRelativeTime(d.last_seen_at)}` : d.agent_enrolled ? "Never connected" : "No agent"}
-                            </p>
-                          )}
-                        </div>
-                      </td>
-                      <td className="hidden w-44 px-4 py-3 lg:table-cell">
-                        {online && m ? (
-                          <div className="space-y-1.5">
-                            <div className="flex items-center gap-2">
-                              <span className="w-8 text-xs text-muted-foreground">CPU</span>
-                              <Meter percent={m.cpu_usage_percent} label={`${d.name} CPU`} className="flex-1" />
-                              <span className="w-8 text-right text-xs tabular-nums">{m.cpu_usage_percent?.toFixed(0) ?? "—"}%</span>
-                            </div>
-                            <div className="flex items-center gap-2">
-                              <span className="w-8 text-xs text-muted-foreground">RAM</span>
-                              <Meter percent={memPercent(d)} label={`${d.name} memory`} className="flex-1" />
-                              <span className="w-8 text-right text-xs tabular-nums">{memPercent(d)?.toFixed(0) ?? "—"}%</span>
-                            </div>
-                          </div>
-                        ) : (
-                          <span className="text-xs text-subtle-foreground">
-                            {d.memory_bytes ? `${formatBytes(d.memory_bytes)} RAM` : "—"}
-                          </span>
-                        )}
-                      </td>
-                      <td className="hidden px-4 py-3 font-mono text-xs text-muted-foreground lg:table-cell">
-                        <div className="text-foreground">{lanAddress(d) || tailnetAddress(d) || "—"}</div>
-                        <div className="text-subtle-foreground">{d.mac_address || "no MAC"}</div>
-                      </td>
-                      <td className="px-4 py-3">
-                        <Badge tone={wol.tone}>{wol.label}</Badge>
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        <span className="relative z-10 inline-flex">
-                          <WakeButton device={d} size="xs" variant="outline" hideWhenBlocked />
-                        </span>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </Card>
-        </>
       )}
 
       <EnrollDeviceModal open={enrollOpen} onClose={() => setEnrollOpen(false)} />

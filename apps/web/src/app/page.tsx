@@ -10,11 +10,8 @@ import { DayAxis, DayTrack, useTimeline } from "@/components/day-track";
 import { EnrollDeviceModal } from "@/components/device-modals";
 import { WakeButton } from "@/components/device-ui";
 import { NeedsAttention } from "@/components/needs-attention";
-import { pendingWake, sortDevices } from "@/lib/device";
+import { ROW_COLUMNS, deviceHref, pendingWake, sortDevices } from "@/lib/device";
 import { clock, doingNow, isNews, newsText, plannedDetail } from "@/lib/now";
-
-/** Name, day and action share these columns with the axis above them. */
-const COLUMNS = "md:grid md:grid-cols-[13rem_minmax(0,1fr)_7.5rem] md:items-center md:gap-x-6";
 
 function headline(real: Device[]): string {
   const online = real.filter((d) => d.status === "online").length;
@@ -33,12 +30,12 @@ function DeviceRow({ device: d, data, now }: { device: Device; data: Timeline | 
     <li
       className={cn(
         "relative grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 border-t border-border py-3 transition-colors hover:bg-card",
-        COLUMNS
+        ROW_COLUMNS
       )}
     >
       <div className="min-w-0">
         <Link
-          href={`/devices/${d.id}`}
+          href={deviceHref(d.id)}
           title={d.name}
           className={cn(
             "block truncate text-base font-semibold after:absolute after:inset-0 after:content-[''] focus-visible:outline-none focus-visible:after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-ring",
@@ -52,7 +49,7 @@ function DeviceRow({ device: d, data, now }: { device: Device; data: Timeline | 
       <DayTrack device={d} data={data} now={now} className="max-md:order-last max-md:col-span-2" />
       <div className="relative z-20 justify-self-end">
         {online ? (
-          <Link href={`/devices/${d.id}${terminal ? "#remote" : ""}`} className={buttonVariants({ variant: "secondary", className: "max-md:h-10" })}>
+          <Link href={deviceHref(d.id, terminal ? "terminal" : undefined)} className={buttonVariants({ variant: "secondary", className: "max-md:h-10" })}>
             {terminal ? "Terminal" : "Open"}
             <span className="sr-only"> {d.name}</span>
           </Link>
@@ -107,7 +104,7 @@ export default function HomePage() {
       <NeedsAttention className="mt-4" />
 
       <section aria-label="Devices" className="mt-8">
-        <div className={cn("pb-1", COLUMNS)}>
+        <div className={cn("pb-1", ROW_COLUMNS)}>
           <DayAxis now={now} className="col-start-2" />
         </div>
         <ul className="border-b border-border">

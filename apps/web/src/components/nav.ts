@@ -1,15 +1,12 @@
 import {
   Activity,
   Boxes,
-  FolderOpen,
   GitBranch,
   House,
   Laptop,
   ListChecks,
-  Network,
   Server,
   Settings,
-  Terminal,
   type LucideIcon,
 } from "lucide-react";
 
@@ -25,20 +22,11 @@ export interface NavSection extends NavItem {
   pages?: NavItem[];
 }
 
-const DEVICES: NavItem = { label: "Devices", href: "/devices", icon: Laptop };
 const WORKFLOWS: NavItem = { label: "Workflows", href: "/workflows", icon: GitBranch };
 
 export const NAV_SECTIONS: NavSection[] = [
   { label: "Home", href: "/", icon: House },
-  {
-    ...DEVICES,
-    pages: [
-      { ...DEVICES, label: "All devices" },
-      { label: "Files", href: "/files", icon: FolderOpen },
-      { label: "Sessions", href: "/sessions", icon: Terminal },
-      { label: "Network", href: "/network", icon: Network },
-    ],
-  },
+  { label: "Devices", href: "/devices", icon: Laptop },
   { label: "Services", href: "/services", icon: Server },
   {
     ...WORKFLOWS,

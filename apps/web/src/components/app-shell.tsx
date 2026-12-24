@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { LogOut, Moon, RefreshCw, Search, Settings, Sun, WifiOff } from "lucide-react";
@@ -9,37 +9,11 @@ import { useApp } from "@/components/app-provider";
 import { AuthScreen } from "@/components/auth-screen";
 import { CommandPalette } from "@/components/command-palette";
 import { Logo } from "@/components/logo";
+import { MENU_ITEM, Menu } from "@/components/menu";
 import { NAV_SECTIONS, SETTINGS_ITEM, currentSection, isActive } from "@/components/nav";
-
-const MENU_ITEM =
-  "flex h-9 w-full items-center gap-2.5 rounded-md px-2.5 text-sm text-foreground transition-colors hover:bg-muted max-lg:h-11";
 
 function AccountMenu({ pathname }: { pathname: string }) {
   const { user, theme, toggleTheme, logout } = useApp();
-  const [open, setOpen] = useState(false);
-  const rootRef = useRef<HTMLDivElement>(null);
-  const buttonRef = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => setOpen(false), [pathname]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: PointerEvent) => {
-      if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      setOpen(false);
-      buttonRef.current?.focus();
-    };
-    window.addEventListener("pointerdown", onDown);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("pointerdown", onDown);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
-
   if (!user) return null;
   const initials = user.name
     .split(/\s+/)
@@ -47,53 +21,32 @@ function AccountMenu({ pathname }: { pathname: string }) {
     .join("")
     .slice(0, 2)
     .toUpperCase();
-
   return (
-    <div
-      ref={rootRef}
-      className="relative"
-      onBlur={(e) => {
-        if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setOpen(false);
-      }}
-    >
-      <button
-        ref={buttonRef}
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        aria-expanded={open}
-        aria-controls="account-menu"
-        aria-label="Account and settings"
-        className={cn(
-          "flex h-8 w-8 items-center justify-center rounded-full bg-secondary text-xs font-medium text-foreground transition-colors hover:bg-border-strong/60 max-lg:h-9 max-lg:w-9",
-          isActive(pathname, SETTINGS_ITEM.href) && "ring-2 ring-accent"
-        )}
-      >
-        {initials || "U"}
-      </button>
-      {open && (
-        <div
-          id="account-menu"
-          className="absolute top-full right-0 z-50 mt-2 w-56 rounded-xl border border-border bg-elevated p-1.5 shadow-[var(--shadow-pop)] motion-safe:animate-scale-in"
-        >
-          <div className="px-2.5 pt-1.5 pb-2.5">
-            <p className="truncate text-sm font-medium text-foreground">{user.name}</p>
-            <p className="truncate text-xs text-muted-foreground">{user.email}</p>
-          </div>
-          <Link href={SETTINGS_ITEM.href} onClick={() => setOpen(false)} className={MENU_ITEM}>
-            <Settings className="h-4 w-4 text-muted-foreground" />
-            Settings
-          </Link>
-          <button type="button" onClick={toggleTheme} className={MENU_ITEM}>
-            {theme === "dark" ? <Sun className="h-4 w-4 text-muted-foreground" /> : <Moon className="h-4 w-4 text-muted-foreground" />}
-            {theme === "dark" ? "Light theme" : "Dark theme"}
-          </button>
-          <button type="button" onClick={logout} className={MENU_ITEM}>
-            <LogOut className="h-4 w-4 text-muted-foreground" />
-            Sign out
-          </button>
-        </div>
+    <Menu
+      label="Account and settings"
+      trigger={initials || "U"}
+      triggerClassName={cn(
+        "flex h-8 w-8 items-center justify-center rounded-full bg-secondary text-xs font-medium text-foreground transition-colors hover:bg-border-strong/60 max-lg:h-9 max-lg:w-9",
+        isActive(pathname, SETTINGS_ITEM.href) && "ring-2 ring-accent"
       )}
-    </div>
+    >
+      <div className="px-2.5 pt-1.5 pb-2.5">
+        <p className="truncate text-sm font-medium text-foreground">{user.name}</p>
+        <p className="truncate text-xs text-muted-foreground">{user.email}</p>
+      </div>
+      <Link href={SETTINGS_ITEM.href} className={MENU_ITEM}>
+        <Settings />
+        Settings
+      </Link>
+      <button type="button" onClick={toggleTheme} className={MENU_ITEM}>
+        {theme === "dark" ? <Sun /> : <Moon />}
+        {theme === "dark" ? "Light theme" : "Dark theme"}
+      </button>
+      <button type="button" onClick={logout} className={MENU_ITEM}>
+        <LogOut />
+        Sign out
+      </button>
+    </Menu>
   );
 }
 

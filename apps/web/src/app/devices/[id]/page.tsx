@@ -3,131 +3,119 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import {
-  ArrowLeft,
-  BatteryCharging,
-  BatteryMedium,
-  CircuitBoard,
-  Cpu,
-  HardDrive,
-  Info,
-  KeyRound,
-  Lock,
-  MemoryStick,
-  Pencil,
-  Plug,
-  Power,
-  Radio,
-  RefreshCw,
-  RotateCcw,
-  Trash2,
-  Unplug,
-  Zap,
-} from "lucide-react";
+import { ArrowLeft, ChevronDown, Info, KeyRound, Pencil, Plug, RefreshCw, SquareTerminal, Trash2, Unplug, Zap } from "lucide-react";
 import {
   ApiError,
   formatBytes,
   formatRelativeTime,
-  formatUptime,
   type ActionDefinition,
   type DeviceDetailResponse,
+  type DeviceProbe,
 } from "@compute-hub/api-client";
 import {
   Badge,
   Button,
-  Callout,
-  Card,
-  CardHeader,
   CopyButton,
   DataRow,
   EmptyState,
-  Meter,
+  Row,
+  Section,
   SegmentedControl,
   Skeleton,
-  Sparkline,
   StatusBadge,
   Tabs,
+  buttonVariants,
   cn,
-  type SparkPoint,
 } from "@compute-hub/ui";
 import { api } from "@/lib/api";
 import { updateFor, useAgentRelease } from "@/lib/updates";
 import { useApp } from "@/components/app-provider";
-import { ConfirmModal } from "@/components/modal";
-import { DeviceFormModal, EnrollDeviceModal } from "@/components/device-modals";
-import { DeviceGlyph, WakeButton, WakeProgress } from "@/components/device-ui";
-import { DeviceServices } from "@/components/service-ui";
-import { GpuCard, MetricHistoryCard } from "@/components/telemetry-ui";
-import { primaryGpu } from "@/lib/services";
-import { actorLabel, auditLabel, outcomeTone } from "@/lib/audit";
-import { ACTION_ICONS, actionStatusLabel, describeAction, actionTone, wakeStatusLabel, wakeTone } from "@/lib/jobs";
-import { WOL_META, absoluteTime, diskPercent, lanAddress, memPercent, osLabel, pendingWake, platformLine, tailnetAddress } from "@/lib/device";
-import { RemotePanel } from "@/components/remote-panel";
-import { WakeReadiness } from "@/components/wake-readiness";
+import { DayAxis, DayTrack, useTimeline } from "@/components/day-track";
 import { DeviceInsights } from "@/components/device-insights";
 import { DeviceLabels } from "@/components/device-labels";
-
+import { DeviceFormModal, EnrollDeviceModal } from "@/components/device-modals";
+import { WakeButton, WakeProgress } from "@/components/device-ui";
+import { FileBrowser } from "@/components/file-browser";
+import { MENU_ITEM, Menu } from "@/components/menu";
+import { ConfirmModal } from "@/components/modal";
+import { useRemoteConnect } from "@/components/remote-connect";
+import { RemotePanel } from "@/components/remote-panel";
+import { DeviceServices } from "@/components/service-ui";
+import { DeviceLoad } from "@/components/telemetry-ui";
+import { WakeReadiness } from "@/components/wake-readiness";
+import { actorLabel, auditLabel, outcomeTone } from "@/lib/audit";
+import { ACTION_ICONS, actionStatusLabel, actionTone, describeAction, wakeStatusLabel, wakeTone } from "@/lib/jobs";
+import { WOL_META, absoluteTime, lanAddress, osLabel, pendingWake, tailnetAddress, type DeviceSection } from "@/lib/device";
+import { doingNow, plannedDetail, clock } from "@/lib/now";
 
 type HistoryTab = "wake" | "actions" | "audit";
 
-const SECTIONS = ["overview", "services", "remote", "actions", "activity", "settings"] as const;
-type Section = (typeof SECTIONS)[number];
+const SECTIONS: DeviceSection[] = ["overview", "services", "files", "remote", "activity", "settings"];
 
 function DetailSkeleton() {
   return (
     <div className="space-y-6" aria-busy="true" aria-label="Loading device">
-      <div className="flex items-center gap-4">
-        <Skeleton className="h-12 w-12 rounded-xl" />
-        <div className="space-y-2">
-          <Skeleton className="h-5 w-56" />
-          <Skeleton className="h-3.5 w-40" />
-        </div>
+      <div className="space-y-2">
+        <Skeleton className="h-8 w-56" />
+        <Skeleton className="h-5 w-80 max-w-full" />
       </div>
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        {[0, 1, 2, 3].map((i) => (
-          <Skeleton key={i} className="h-32 rounded-xl" />
-        ))}
-      </div>
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <Skeleton className="h-64 rounded-xl lg:col-span-2" />
-        <Skeleton className="h-64 rounded-xl" />
-      </div>
+      <Skeleton className="h-10 w-full" />
+      <Skeleton className="h-6 w-full" />
+      {[0, 1, 2, 3].map((i) => (
+        <Skeleton key={i} className="h-14 w-full" />
+      ))}
     </div>
   );
 }
 
-function MetricTile({
-  label,
-  icon,
-  value,
-  sub,
-  children,
-}: {
-  label: string;
-  icon: React.ReactNode;
-  value: React.ReactNode;
-  sub?: React.ReactNode;
-  children?: React.ReactNode;
-}) {
+/** Checks from the server whether the device answers, apart from its agent. */
+function ConnectionCheck({ deviceId }: { deviceId: string }) {
+  const { toast } = useApp();
+  const [probe, setProbe] = useState<DeviceProbe | null>(null);
+  const [busy, setBusy] = useState(false);
+  const run = async () => {
+    setBusy(true);
+    try {
+      setProbe((await api.probeDevice(deviceId)).probe);
+    } catch (err) {
+      toast(err instanceof ApiError ? err.message : "The check failed", "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const hit = probe?.targets.find((t) => t.reachable);
   return (
-    <Card className="flex flex-col gap-3 p-4">
-      <div className="flex items-center justify-between text-xs text-muted-foreground">
-        <span>{label}</span>
-        <span className="text-subtle-foreground [&_svg]:h-3.5 [&_svg]:w-3.5">{icon}</span>
-      </div>
-      <div>
-        <p className="text-2xl leading-none font-semibold tracking-tight tabular-nums text-foreground">{value}</p>
-        {sub && <p className="mt-1.5 truncate text-xs text-muted-foreground">{sub}</p>}
-      </div>
-      {children && <div className="mt-auto">{children}</div>}
-    </Card>
+    <span className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
+      {probe && (
+        <span title={probe.summary} className={cn("font-normal", hit ? "text-foreground" : "text-warning")}>
+          {hit
+            ? `Answers${hit.latency_ms != null ? ` in ${hit.latency_ms.toFixed(1)} ms` : ""}`
+            : probe.targets.length === 0
+              ? "No address to check"
+              : "Does not answer"}
+        </span>
+      )}
+      <Button size="xs" variant="secondary" loading={busy} onClick={() => void run()}>
+        {probe ? "Check again" : "Check now"}
+      </Button>
+    </span>
+  );
+}
+
+function Address({ value, label }: { value: string; label: string }) {
+  if (!value) return <span className="font-sans text-subtle-foreground">Unknown</span>;
+  return (
+    <>
+      <span className="truncate">{value}</span>
+      <CopyButton value={value} label={`Copy ${label}`} />
+    </>
   );
 }
 
 export default function DeviceDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
-  const { user, capabilities, lastEvent, refreshData, toast, recentWakes } = useApp();
+  const { user, capabilities, lastEvent, refreshData, toast, recentWakes, devices } = useApp();
 
   const [detail, setDetail] = useState<DeviceDetailResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -138,22 +126,31 @@ export default function DeviceDetailPage() {
   const [revokeOpen, setRevokeOpen] = useState(false);
   const [pendingAction, setPendingAction] = useState<ActionDefinition | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
-  const [tab, setTab] = useState<HistoryTab>("wake");
-  const [section, setSection] = useState<Section>("overview");
+  const [tab, setTab] = useState<HistoryTab>("audit");
+  const [section, setSection] = useState<DeviceSection>("overview");
   const release = useAgentRelease();
+
+  const remote = useRemoteConnect(detail?.device);
+  const connect = remote.connect;
 
   // The open tab lives in the URL hash, so reloads and shared links keep it.
   useEffect(() => {
     const read = () => {
-      const h = window.location.hash.slice(1) as Section;
-      setSection(SECTIONS.includes(h) ? h : "overview");
+      const h = window.location.hash.slice(1);
+      if (h === "terminal") {
+        connect("terminal");
+        window.history.replaceState(null, "", "#remote");
+        setSection("remote");
+        return;
+      }
+      setSection(SECTIONS.find((x) => x === h) ?? "overview");
     };
     read();
     window.addEventListener("hashchange", read);
     return () => window.removeEventListener("hashchange", read);
-  }, []);
+  }, [connect]);
 
-  const openSection = (next: Section) => {
+  const openSection = (next: DeviceSection) => {
     setSection(next);
     window.history.replaceState(null, "", next === "overview" ? window.location.pathname : `#${next}`);
   };
@@ -183,15 +180,7 @@ export default function DeviceDetailPage() {
     }
   }, [lastEvent, params.id, load]);
 
-  const history = useMemo(() => {
-    const pts = [...(detail?.metrics ?? [])].reverse();
-    const cpu: SparkPoint[] = pts.filter((p) => p.cpu_usage_percent != null).map((p) => ({ t: p.recorded_at, v: p.cpu_usage_percent as number }));
-    const mem: SparkPoint[] = pts
-      .filter((p) => p.memory_used_bytes != null && p.memory_total_bytes)
-      .map((p) => ({ t: p.recorded_at, v: ((p.memory_used_bytes as number) / (p.memory_total_bytes as number)) * 100 }));
-    const gpu: SparkPoint[] = pts.filter((p) => p.gpu_usage_percent != null).map((p) => ({ t: p.recorded_at, v: p.gpu_usage_percent as number }));
-    return { cpu, mem, gpu };
-  }, [detail?.metrics]);
+  const timeline = useTimeline(useMemo(() => devices.filter((x) => x.id === params.id), [devices, params.id]));
 
   if (loading) return <DetailSkeleton />;
 
@@ -220,25 +209,19 @@ export default function DeviceDetailPage() {
   const online = d.status === "online";
   const isAdmin = user?.role === "admin";
   const canOperate = isAdmin || user?.role === "operator";
-  const memPct = memPercent(d);
-  const diskPct = diskPercent(d);
   const wake = pendingWake(d.id, [...detail.wake_requests, ...recentWakes]);
-  const wol = WOL_META[d.wol_supported];
-  const stale = !online && Boolean(m);
   const lan = lanAddress(d);
   const tailnet = tailnetAddress(d);
-  const gpu = primaryGpu(d);
   const genericActions = (capabilities?.actions ?? []).filter((def) => !def.service_action);
   const newVersion = updateFor(d, release);
   const updateDef = genericActions.find((def) => def.id === "update_agent");
   const updating = detail.actions.some((a) => a.action_type === "update_agent" && a.status === "dispatched");
   const lastUpdate = detail.actions.find((a) => a.action_type === "update_agent");
 
-  const sectionOptions: { value: Section; label: string; count?: number }[] = [
+  const sectionOptions: { value: DeviceSection; label: string; count?: number }[] = [
     { value: "overview", label: "Overview" },
     ...(d.agent_enrolled ? [{ value: "services" as const, label: "Services", count: d.services.filter((x) => x.status !== "not_installed").length || undefined }] : []),
-    ...(d.agent_enrolled ? [{ value: "remote" as const, label: "Remote" }] : []),
-    { value: "actions", label: "Actions" },
+    ...(d.agent_enrolled ? [{ value: "files" as const, label: "Files" }, { value: "remote" as const, label: "Remote" }] : []),
     { value: "activity", label: "Activity" },
     ...(canOperate ? [{ value: "settings" as const, label: "Settings" }] : []),
   ];
@@ -305,472 +288,335 @@ export default function DeviceDetailPage() {
     return null;
   };
 
+  const terminal = isAdmin && online && d.capabilities.terminal;
+  const menuActions = genericActions.filter((def) => def.id !== "update_agent");
+  const planned = (timeline.data?.planned ?? []).filter((p) => p.devices.some((x) => x.id === d.id));
+  const facts = [d.os_version || osLabel(d.os), d.cpu_model, d.gpu_model !== d.cpu_model ? d.gpu_model : "", d.memory_bytes ? `${formatBytes(d.memory_bytes)} memory` : ""];
+
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-        <div className="flex min-w-0 items-start gap-4">
-          <DeviceGlyph device={d} size="lg" />
-          <div className="min-w-0 space-y-1.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-2xl leading-tight font-semibold tracking-tight text-foreground">{d.name}</h1>
-              <StatusBadge status={d.status} />
-              {d.is_demo && <Badge tone="demo">Demo data</Badge>}
-            </div>
-            <p className="text-sm text-muted-foreground">
-              {platformLine(d)}
-              {d.cpu_model ? ` · ${d.cpu_model}` : ""}
-              {d.gpu_model ? ` · ${d.gpu_model}` : ""}
-            </p>
-            <p className="text-xs text-subtle-foreground">
-              {online
-                ? `Connected · heartbeat ${formatRelativeTime(d.last_seen_at)}`
-                : d.last_seen_at
-                  ? `Last seen ${formatRelativeTime(d.last_seen_at)}`
-                  : d.agent_enrolled
-                    ? "Agent enrolled but has never connected"
-                    : "No agent enrolled"}
-            </p>
-          </div>
+      <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0">
+          <Link href="/devices" className="mb-1 inline-flex items-center gap-1 rounded-md text-sm text-muted-foreground hover:text-foreground">
+            <ArrowLeft className="h-3.5 w-3.5" /> Devices
+          </Link>
+          <h1 className="text-2xl font-semibold tracking-[-0.02em] break-words text-foreground">{d.name}</h1>
+          <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-foreground">
+            <StatusBadge status={d.status} className="text-sm" />
+            <span>{doingNow(d)}</span>
+            {d.is_demo && <Badge tone="demo">Demo record</Badge>}
+          </p>
+          <p className="mt-0.5 text-sm text-muted-foreground">{facts.filter(Boolean).join(", ")}</p>
         </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
-          {isAdmin && (
-            <Button variant={d.agent_enrolled ? "outline" : "default"} size="sm" onClick={() => setEnrollOpen(true)}>
-              <KeyRound className="h-3.5 w-3.5" />
-              {d.agent_enrolled ? "Re-enroll" : "Enroll agent"}
+        <div className="flex shrink-0 flex-wrap items-center gap-2 sm:pt-6">
+          {terminal && (
+            <Button onClick={() => connect("terminal")} className="max-sm:h-10">
+              <SquareTerminal className="h-3.5 w-3.5" /> Terminal
             </Button>
           )}
-          <WakeButton device={d} size="sm" />
-        </div>
-      </div>
-
-      {wake && !online && <WakeProgress device={d} wake={wake} />}
-
-      {d.wol_note && (
-        <Callout tone="info" icon={<Info />} title={`Wake-on-LAN · ${wol.label}`}>
-          {d.wol_note}
-        </Callout>
-      )}
-
-      <Tabs
-        label="Device sections"
-        idPrefix="device"
-        value={activeSection}
-        onChange={openSection}
-        options={sectionOptions}
-      />
-
-      <div id="device-panel" role="tabpanel" aria-labelledby={`device-tab-${activeSection}`} className="space-y-6">
-        {activeSection === "overview" && (
-          <>
-      {/* Telemetry */}
-      {!d.agent_enrolled && !m ? (
-        <EmptyState
-          compact
-          icon={<Plug />}
-          title="No live telemetry yet"
-          description={
-            d.is_demo
-              ? "This is a demo record. Enroll the real machine's agent to bind it here and start streaming metrics."
-              : "Enroll an agent on this machine to stream CPU, memory, disk and power metrics."
-          }
-          action={isAdmin ? <Button size="sm" onClick={() => setEnrollOpen(true)}>Enroll agent</Button> : undefined}
-        />
-      ) : (
-        <section aria-labelledby="telemetry-heading" className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 id="telemetry-heading" className="text-sm font-semibold tracking-tight text-foreground">Telemetry</h2>
-            <span className="text-xs text-subtle-foreground">
-              {stale ? `Last reported ${formatRelativeTime(d.last_metrics_at ?? d.last_seen_at)}. Values may be outdated` : "Last ~15 minutes · live"}
-            </span>
-          </div>
-          <div className={cn("grid grid-cols-1 gap-3 sm:grid-cols-2", gpu ? "lg:grid-cols-3 xl:grid-cols-5" : "lg:grid-cols-4", stale && "opacity-60")}>
-            <MetricTile
-              label="CPU"
-              icon={<Cpu />}
-              value={m?.cpu_usage_percent != null ? `${m.cpu_usage_percent.toFixed(1)}%` : "—"}
-              sub={
-                m?.load_avg_1 != null
-                  ? `Load ${m.load_avg_1.toFixed(2)} · ${m.load_avg_5?.toFixed(2) ?? "—"} · ${m.load_avg_15?.toFixed(2) ?? "—"}`
-                  : `${d.cpu_cores ?? m?.cpu_cores ?? "—"} cores`
-              }
-            >
-              <Sparkline points={history.cpu} max={100} label="CPU usage" format={(v) => `${v.toFixed(1)}%`} />
-            </MetricTile>
-            <MetricTile
-              label="Memory"
-              icon={<MemoryStick />}
-              value={m?.memory_used_bytes ? formatBytes(m.memory_used_bytes) : "—"}
-              sub={m?.memory_total_bytes ? `of ${formatBytes(m.memory_total_bytes)} · ${memPct?.toFixed(0)}%` : d.memory_bytes ? `${formatBytes(d.memory_bytes)} installed` : undefined}
-            >
-              <Sparkline points={history.mem} max={100} label="Memory usage" format={(v) => `${v.toFixed(0)}%`} />
-            </MetricTile>
-            {gpu && (
-              <MetricTile
-                label="GPU"
-                icon={<CircuitBoard />}
-                value={gpu.utilization_percent != null ? `${gpu.utilization_percent.toFixed(0)}%` : "n/a"}
-                sub={
-                  [
-                    (m?.gpus?.length ?? 0) > 1 ? `Busiest of ${m?.gpus?.length}` : gpu.name,
-                    gpu.temperature_c != null ? `${gpu.temperature_c.toFixed(0)}°C` : null,
-                    gpu.memory_used_bytes != null
-                      ? `${formatBytes(gpu.memory_used_bytes)}${gpu.memory_total_bytes ? ` / ${formatBytes(gpu.memory_total_bytes)}` : ""}`
-                      : null,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")
-                }
-              >
-                {gpu.utilization_percent != null ? (
-                  <Sparkline points={history.gpu} max={100} label="GPU usage" format={(v) => `${v.toFixed(0)}%`} />
-                ) : (
-                  <p className="text-xs text-subtle-foreground">Live load isn&apos;t exposed for this adapter</p>
-                )}
-              </MetricTile>
-            )}
-            <MetricTile
-              label="Disk"
-              icon={<HardDrive />}
-              value={m?.disk_used_bytes ? formatBytes(m.disk_used_bytes) : "—"}
-              sub={m?.disk_total_bytes ? `of ${formatBytes(m.disk_total_bytes)} · ${formatBytes(m.disk_total_bytes - (m.disk_used_bytes ?? 0))} free` : undefined}
-            >
-              <Meter percent={diskPct} label="Disk usage" className="h-2" />
-            </MetricTile>
-            <MetricTile
-              label={m?.battery_percent != null ? "Battery" : "Uptime"}
-              icon={m?.battery_charging ? <BatteryCharging /> : <BatteryMedium />}
-              value={m?.battery_percent != null ? `${Math.round(m.battery_percent)}%` : formatUptime(m?.uptime_seconds)}
-              sub={
-                m?.battery_percent != null
-                  ? `${m.on_ac_power ? "On AC power" : "On battery"}${m.battery_charging ? " · charging" : ""} · up ${formatUptime(m?.uptime_seconds)}`
-                  : m?.boot_time
-                    ? `Booted ${formatRelativeTime(m.boot_time)}`
-                    : m?.on_ac_power != null
-                      ? "Mains powered"
-                      : undefined
-              }
-            />
-          </div>
-        </section>
-      )}
-
-      {(d.agent_enrolled || m) && <MetricHistoryCard device={d} refreshKey={d.last_metrics_at} />}
-
-      <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2">
-        <div className="space-y-4">
-          <GpuCard device={d} />
-          <Card>
-            <CardHeader title="Agent" />
-            <dl className="divide-y divide-border px-4 py-1 sm:px-5">
-              <DataRow label="Status">
-                {d.agent_enrolled ? (
-                  <span className="inline-flex items-center gap-1.5">
-                    {online ? <Plug className="h-3.5 w-3.5 text-success" /> : <Unplug className="h-3.5 w-3.5 text-subtle-foreground" />}
-                    {online ? "Connected" : "Disconnected"}
-                  </span>
-                ) : (
-                  <span className="text-subtle-foreground">Not enrolled</span>
-                )}
-              </DataRow>
-              <DataRow label="Version" mono>{d.agent_version ? `v${d.agent_version}` : "—"}</DataRow>
-              {(newVersion || updating) && updateDef && (
-                <DataRow label="Update">
-                  {updating ? (
-                    <Badge tone="info">Installing…</Badge>
-                  ) : actionBlocker(updateDef) === null ? (
-                    <Button size="xs" variant="outline" onClick={() => setPendingAction(updateDef)}>
-                      Update to v{newVersion}
-                    </Button>
-                  ) : (
-                    <span className="text-muted-foreground">
-                      v{newVersion} · {actionBlocker(updateDef)}
-                    </span>
-                  )}
-                </DataRow>
-              )}
-              {lastUpdate && (lastUpdate.status === "failed" || lastUpdate.status === "timeout") && newVersion && (
-                <DataRow label="Last attempt">
-                  <span className="text-danger">{lastUpdate.message}</span>
-                </DataRow>
-              )}
-              <DataRow label="Platform">{osLabel(d.os)}{d.arch ? ` · ${d.arch}` : ""}</DataRow>
-              <DataRow label="Credential" mono>{d.agent_enrolled ? `${d.agent_token_prefix}…` : "—"}</DataRow>
-              <DataRow label="Enrolled">
-                <span title={absoluteTime(d.agent_enrolled_at)}>{d.agent_enrolled_at ? formatRelativeTime(d.agent_enrolled_at) : "—"}</span>
-              </DataRow>
-            </dl>
-          </Card>
-
-        </div>
-        <div className="space-y-4">
-          <Card>
-            <CardHeader title="Network" />
-            <dl className="divide-y divide-border px-4 py-1 sm:px-5">
-              <DataRow label="Hostname" mono>
-                <span className="truncate">{d.hostname || "—"}</span>
-                {d.hostname && <CopyButton value={d.hostname} label="Copy hostname" />}
-              </DataRow>
-              <DataRow label="Tailscale IP" mono>
-                {tailnet || <span className="text-subtle-foreground">—</span>}
-                {tailnet && <CopyButton value={tailnet} label="Copy Tailscale IP" />}
-              </DataRow>
-              <DataRow label="LAN IP" mono>
-                {lan || <span className="text-subtle-foreground">—</span>}
-                {lan && <CopyButton value={lan} label="Copy LAN IP" />}
-              </DataRow>
-              <DataRow label="Wake MAC" mono>
-                {d.mac_address || <span className="font-sans text-subtle-foreground">Not set</span>}
-                {d.mac_address && <CopyButton value={d.mac_address} label="Copy MAC address" />}
-              </DataRow>
-              <DataRow label="Broadcast" mono>
-                {d.broadcast_address || "Automatic"} · port {d.wol_port || 9}
-              </DataRow>
-              <DataRow label="Wake support">
-                <Badge tone={wol.tone}>{wol.label}</Badge>
-              </DataRow>
-            </dl>
-          </Card>
-          <WakeReadiness device={d} />
-        </div>
-
-      </div>
-          </>
-        )}
-
-        {activeSection === "remote" && <RemotePanel device={d} />}
-
-        {activeSection === "services" && (
-          <>
-          {/* Services */}
-          {d.agent_enrolled && (
-            <section aria-labelledby="services-heading" className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 id="services-heading" className="text-sm font-medium text-foreground">
-                  Detected services
-                </h2>
-                {d.services.length > 0 && (
-                  <Badge tone={d.capabilities.service_control_enabled ? "warning" : "neutral"}>
-                    Control {d.capabilities.service_control_enabled ? "enabled" : "read-only"}
-                  </Badge>
-                )}
-              </div>
-              {d.services.length > 0 && !d.services.some((x) => x.id === "app") && (
-                <p className="text-xs text-muted-foreground">
-                  To start and watch a program Orbit does not recognise, register it on the device:{" "}
-                  <code className="rounded bg-muted px-1 py-0.5 break-all">compute-hub-agent app add --name &quot;T3 Code&quot; --path …</code>
-                </p>
-              )}
-              {d.services.length > 0 ? (
-                <DeviceServices device={d} />
-              ) : (
-                <Callout tone="neutral" icon={<Info />}>
-                  This agent ({d.agent_version ? `v${d.agent_version}` : "unknown version"}) doesn&apos;t report services yet. Update it to see
-                  its apps, containers and servers here.
-                </Callout>
-              )}
-            </section>
+          {isAdmin && !d.agent_enrolled && (
+            <Button onClick={() => setEnrollOpen(true)} className="max-sm:h-10">
+              <KeyRound className="h-3.5 w-3.5" /> Set up agent
+            </Button>
           )}
-          {d.agent_enrolled && <DeviceInsights device={d} />}
-
-          </>
-        )}
-
-        {activeSection === "actions" && (
-          <>
-          {/* Actions */}
-          <Card>
-            <CardHeader
-              title="Actions"
-              description="Predefined and allowlisted on both the control plane and the agent. No shell access."
-              action={
-                d.agent_enrolled ? (
-                  <Badge tone={d.capabilities.power_actions_enabled ? "warning" : "neutral"}>
-                    Power {d.capabilities.power_actions_enabled ? "enabled" : "off"}
-                  </Badge>
-                ) : undefined
+          <WakeButton device={d} hideWhenBlocked className="max-sm:h-10" />
+          {d.agent_enrolled && menuActions.length > 0 && (
+            <Menu
+              trigger={
+                <>
+                  Actions <ChevronDown className="h-3.5 w-3.5" />
+                </>
               }
-            />
-            <div className="grid grid-cols-1 gap-2 p-4 sm:grid-cols-2 sm:px-5 lg:grid-cols-3">
-              {genericActions.map((def) => {
+              triggerClassName={buttonVariants({ variant: "secondary", className: "max-sm:h-10" })}
+              className="w-64 max-sm:right-auto max-sm:left-0"
+            >
+              {menuActions.map((def) => {
                 const blocker = actionBlocker(def);
                 const Icon = ACTION_ICONS[def.id] ?? Zap;
-                const busy = busyKey === def.id;
                 return (
                   <button
                     key={def.id}
                     type="button"
-                    disabled={blocker !== null || busy}
-                    onClick={() => (def.requires_confirm ? setPendingAction(def) : executeAction(def, false))}
-                    title={blocker ?? def.description}
-                    className={cn(
-                      "group flex min-h-16 items-center gap-3 rounded-lg border bg-card px-3 py-2.5 text-left transition-[background-color,border-color] outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed",
-                      blocker
-                        ? "border-dashed border-border"
-                        : def.destructive
-                          ? "border-border hover:border-danger/40 hover:bg-danger/[0.04]"
-                          : "border-border hover:border-border-strong hover:bg-muted/50"
-                    )}
+                    disabled={blocker !== null || busyKey !== null}
+                    onClick={() => (def.requires_confirm ? setPendingAction(def) : void executeAction(def, false))}
+                    className={MENU_ITEM}
                   >
-                    <span
-                      className={cn(
-                        "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg",
-                        blocker ? "bg-muted/60 text-subtle-foreground" : def.destructive ? "bg-danger/10 text-danger" : "bg-muted text-foreground"
-                      )}
-                    >
-                      {busy ? <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-r-transparent" /> : <Icon className="h-4 w-4" />}
-                    </span>
+                    <Icon />
                     <span className="min-w-0">
-                      <span className={cn("block text-sm font-medium", blocker ? "text-muted-foreground" : "text-foreground")}>
-                        {def.label}
-                      </span>
-                      <span className="block truncate text-xs text-subtle-foreground">
-                        {blocker ?? (def.requires_confirm ? `Asks for confirmation${def.min_role === "admin" ? " · admin" : ""}` : "Runs immediately")}
-                      </span>
+                      <span className={cn("block", !blocker && def.destructive && "text-danger")}>{def.label}</span>
+                      {blocker && <span className="block text-xs text-subtle-foreground">{blocker}</span>}
                     </span>
                   </button>
                 );
               })}
-            </div>
-          </Card>
+            </Menu>
+          )}
+        </div>
+      </header>
 
+      {wake && !online && <WakeProgress device={d} wake={wake} />}
+
+      <Tabs label="Device" idPrefix="device" value={activeSection} onChange={openSection} options={sectionOptions} />
+
+      <div id="device-panel" role="tabpanel" aria-labelledby={`device-tab-${activeSection}`} className="space-y-10 pt-2">
+        {activeSection === "overview" &&
+          (!d.agent_enrolled && !m ? (
+            <EmptyState
+              compact
+              icon={<Plug />}
+              title="Nothing to show yet"
+              description={
+                d.is_demo
+                  ? "This is a demo record. Set up the agent on the real device to replace it."
+                  : "Set up the agent on this device to see its load, services and files."
+              }
+              action={isAdmin ? <Button onClick={() => setEnrollOpen(true)}>Set up agent</Button> : undefined}
+            />
+          ) : (
+            <>
+              {!d.is_demo && (
+                <section aria-label="Last 18 hours">
+                  <DayAxis now={timeline.now} className="mb-3" />
+                  <DayTrack device={d} data={timeline.data} now={timeline.now} />
+                  {planned.length > 0 && (
+                    <p className="mt-4 text-sm text-muted-foreground">
+                      {planned.slice(0, 3).map((p) => {
+                        const detail = plannedDetail(p, new Map([[d.id, "it"]]));
+                        return (
+                          <span key={p.workflow_id} className="block">
+                            <span className="text-foreground tabular-nums">{clock(p.at)}</span> {p.workflow_name}
+                            {detail && ` ${detail}`}
+                          </span>
+                        );
+                      })}
+                    </p>
+                  )}
+                </section>
+              )}
+              {!online && <WakeReadiness device={d} />}
+              <DeviceLoad device={d} refreshKey={d.last_metrics_at} />
+              <div className="grid grid-cols-1 items-start gap-x-12 gap-y-10 md:grid-cols-2">
+                <Section title="Addresses">
+                  <dl className="divide-y divide-border">
+                    <DataRow label="Name" mono>
+                      <Address value={d.hostname} label="host name" />
+                    </DataRow>
+                    <DataRow label="Tailscale" mono>
+                      <Address value={tailnet} label="Tailscale address" />
+                    </DataRow>
+                    <DataRow label="Home network" mono>
+                      <Address value={lan} label="home network address" />
+                    </DataRow>
+                    {!d.is_demo && (
+                      <DataRow label="Reachable from the server">
+                        <ConnectionCheck deviceId={d.id} />
+                      </DataRow>
+                    )}
+                  </dl>
+                </Section>
+                <Section title="Agent">
+                  <dl className="divide-y divide-border">
+                    <DataRow label="Version">{d.agent_version || "Unknown"}</DataRow>
+                    {(newVersion || updating) && updateDef && (
+                      <DataRow label="Update">
+                        {updating ? (
+                          "Installing…"
+                        ) : actionBlocker(updateDef) === null ? (
+                          <Button size="xs" variant="secondary" onClick={() => setPendingAction(updateDef)}>
+                            Update to {newVersion}
+                          </Button>
+                        ) : (
+                          <span className="font-normal text-muted-foreground">
+                            {newVersion}, {actionBlocker(updateDef)}
+                          </span>
+                        )}
+                      </DataRow>
+                    )}
+                    {lastUpdate && (lastUpdate.status === "failed" || lastUpdate.status === "timeout") && newVersion && (
+                      <DataRow label="Last attempt">
+                        <span className="break-words text-danger">{lastUpdate.message}</span>
+                      </DataRow>
+                    )}
+                    <DataRow label="System">
+                      {osLabel(d.os)}
+                      {d.arch ? `, ${d.arch}` : ""}
+                    </DataRow>
+                    <DataRow label="Last heartbeat">
+                      <span title={absoluteTime(d.last_seen_at)}>{d.last_seen_at ? formatRelativeTime(d.last_seen_at) : "Never"}</span>
+                    </DataRow>
+                  </dl>
+                </Section>
+              </div>
+            </>
+          ))}
+
+        {activeSection === "services" && (
+          <>
+            <Section
+              title="Apps and services"
+              description={d.capabilities.service_control_enabled ? undefined : "This device only reports them. Starting and stopping is not allowed on it."}
+            >
+              {d.services.length > 0 ? (
+                <DeviceServices device={d} />
+              ) : (
+                <p className="py-3 text-sm text-muted-foreground">This agent does not report services yet. Update it to see them here.</p>
+              )}
+              {d.services.length > 0 && !d.services.some((x) => x.id === "app") && (
+                <p className="mt-3 text-sm text-muted-foreground">
+                  Missing a program? Register it on the device:{" "}
+                  <code className="font-mono break-all text-foreground">compute-hub-agent app add --name &quot;T3 Code&quot; --path …</code>
+                </p>
+              )}
+            </Section>
+            <DeviceInsights device={d} />
           </>
         )}
 
+        {activeSection === "files" && <FileBrowser device={d} />}
+
+        {activeSection === "remote" && <RemotePanel device={d} connect={connect} />}
+
         {activeSection === "activity" && (
-          <>
-          {/* History */}
-          <Card>
-            <CardHeader
-              title="Activity log"
-              action={
-                <SegmentedControl
-                  label="History type"
-                  value={tab}
-                  onChange={setTab}
-                  options={[
-                    { value: "wake", label: "Wake", count: detail.wake_requests.length },
-                    { value: "actions", label: "Actions", count: detail.actions.length },
-                    { value: "audit", label: "Audit", count: detail.audit_logs.length },
-                  ]}
+          <Section
+            title="What happened"
+            action={
+              <SegmentedControl
+                label="Kind of event"
+                value={tab}
+                onChange={setTab}
+                options={[
+                  { value: "audit", label: "Everything" },
+                  { value: "actions", label: "Actions", count: detail.actions.length },
+                  { value: "wake", label: "Wakes", count: detail.wake_requests.length },
+                ]}
+              />
+            }
+          >
+            {tab === "audit" &&
+              detail.audit_logs.map((a) => (
+                <Row
+                  key={a.id}
+                  title={auditLabel(a.action)}
+                  description={
+                    <>
+                      <time dateTime={a.created_at} title={absoluteTime(a.created_at)}>
+                        {formatRelativeTime(a.created_at)}
+                      </time>
+                      , {actorLabel(a)}
+                    </>
+                  }
+                  action={a.outcome !== "success" && <Badge tone={outcomeTone(a.outcome)}>{a.outcome}</Badge>}
                 />
-              }
-            />
-            <ol className="px-2 pt-2 pb-2 text-xs">
-              {tab === "wake" &&
-                (detail.wake_requests.length === 0 ? (
-                  <li className="py-10 text-center text-muted-foreground">No wake requests sent yet.</li>
-                ) : (
-                  detail.wake_requests.map((w) => (
-                    <li key={w.id} className="flex items-center justify-between gap-3 rounded-lg px-2.5 py-2.5">
-                      <div className="min-w-0">
-                        <p className="font-mono text-xs text-foreground">
-                          {w.mac_address} → {w.broadcast_address}:{w.port}
-                        </p>
-                        <p className="truncate text-xs text-muted-foreground">
-                          {w.requested_by_email} · <time dateTime={w.sent_at} title={absoluteTime(w.sent_at)}>{formatRelativeTime(w.sent_at)}</time>
-                          {w.reconnected_at && ` · back online ${formatRelativeTime(w.reconnected_at)}`}
-                          {w.error_message && ` · ${w.error_message}`}
-                        </p>
-                      </div>
-                      <Badge tone={wakeTone(w.status)}>
-                        {wakeStatusLabel(w.status)}
-                      </Badge>
-                    </li>
-                  ))
-                ))}
-              {tab === "actions" &&
-                (detail.actions.length === 0 ? (
-                  <li className="py-10 text-center text-muted-foreground">No actions run yet.</li>
-                ) : (
-                  detail.actions.map((a) => (
-                    <li key={a.id} className="flex items-center justify-between gap-3 rounded-lg px-2.5 py-2.5">
-                      <div className="min-w-0">
-                        <p className="font-medium text-foreground">
-                          {describeAction(a, capabilities?.actions, d)}
-                        </p>
-                        <p className="truncate text-xs text-muted-foreground">
-                          {a.message || a.requested_by_email} · <time dateTime={a.created_at} title={absoluteTime(a.created_at)}>{formatRelativeTime(a.created_at)}</time>
-                          {a.duration_ms != null && ` · ${a.duration_ms} ms`}
-                        </p>
-                      </div>
-                      <Badge tone={actionTone(a.status)}>
-                        {actionStatusLabel(a.status)}
-                      </Badge>
-                    </li>
-                  ))
-                ))}
-              {tab === "audit" &&
-                (detail.audit_logs.length === 0 ? (
-                  <li className="py-10 text-center text-muted-foreground">No audit events for this device.</li>
-                ) : (
-                  detail.audit_logs.map((a) => (
-                    <li key={a.id} className="flex items-center justify-between gap-3 rounded-lg px-2.5 py-2.5">
-                      <div className="min-w-0">
-                        <p className="font-medium text-foreground">{auditLabel(a.action)}</p>
-                        <p className="truncate text-xs text-muted-foreground">
-                          {actorLabel(a)} · <time dateTime={a.created_at} title={absoluteTime(a.created_at)}>{formatRelativeTime(a.created_at)}</time>
-                        </p>
-                      </div>
-                      <Badge tone={outcomeTone(a.outcome)}>{a.outcome}</Badge>
-                    </li>
-                  ))
-                ))}
-            </ol>
-          </Card>
-          </>
+              ))}
+            {tab === "actions" &&
+              detail.actions.map((a) => (
+                <Row
+                  key={a.id}
+                  title={describeAction(a, capabilities?.actions, d)}
+                  description={
+                    <>
+                      <time dateTime={a.created_at} title={absoluteTime(a.created_at)}>
+                        {formatRelativeTime(a.created_at)}
+                      </time>
+                      , {a.message || a.requested_by_email}
+                    </>
+                  }
+                  action={<Badge tone={actionTone(a.status)}>{actionStatusLabel(a.status)}</Badge>}
+                />
+              ))}
+            {tab === "wake" &&
+              detail.wake_requests.map((w) => (
+                <Row
+                  key={w.id}
+                  title={
+                    <time dateTime={w.sent_at} title={absoluteTime(w.sent_at)}>
+                      {formatRelativeTime(w.sent_at)}
+                    </time>
+                  }
+                  description={
+                    <>
+                      {w.requested_by_email}
+                      {w.reconnected_at && `, back online ${formatRelativeTime(w.reconnected_at)}`}
+                      {w.error_message && `, ${w.error_message}`}
+                    </>
+                  }
+                  action={<Badge tone={wakeTone(w.status)}>{wakeStatusLabel(w.status)}</Badge>}
+                />
+              ))}
+            {(tab === "audit" ? detail.audit_logs : tab === "actions" ? detail.actions : detail.wake_requests).length === 0 && (
+              <p className="py-4 text-sm text-muted-foreground">Nothing yet.</p>
+            )}
+          </Section>
         )}
 
         {activeSection === "settings" && (
           <>
-          <Card>
-            <CardHeader
-              title="Device record"
-              description="Name, hardware details and Wake-on-LAN addressing."
+            <Section
+              title="Device"
               action={
-                <Button variant="outline" size="sm" onClick={() => setEditOpen(true)}>
+                <Button variant="secondary" onClick={() => setEditOpen(true)}>
                   <Pencil className="h-3.5 w-3.5" /> Edit
                 </Button>
               }
-            />
-            <dl className="divide-y divide-border px-4 py-1 sm:px-5">
-              <DataRow label="Name">{d.name}</DataRow>
-              <DataRow label="Kind">{d.kind}</DataRow>
-              <DataRow label="Wake MAC" mono>{d.mac_address || "—"}</DataRow>
-            </dl>
-          </Card>
-          <DeviceLabels key={d.id} device={d} onSaved={() => load()} />
-          {isAdmin && (
-            <Card className="border-danger/20">
-              <CardHeader title="Danger zone" description="These take effect immediately." />
-              <ul className="divide-y divide-border px-4 py-1 sm:px-5">
-                {d.agent_enrolled && (
-                  <li className="flex flex-wrap items-center justify-between gap-3 py-3">
-                    <div className="min-w-0 flex-1 basis-56">
-                      <p className="text-sm font-medium text-foreground">Revoke agent credentials</p>
-                      <p className="text-xs text-muted-foreground">Disconnects the agent. The device and its history stay.</p>
-                    </div>
-                    <Button variant="outline" size="sm" onClick={() => setRevokeOpen(true)}>
-                      <Unplug className="h-3.5 w-3.5" /> Revoke
+            >
+              <dl className="divide-y divide-border">
+                <DataRow label="Name">{d.name}</DataRow>
+                <DataRow label="Kind">
+                  <span className="capitalize">{d.kind}</span>
+                </DataRow>
+                <DataRow label="Wake address" mono>
+                  <Address value={d.mac_address} label="MAC address" />
+                </DataRow>
+                <DataRow label="Sent to" mono>
+                  {d.broadcast_address || "Automatic"}, port {d.wol_port || 9}
+                </DataRow>
+                <DataRow label="Wake support">{WOL_META[d.wol_supported].label}</DataRow>
+              </dl>
+            </Section>
+            <WakeReadiness device={d} />
+            <DeviceLabels key={d.id} device={d} onSaved={() => load()} />
+            {isAdmin && (
+              <Section title="Access">
+                <Row
+                  title={d.agent_enrolled ? "Set up the agent again" : "Set up the agent"}
+                  description={
+                    d.agent_enrolled
+                      ? `Creates a new token. The current one starts with ${d.agent_token_prefix}, from ${d.agent_enrolled_at ? formatRelativeTime(d.agent_enrolled_at) : "an unknown date"}.`
+                      : "Creates a token and shows the command to run on the device."
+                  }
+                  action={
+                    <Button variant="secondary" onClick={() => setEnrollOpen(true)}>
+                      <KeyRound className="h-3.5 w-3.5" /> Create token
                     </Button>
-                  </li>
+                  }
+                />
+                {d.agent_enrolled && (
+                  <Row
+                    title="Disconnect the agent"
+                    description="Its token stops working at once. The device and its history stay."
+                    action={
+                      <Button variant="danger-ghost" onClick={() => setRevokeOpen(true)}>
+                        <Unplug className="h-3.5 w-3.5" /> Disconnect
+                      </Button>
+                    }
+                  />
                 )}
-                <li className="flex flex-wrap items-center justify-between gap-3 py-3">
-                  <div className="min-w-0 flex-1 basis-56">
-                    <p className="text-sm font-medium text-foreground">Delete device</p>
-                    <p className="text-xs text-muted-foreground">Removes it with all metrics, wake history and actions.</p>
-                  </div>
-                  <Button variant="outline" size="sm" className="text-danger hover:border-danger/40 hover:bg-danger/10" onClick={() => setDeleteOpen(true)}>
-                    <Trash2 className="h-3.5 w-3.5" /> Delete
-                  </Button>
-                </li>
-              </ul>
-            </Card>
-          )}
+                <Row
+                  title="Delete this device"
+                  description="Removes it with all measurements, wakes and actions."
+                  action={
+                    <Button variant="danger-ghost" onClick={() => setDeleteOpen(true)}>
+                      <Trash2 className="h-3.5 w-3.5" /> Delete
+                    </Button>
+                  }
+                />
+              </Section>
+            )}
           </>
         )}
       </div>
 
+      {remote.element}
       <DeviceFormModal open={editOpen} onClose={() => setEditOpen(false)} device={d} onSaved={() => load()} />
       <EnrollDeviceModal open={enrollOpen} onClose={() => setEnrollOpen(false)} targetDevice={d} />
 
@@ -787,9 +633,9 @@ export default function DeviceDetailPage() {
         open={revokeOpen}
         onClose={() => setRevokeOpen(false)}
         onConfirm={revokeAgent}
-        title="Revoke agent credentials?"
-        description={`${d.name} is disconnected immediately and its token stops working. Reconnecting needs a new enrollment token.`}
-        confirmLabel="Revoke credentials"
+        title={`Disconnect ${d.name}?`}
+        description={"The agent is cut off at once and its token stops working. Connecting it again needs a new token."}
+        confirmLabel="Disconnect"
         busy={busyKey === "revoke"}
       />
       <ConfirmModal

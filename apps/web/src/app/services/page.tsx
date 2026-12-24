@@ -7,7 +7,7 @@ import { formatRelativeTime, type Device, type ServiceId } from "@compute-hub/ap
 import { Badge, Callout, Card, EmptyState, SectionHeader, SegmentedControl, StatGrid, StatTile, StatusBadge } from "@compute-hub/ui";
 import { useApp } from "@/components/app-provider";
 import { DeviceGlyph } from "@/components/device-ui";
-import { ServiceCard, useServiceActions } from "@/components/service-ui";
+import { ServiceItem, useServiceActions } from "@/components/service-ui";
 import { platformLine, sortDevices } from "@/lib/device";
 import { SERVICE_META, installedServices } from "@/lib/services";
 
@@ -37,11 +37,11 @@ function DeviceSection({ device, filter }: { device: Device; filter: Filter }) {
           Offline. Showing the last report from {formatRelativeTime(device.services_updated_at)}; controls are unavailable until the agent reconnects.
         </p>
       )}
-      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2 min-[1700px]:grid-cols-3">
+      <ul className="border-t border-border">
         {services.map((s) => (
-          <ServiceCard key={s.id} device={device} service={s} actions={actions} />
+          <ServiceItem key={s.id} device={device} service={s} actions={actions} />
         ))}
-      </div>
+      </ul>
       {actions.modal}
     </section>
   );

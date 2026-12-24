@@ -115,6 +115,60 @@ export function CardBody({ className, ...props }: React.HTMLAttributes<HTMLDivEl
   return <div className={cn("px-4 py-4 sm:px-5", className)} {...props} />;
 }
 
+/** A titled part of a page, set apart by space and a hairline instead of a box. */
+export function Section({
+  title,
+  description,
+  action,
+  children,
+  className,
+}: {
+  title: string;
+  description?: React.ReactNode;
+  action?: React.ReactNode;
+  children: React.ReactNode;
+  className?: string;
+}) {
+  const id = React.useId();
+  return (
+    <section aria-labelledby={id} className={cn("min-w-0", className)}>
+      <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-4 gap-y-2 pb-2">
+        <div className="min-w-0">
+          <h2 id={id} className="text-base font-semibold text-foreground">
+            {title}
+          </h2>
+          {description && <p className="text-sm text-muted-foreground">{description}</p>}
+        </div>
+        {action && <div className="flex shrink-0 items-center gap-2">{action}</div>}
+      </div>
+      <div className="border-t border-border">{children}</div>
+    </section>
+  );
+}
+
+/** One line in a Section: what it is, a short explanation, and what can be done. */
+export function Row({
+  title,
+  description,
+  action,
+  className,
+}: {
+  title: React.ReactNode;
+  description?: React.ReactNode;
+  action?: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <div className={cn("flex items-center justify-between gap-4 border-b border-border py-3", className)}>
+      <div className="min-w-0 flex-1">
+        <div className="text-sm font-medium break-words text-foreground">{title}</div>
+        {description && <div className="text-sm break-words text-muted-foreground">{description}</div>}
+      </div>
+      {action && <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">{action}</div>}
+    </div>
+  );
+}
+
 /* -------------------------------------------------------------------------- */
 /* Badges & status                                                             */
 /* -------------------------------------------------------------------------- */
@@ -495,12 +549,12 @@ export function DataRow({
   mono?: boolean;
 }) {
   return (
-    <div className="flex min-h-9 items-center justify-between gap-3 py-1.5 text-xs">
+    <div className="flex min-h-10 items-center justify-between gap-3 py-1.5 text-sm">
       <dt className="shrink-0 text-muted-foreground">{label}</dt>
       <dd
         className={cn(
           "flex min-w-0 items-center gap-1 text-right font-medium text-foreground",
-          mono && "font-mono text-xs tabular-nums"
+          mono && "font-mono tabular-nums"
         )}
       >
         {children}

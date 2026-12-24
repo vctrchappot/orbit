@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { ApiError, type Device } from "@compute-hub/api-client";
-import { Button, Card, CardHeader, Field, Input } from "@compute-hub/ui";
+import { Button, Field, Input, Section } from "@compute-hub/ui";
 import { api } from "@/lib/api";
 import { useApp } from "./app-provider";
 
@@ -33,9 +33,8 @@ export function DeviceLabels({ device, onSaved }: { device: Device; onSaved: () 
   };
 
   return (
-    <Card>
-      <CardHeader title="Group and tags" />
-      <form onSubmit={save} className="space-y-3 px-4 py-4 sm:px-5">
+    <Section title="Group and tags" description="Filter the device list by these.">
+      <form onSubmit={save} className="max-w-md space-y-4 pt-4">
         <Field label="Group" htmlFor="device-group">
           <Input id="device-group" list="device-groups" value={group} disabled={!canEdit} onChange={(e) => setGroup(e.target.value)} placeholder="e.g. Office" />
           <datalist id="device-groups">
@@ -48,11 +47,11 @@ export function DeviceLabels({ device, onSaved }: { device: Device; onSaved: () 
           <Input id="device-tags" value={tags} disabled={!canEdit} autoCapitalize="none" onChange={(e) => setTags(e.target.value)} placeholder="gpu, always-on" />
         </Field>
         {canEdit && (
-          <Button type="submit" size="sm" loading={busy} disabled={!dirty}>
+          <Button type="submit" variant="secondary" loading={busy} disabled={!dirty}>
             Save
           </Button>
         )}
       </form>
-    </Card>
+    </Section>
   );
 }

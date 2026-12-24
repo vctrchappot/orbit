@@ -10,6 +10,15 @@ const nextConfig: NextConfig = {
     if (!isServer) config.output.environment = { ...config.output.environment, asyncFunction: true };
     return config;
   },
+  // Files, sessions and network moved to each device; old links keep working.
+  async redirects() {
+    const device = [{ type: "query" as const, key: "device", value: "(?<id>[\\w-]+)" }];
+    return [
+      { source: "/files", has: device, destination: "/devices/:id#files", permanent: false },
+      { source: "/sessions", has: device, destination: "/devices/:id#remote", permanent: false },
+      { source: "/:page(files|sessions|network)", destination: "/devices", permanent: false },
+    ];
+  },
   async rewrites() {
     return [
       {

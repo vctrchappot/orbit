@@ -34,87 +34,98 @@ export function RemoteTerminal({ deviceId, deviceName, ticket, onClose }: { devi
 
   useEffect(() => {
     if (!host.current) return;
-    const term = new Terminal({
-      cursorBlink: true,
-      fontSize: window.innerWidth < 640 ? 12 : 13,
-      fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
-      scrollback: 5000,
-      theme: { background: "#0a0a0a" },
-    });
-    const fit = new FitAddon();
-    term.loadAddon(fit);
-    term.open(host.current);
-    fit.fit();
+    const element = host.current;
+    const start = () => {
+      const term = new Terminal({
+        cursorBlink: true,
+        fontSize: window.innerWidth < 640 ? 12 : 13,
+        fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+        scrollback: 5000,
+        theme: { background: "#0a0a0a" },
+      });
+      const fit = new FitAddon();
+      term.loadAddon(fit);
+      term.open(element);
+      fit.fit();
 
-    const url = buildWsUrl(
-      `/api/v1/devices/${encodeURIComponent(deviceId)}/terminal/ws?ticket=${encodeURIComponent(ticket)}&cols=${term.cols}&rows=${term.rows}`,
-      process.env.NEXT_PUBLIC_CORE_WS_URL || undefined,
-    );
-    const ws = new WebSocket(url);
-    ws.binaryType = "arraybuffer";
-    const encoder = new TextEncoder();
-    let ended = false;
-    let disposed = false;
-    let openedAt = 0;
-    // The window stays open with the reason, so the last output can be read.
-    const end = (reason: string) => {
-      if (ended || disposed) return;
-      ended = true;
-      setStatus(reason);
-      term.options.cursorBlink = false;
-      term.write(`\r\n\x1b[0m\x1b[2m[${reason}. Press Enter to close.]\x1b[0m\x1b[?25l`);
-    };
-    send.current = (data) => {
-      if (ended) {
-        if (data === "\r" || data === "\x04") close.current();
-        return;
-      }
-      if (ws.readyState === WebSocket.OPEN) ws.send(encoder.encode(data));
-      term.focus();
-    };
-    const resize = () => {
-      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }));
-    };
-
-    ws.onopen = () => {
-      openedAt = Date.now();
-      setStatus("Connected");
-      term.focus();
-    };
-    ws.onmessage = (e) => {
-      if (typeof e.data === "string") {
-        const msg = JSON.parse(e.data) as { type: string; code?: number; message?: string };
-        if (msg.type === "exit") {
-          // Like any terminal app: leaving the shell closes the window. The code
-          // is that of the last command, so it says nothing about a problem. A
-          // shell that was killed or never really started is one, though.
-          const code = msg.code ?? 0;
-          if (code === 0 || (code > 0 && Date.now() - openedAt > 2000)) {
-            ended = true;
-            close.current();
-          } else {
-            end(code < 0 ? "The shell was terminated" : `The shell exited with code ${code}`);
-          }
-        } else if (msg.type === "error") {
-          end(msg.message ?? "The device reported an error");
+      const url = buildWsUrl(
+        `/api/v1/devices/${encodeURIComponent(deviceId)}/terminal/ws?ticket=${encodeURIComponent(ticket)}&cols=${term.cols}&rows=${term.rows}`,
+        process.env.NEXT_PUBLIC_CORE_WS_URL || undefined,
+      );
+      const ws = new WebSocket(url);
+      ws.binaryType = "arraybuffer";
+      const encoder = new TextEncoder();
+      let ended = false;
+      let disposed = false;
+      let openedAt = 0;
+      // The window stays open with the reason, so the last output can be read.
+      const end = (reason: string) => {
+        if (ended || disposed) return;
+        ended = true;
+        setStatus(reason);
+        term.options.cursorBlink = false;
+        term.write(`\r\n\x1b[0m\x1b[2m[${reason}. Press Enter to close.]\x1b[0m\x1b[?25l`);
+      };
+      send.current = (data) => {
+        if (ended) {
+          if (data === "\r" || data === "\x04") close.current();
+          return;
         }
-        return;
-      }
-      term.write(new Uint8Array(e.data as ArrayBuffer));
-    };
-    ws.onclose = (e) => end(e.reason && e.reason !== "closed" ? e.reason : "Disconnected");
-    const onData = term.onData((d) => send.current(d));
-    const onResize = term.onResize(resize);
-    const observer = new ResizeObserver(() => fit.fit());
-    observer.observe(host.current);
+        if (ws.readyState === WebSocket.OPEN) ws.send(encoder.encode(data));
+        term.focus();
+      };
+      const resize = () => {
+        if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }));
+      };
 
+      ws.onopen = () => {
+        openedAt = Date.now();
+        setStatus("Connected");
+        term.focus();
+      };
+      ws.onmessage = (e) => {
+        if (typeof e.data === "string") {
+          const msg = JSON.parse(e.data) as { type: string; code?: number; message?: string };
+          if (msg.type === "exit") {
+            // Like any terminal app: leaving the shell closes the window. The code
+            // is that of the last command, so it says nothing about a problem. A
+            // shell that was killed or never really started is one, though.
+            const code = msg.code ?? 0;
+            if (code === 0 || (code > 0 && Date.now() - openedAt > 2000)) {
+              ended = true;
+              close.current();
+            } else {
+              end(code < 0 ? "The shell was terminated" : `The shell exited with code ${code}`);
+            }
+          } else if (msg.type === "error") {
+            end(msg.message ?? "The device reported an error");
+          }
+          return;
+        }
+        term.write(new Uint8Array(e.data as ArrayBuffer));
+      };
+      ws.onclose = (e) => end(e.reason && e.reason !== "closed" ? e.reason : "Disconnected");
+      const onData = term.onData((d) => send.current(d));
+      const onResize = term.onResize(resize);
+      const observer = new ResizeObserver(() => fit.fit());
+      observer.observe(element);
+
+      return () => {
+        disposed = true;
+        observer.disconnect();
+        onData.dispose();
+        onResize.dispose();
+        ws.close();
+        term.dispose();
+      };
+    };
+    // The ticket works once. React mounts twice in development, so only the
+    // mount that stays may spend it.
+    let stop: (() => void) | undefined;
+    const timer = window.setTimeout(() => (stop = start()), 0);
     return () => {
-      disposed = true;
-      observer.disconnect();
-      onData.dispose();
-      onResize.dispose();
-      ws.close();
-      term.dispose();
+      window.clearTimeout(timer);
+      stop?.();
     };
   }, [deviceId, ticket]);
 

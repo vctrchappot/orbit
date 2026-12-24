@@ -5,9 +5,7 @@ import {
   ChevronRight,
   Download,
   File as FileIcon,
-  FileText,
   Folder,
-  FolderOpen,
   RefreshCw,
   ShieldCheck,
   Upload,
@@ -16,29 +14,23 @@ import {
   ApiError,
   formatBytes,
   formatRelativeTime,
+  type Device,
   type FileContentResponse,
   type FileEntry,
   type FileListResponse,
 } from "@compute-hub/api-client";
-import {
-  Button,
-  Card,
-  EmptyState,
-  Input,
-  Label,
-  SectionHeader,
-  StatusBadge,
-} from "@compute-hub/ui";
+import { Button, Input, Label, Section, Select, buttonVariants } from "@compute-hub/ui";
 import { api } from "@/lib/api";
 import { useApp } from "@/components/app-provider";
+import { CodeBlock } from "@/components/code-block";
 import { Modal } from "@/components/modal";
 
-export default function FilesPage() {
-  const { devices, user, toast } = useApp();
+/** The folders a device shares, with a text preview and transfers. */
+export function FileBrowser({ device }: { device: Device }) {
+  const { user, toast } = useApp();
   const isAdmin = user?.role === "admin";
   const canOperate = isAdmin || user?.role === "operator";
 
-  const [selectedDeviceId, setSelectedDeviceId] = useState("");
   const [rootId, setRootId] = useState("");
   const [relPath, setRelPath] = useState("");
   const [listing, setListing] = useState<FileListResponse | null>(null);
@@ -55,32 +47,9 @@ export default function FilesPage() {
   const [uploading, setUploading] = useState(false);
   const [progress, setProgress] = useState(0);
 
-  const onlineWithRoots = useMemo(
-    () =>
-      devices.filter(
-        (d) => !d.is_demo && d.status === "online" && (d.capabilities.file_roots?.length ?? 0) > 0
-      ),
-    [devices]
-  );
-
-  useEffect(() => {
-    if (selectedDeviceId) return;
-    if (typeof window !== "undefined") {
-      const fromUrl = new URLSearchParams(window.location.search).get("device");
-      if (fromUrl && devices.some((d) => d.id === fromUrl)) {
-        setSelectedDeviceId(fromUrl);
-        return;
-      }
-    }
-    if (onlineWithRoots[0]) {
-      setSelectedDeviceId(onlineWithRoots[0].id);
-    } else if (devices[0]) {
-      setSelectedDeviceId(devices[0].id);
-    }
-  }, [devices, onlineWithRoots, selectedDeviceId]);
-
-  const selectedDevice = devices.find((d) => d.id === selectedDeviceId) ?? null;
-  const roots = selectedDevice?.capabilities.file_roots ?? [];
+  const deviceId = device.id;
+  const online = device.status === "online";
+  const roots = useMemo(() => device.capabilities.file_roots ?? [], [device.capabilities.file_roots]);
 
   useEffect(() => {
     if (roots.length > 0 && !roots.some((r) => r.id === rootId)) {
@@ -93,18 +62,18 @@ export default function FilesPage() {
       setListing(null);
       setPreview(null);
     }
-  }, [selectedDeviceId, roots, rootId]);
+  }, [roots, rootId]);
 
   const loadDir = useCallback(
     async (targetRoot: string, targetPath: string) => {
-      if (!selectedDevice || selectedDevice.is_demo || selectedDevice.status !== "online" || !targetRoot) {
+      if (!online || !canOperate || !targetRoot) {
         setListing(null);
         return;
       }
       setLoading(true);
       setListError("");
       try {
-        const res = await api.listDeviceFiles(selectedDevice.id, targetRoot, targetPath);
+        const res = await api.listDeviceFiles(deviceId, targetRoot, targetPath);
         setListing(res);
       } catch (err) {
         setListError(err instanceof ApiError ? err.message : "Failed to list directory");
@@ -113,7 +82,7 @@ export default function FilesPage() {
         setLoading(false);
       }
     },
-    [selectedDevice]
+    [deviceId, online, canOperate]
   );
 
   useEffect(() => {
@@ -128,9 +97,9 @@ export default function FilesPage() {
       setPreview(null);
       return;
     }
-    if (!selectedDevice || !rootId) return;
+    if (!rootId) return;
     // Too large to preview, but it can still be downloaded as a stream.
-    if (entry.size > 5 * 1024 * 1024 && selectedDevice.capabilities.file_stream) {
+    if (entry.size > 5 * 1024 * 1024 && device.capabilities.file_stream) {
       setPreviewError("");
       setPreview({ root_id: rootId, rel_path: entry.rel_path, name: entry.name, size: entry.size, sha256: "", is_text: false, text: "", truncated_preview: false });
       return;
@@ -138,7 +107,7 @@ export default function FilesPage() {
     setPreviewLoading(true);
     setPreviewError("");
     try {
-      const res = await api.readDeviceFile(selectedDevice.id, rootId, entry.rel_path);
+      const res = await api.readDeviceFile(device.id, rootId, entry.rel_path);
       setPreview(res);
     } catch (err) {
       setPreview(null);
@@ -150,8 +119,8 @@ export default function FilesPage() {
 
   const handleUpload = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedDevice || !rootId || !uploadFile) return;
-    const streaming = Boolean(selectedDevice.capabilities.file_stream);
+    if (!rootId || !uploadFile) return;
+    const streaming = Boolean(device.capabilities.file_stream);
     if (!streaming && uploadFile.size > 5 * 1024 * 1024) {
       toast("File exceeds the 5 MiB upload limit", "error");
       return;
@@ -160,7 +129,7 @@ export default function FilesPage() {
     try {
       const target = relPath ? `${relPath}/${uploadFile.name}` : uploadFile.name;
       if (streaming) {
-        await api.uploadDeviceFileStream(selectedDevice.id, rootId, target, uploadFile, uploadOverwrite, setProgress);
+        await api.uploadDeviceFileStream(device.id, rootId, target, uploadFile, uploadOverwrite, setProgress);
       } else {
       const buf = await uploadFile.arrayBuffer();
       const bytes = new Uint8Array(buf);
@@ -168,7 +137,7 @@ export default function FilesPage() {
       for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
       const dataBase64 = btoa(bin);
       const targetRel = relPath ? `${relPath}/${uploadFile.name}` : uploadFile.name;
-      await api.uploadDeviceFile(selectedDevice.id, {
+      await api.uploadDeviceFile(device.id, {
         root_id: rootId,
         rel_path: targetRel,
         data_base64: dataBase64,
@@ -191,122 +160,60 @@ export default function FilesPage() {
   const crumbs = relPath ? relPath.split("/").filter(Boolean) : [];
 
   return (
-    <div className="space-y-6">
-      <SectionHeader
-        title="Files"
-        description="Root-allowlisted file browsing, text preview, and SHA-256 verified transfers over your agent connection."
-        actions={
-          selectedDevice && rootId && selectedDevice.capabilities.file_write_enabled && isAdmin ? (
-            <Button size="sm" onClick={() => setUploadOpen(true)}>
-              <Upload className="h-3.5 w-3.5" />
-              Upload File
-            </Button>
-          ) : null
-        }
-      />
-
-      <Card className="p-4">
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 sm:items-end">
-          <div className="space-y-1.5">
-            <Label htmlFor="files-dev">Device</Label>
-            <select
-              id="files-dev"
-              value={selectedDeviceId}
-              onChange={(e) => {
-                setSelectedDeviceId(e.target.value);
-                setRelPath("");
-                setPreview(null);
-              }}
-              className="flex h-9 w-full rounded-lg border border-border bg-background px-3 text-sm text-foreground"
-            >
-              {devices.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.name} {d.is_demo ? "(DEMO)" : `(${d.status})`}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="space-y-1.5">
-            <Label htmlFor="files-root">Allowlisted Root</Label>
-            <select
-              id="files-root"
-              value={rootId}
-              disabled={roots.length === 0}
-              onChange={(e) => {
-                setRootId(e.target.value);
-                setRelPath("");
-                setPreview(null);
-              }}
-              className="flex h-9 w-full rounded-lg border border-border bg-background px-3 text-sm text-foreground disabled:opacity-50"
-            >
-              {roots.length === 0 ? (
-                <option value="">No roots configured</option>
-              ) : (
-                roots.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.label} ({r.read_only ? "Read-only" : "Read/Write"})
-                  </option>
-                ))
-              )}
-            </select>
-          </div>
-
-          <div className="flex items-center justify-between gap-2 sm:justify-end">
-            {selectedDevice && <StatusBadge status={selectedDevice.status} />}
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={!rootId || loading}
-              onClick={() => loadDir(rootId, relPath)}
-            >
-              <RefreshCw className="h-3.5 w-3.5" /> Refresh
-            </Button>
-          </div>
-        </div>
-      </Card>
-
+    <>
       {!canOperate ? (
-        <EmptyState
-          icon={<FolderOpen className="h-5 w-5" />}
-          title="Operator role required"
-          description="File browsing requires the operator or admin role."
-        />
-      ) : !selectedDevice || selectedDevice.is_demo ? (
-        <EmptyState
-          icon={<FolderOpen className="h-5 w-5" />}
-          title="Select an enrolled device"
-          description="Demo devices do not expose files. Enroll a real device with --file-roots to browse allowlisted folders."
-        />
-      ) : selectedDevice.status !== "online" ? (
-        <EmptyState
-          icon={<FolderOpen className="h-5 w-5" />}
-          title={`${selectedDevice.name} is ${selectedDevice.status}`}
-          description="File browsing requires a live agent connection."
-        />
+        <p className="text-sm text-muted-foreground">Browsing files needs the operator role.</p>
+      ) : !online ? (
+        <p className="text-sm text-muted-foreground">Files can be browsed while the device is online.</p>
       ) : roots.length === 0 ? (
-        <Card className="p-6">
-          <div className="space-y-2 text-xs">
-            <h2 className="text-sm font-semibold text-foreground">
-              File browsing is disabled on {selectedDevice.name}
-            </h2>
-            <p className="text-muted-foreground">
-              For least privilege, agents expose zero directories by default and never weaken macOS
-              TCC or FileVault permissions. Opt in specific folders locally on the device:
-            </p>
-            <pre className="overflow-x-auto rounded-lg border border-border bg-muted p-3 font-mono text-xs text-foreground">
-              compute-hub-agent configure --file-roots &quot;~/Documents,~/Projects&quot;
-            </pre>
-            <p className="text-muted-foreground">
-              Add <code>--allow-file-write=true</code> if you also want admin uploads (max 5 MiB,
-              SHA-256 verified), then restart the agent.
+        <Section title="No folders are shared yet" description="A device shares nothing until you choose folders on it. Run this once there:">
+          <div className="space-y-3 pt-4">
+            <CodeBlock
+              value={'compute-hub-agent configure --file-roots "~/Documents,~/Projects"'}
+              title={device.os === "windows" ? "PowerShell on the device" : "Terminal on the device"}
+            />
+            <p className="text-sm text-muted-foreground">
+              Add <code className="font-mono text-foreground">--allow-file-write=true</code> to allow uploads as well, then restart the agent.
             </p>
           </div>
-        </Card>
+        </Section>
       ) : (
-        <div className="grid gap-4 lg:grid-cols-5">
-          <Card className="overflow-hidden lg:col-span-3">
-            <div className="flex flex-wrap items-center gap-1 border-b border-border bg-muted/40 px-4 py-2.5 text-xs">
+        <div className="grid gap-x-10 gap-y-8 lg:grid-cols-5">
+          <div className="min-w-0 lg:col-span-3">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-3">
+              {roots.length > 1 ? (
+                <Select
+                  aria-label="Shared folder"
+                  value={rootId}
+                  onChange={(e) => {
+                    setRootId(e.target.value);
+                    setRelPath("");
+                    setPreview(null);
+                  }}
+                  className="w-56"
+                >
+                  {roots.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.label}
+                      {r.read_only ? " (read-only)" : ""}
+                    </option>
+                  ))}
+                </Select>
+              ) : (
+                <h2 className="text-base font-semibold text-foreground">{roots[0].label}</h2>
+              )}
+              <div className="flex gap-2">
+                <Button variant="secondary" disabled={!rootId || loading} onClick={() => loadDir(rootId, relPath)}>
+                  <RefreshCw className="h-3.5 w-3.5" /> Refresh
+                </Button>
+                {rootId && device.capabilities.file_write_enabled && isAdmin && (
+                  <Button variant="secondary" onClick={() => setUploadOpen(true)}>
+                    <Upload className="h-3.5 w-3.5" /> Upload
+                  </Button>
+                )}
+              </div>
+            </div>
+            <div className={`flex flex-wrap items-center gap-1 pb-2 text-sm ${crumbs.length ? "" : "hidden"}`}>
               <button
                 onClick={() => {
                   setRelPath("");
@@ -336,28 +243,28 @@ export default function FilesPage() {
             </div>
 
             {listError && (
-              <div className="border-b border-danger/25 bg-danger/10 px-4 py-2.5 text-xs text-danger">
+              <div className="rounded-lg bg-danger/10 px-3 py-2.5 text-sm text-danger">
                 {listError}
               </div>
             )}
 
             {loading ? (
-              <p className="py-10 text-center text-xs text-muted-foreground">Loading directory…</p>
+              <p className="border-t border-border py-4 text-sm text-muted-foreground">Loading…</p>
             ) : !listing || listing.entries.length === 0 ? (
-              <p className="py-10 text-center text-xs text-muted-foreground">Directory is empty.</p>
+              <p className="border-t border-border py-4 text-sm text-muted-foreground">This folder is empty.</p>
             ) : (
-              <div className="divide-y divide-border text-xs">
+              <div className="divide-y divide-border border-y border-border text-sm">
                 {listing.entries.map((entry) => (
                   <button
                     key={entry.rel_path}
                     onClick={() => openEntry(entry)}
-                    className={`flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors hover:bg-muted/50 ${
-                      preview?.rel_path === entry.rel_path ? "bg-muted/70" : ""
+                    className={`flex w-full items-center justify-between gap-3 px-1 py-2.5 text-left transition-colors hover:bg-card ${
+                      preview?.rel_path === entry.rel_path ? "bg-card" : ""
                     }`}
                   >
                     <div className="flex min-w-0 items-center gap-2.5">
                       {entry.is_dir ? (
-                        <Folder className="h-4 w-4 shrink-0 text-amber-500" />
+                        <Folder className="h-4 w-4 shrink-0 text-accent" />
                       ) : (
                         <FileIcon className="h-4 w-4 shrink-0 text-muted-foreground" />
                       )}
@@ -371,22 +278,19 @@ export default function FilesPage() {
                 ))}
               </div>
             )}
-          </Card>
+          </div>
 
-          <Card className="flex flex-col p-4 lg:col-span-2">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <FileText className="h-4 w-4 text-muted-foreground" />
-                <h2 className="text-sm font-semibold text-foreground">File Preview</h2>
-              </div>
+          <div className="flex min-w-0 flex-col lg:col-span-2">
+            <div className="flex min-h-8 items-center justify-between gap-2">
+              <h2 className="text-base font-semibold text-foreground">Preview</h2>
               {preview && (
                 <a
                   href={
-                    selectedDevice.capabilities.file_stream
-                      ? api.deviceFileStreamUrl(selectedDevice.id, preview.root_id, preview.rel_path)
-                      : api.deviceFileDownloadUrl(selectedDevice.id, preview.root_id, preview.rel_path)
+                    device.capabilities.file_stream
+                      ? api.deviceFileStreamUrl(device.id, preview.root_id, preview.rel_path)
+                      : api.deviceFileDownloadUrl(device.id, preview.root_id, preview.rel_path)
                   }
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted"
+                  className={buttonVariants({ variant: "secondary" })}
                 >
                   <Download className="h-3.5 w-3.5" />
                   Download
@@ -395,14 +299,14 @@ export default function FilesPage() {
             </div>
 
             {previewLoading ? (
-              <p className="py-10 text-center text-xs text-muted-foreground">Reading file…</p>
+              <p className="mt-3 border-t border-border py-4 text-sm text-muted-foreground">Reading the file…</p>
             ) : previewError ? (
               <p className="mt-3 rounded-lg border border-danger/25 bg-danger/10 p-3 text-xs text-danger">
                 {previewError}
               </p>
             ) : !preview ? (
-              <p className="py-10 text-center text-xs text-muted-foreground">
-                Select a file on the left to inspect its text content or download it with SHA-256 verification.
+              <p className="mt-3 border-t border-border py-4 text-sm text-muted-foreground">
+                Choose a file to read or download it.
               </p>
             ) : (
               <div className="mt-3 flex flex-1 flex-col gap-3">
@@ -435,15 +339,15 @@ export default function FilesPage() {
                 )}
               </div>
             )}
-          </Card>
+          </div>
         </div>
       )}
 
       <Modal
         open={uploadOpen}
         onClose={() => setUploadOpen(false)}
-        title="Upload File"
-        description={`Uploads into ${roots.find((r) => r.id === rootId)?.label ?? "root"}${relPath ? "/" + relPath : ""} (${selectedDevice?.capabilities.file_stream ? "any size" : "max 5 MiB"}, SHA-256 verified).`}
+        title="Upload a file"
+        description={`Uploads into ${roots.find((r) => r.id === rootId)?.label ?? "root"}${relPath ? "/" + relPath : ""} (${device.capabilities.file_stream ? "any size" : "max 5 MiB"}, SHA-256 verified).`}
       >
         <form onSubmit={handleUpload} className="space-y-4">
           <div className="space-y-1.5">
@@ -480,6 +384,6 @@ export default function FilesPage() {
           </div>
         </form>
       </Modal>
-    </div>
+    </>
   );
 }

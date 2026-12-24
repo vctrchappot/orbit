@@ -54,7 +54,7 @@
 ## v0.6 — MCP Server Integration & Network Probes
 - [x] `services/mcp`: Pure-Go stdio MCP (JSON-RPC 2.0) server communicating exclusively with `services/core` REST APIs, read-only by default (`--allow-mutations` opt-in), with explicit `confirm: true` gates for destructive operations
 - [x] Dedicated scoped, revocable `chm_` API tokens (migration `0005_api_tokens.sql`) with fine-grained scopes (`read:devices`, `read:audit`, `read:workflows`, `write:wake`, `write:actions`, `write:workflows`), strict prohibition on credential/admin escalation, `actor_type: "mcp"` audit trail, and Settings UI token manager + copyable MCP config snippet
-- [x] Secondary private Tailscale/LAN reachability probe (`POST /api/v1/devices/{id}/probe`, `POST /api/v1/network/probe-all`, MCP `probe_device`, and live Network page diagnostics) with strict private/tailnet SSRF guard and honest separation from agent online status
+- [x] Secondary private Tailscale/LAN reachability probe (`POST /api/v1/devices/{id}/probe`, `POST /api/v1/network/probe-all`, MCP `probe_device`, and "Check connections" on the Devices page) with strict private/tailnet SSRF guard and honest separation from agent online status
 
 ## v0.7 — Production Operation
 - [x] Signed, opt-in agent self-updates with rollback (see `docs/agent-updates.md`)

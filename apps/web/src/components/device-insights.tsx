@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { ApiError, formatBytes, type Device, type ProcessInfo } from "@compute-hub/api-client";
-import { Button, Card, CardHeader, Input } from "@compute-hub/ui";
+import { Button, Input, Section } from "@compute-hub/ui";
 import { api } from "@/lib/api";
 import { useApp } from "./app-provider";
 import { ConfirmModal } from "./modal";
@@ -60,22 +60,21 @@ export function DeviceInsights({ device }: { device: Device }) {
 
   return (
     <>
-      <Card>
-        <CardHeader
-          title="Processes"
-          description="The 40 using the most memory"
+      <Section
+        title="Processes"
+        description="The 40 using the most memory"
           action={
-            <Button size="sm" variant="outline" disabled={!online} loading={loading === "processes"} onClick={() => void load("processes")}>
+            <Button variant="secondary" disabled={!online} loading={loading === "processes"} onClick={() => void load("processes")}>
               {processes ? "Refresh" : "Show"}
             </Button>
           }
-        />
+      >
         {shown && (
-          <div className="px-4 py-3 sm:px-5">
+          <div className="py-3">
             <Input type="search" placeholder="Filter by name" aria-label="Filter processes" value={filter} onChange={(e) => setFilter(e.target.value)} className="mb-2" />
             <ul className="max-h-80 divide-y divide-border overflow-y-auto">
               {shown.map((p) => (
-                <li key={p.pid} className="flex items-center gap-3 py-1.5 text-xs">
+                <li key={p.pid} className="flex items-center gap-3 py-1.5 text-sm">
                   <span className="min-w-0 flex-1 truncate text-foreground">{p.name}</span>
                   <span className="tabular-nums text-muted-foreground">{p.memory_bytes ? formatBytes(p.memory_bytes) : "—"}</span>
                   <span className="w-12 text-right tabular-nums text-muted-foreground">{p.cpu_percent != null ? `${p.cpu_percent.toFixed(0)}%` : ""}</span>
@@ -90,24 +89,23 @@ export function DeviceInsights({ device }: { device: Device }) {
             </ul>
           </div>
         )}
-      </Card>
+      </Section>
 
       {user?.role === "admin" && (
-        <Card>
-          <CardHeader
-            title="Agent log"
+        <Section
+          title="Agent log"
             action={
-              <Button size="sm" variant="outline" disabled={!online} loading={loading === "logs"} onClick={() => void load("logs")}>
+              <Button variant="secondary" disabled={!online} loading={loading === "logs"} onClick={() => void load("logs")}>
                 {lines ? "Refresh" : "Show"}
               </Button>
             }
-          />
+        >
           {lines && (
-            <pre className="max-h-80 overflow-auto px-4 py-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-all text-muted-foreground sm:px-5">
+            <pre className="max-h-80 overflow-auto py-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-all text-muted-foreground">
               {lines.length ? lines.join("\n") : "Nothing logged since the agent started."}
             </pre>
           )}
-        </Card>
+        </Section>
       )}
 
       <ConfirmModal

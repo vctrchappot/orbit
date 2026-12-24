@@ -1,11 +1,11 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { CircuitBoard as GpuIcon, Cpu, MemoryStick, Thermometer, Zap } from "lucide-react";
-import { formatBytes, type Device, type Gpu, type HistoryRange, type MetricHistoryResponse } from "@compute-hub/api-client";
-import { Badge, Card, CardBody, CardHeader, Meter, SegmentedControl, Skeleton, Sparkline, type SparkPoint } from "@compute-hub/ui";
+import { formatBytes, formatRelativeTime, type Device, type Gpu, type HistoryRange, type MetricHistoryResponse } from "@compute-hub/api-client";
+import { Meter, Row, Section, SegmentedControl, Skeleton, Sparkline, cn, type SparkPoint } from "@compute-hub/ui";
 import { api } from "@/lib/api";
-import { GPU_SOURCE_TEXT, gpuMemPercent, gpuVendorLabel } from "@/lib/services";
+import { ROW_COLUMNS, diskPercent, memPercent } from "@/lib/device";
+import { primaryGpu } from "@/lib/services";
 
 const RANGES: { value: HistoryRange; label: string }[] = [
   { value: "1h", label: "1h" },
@@ -21,58 +21,44 @@ function timeFormatter(range: HistoryRange) {
       : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
-function Trend({
+/** One measured thing: what it is now on the left and right, how it got there in between. */
+function LoadRow({
   label,
-  icon,
-  points,
+  sub,
+  value,
   peak,
-  format,
-  max,
-  domain,
-  gapMs,
-  range,
+  children,
 }: {
   label: string;
-  icon: React.ReactNode;
-  points: SparkPoint[];
-  peak: number | null;
-  format: (v: number) => string;
-  max?: number;
-  domain: [number, number];
-  gapMs: number;
-  range: HistoryRange;
+  sub?: string;
+  value: string;
+  peak?: string;
+  children?: React.ReactNode;
 }) {
-  const latest = points.length ? points[points.length - 1].v : null;
   return (
-    <div className="min-w-0 space-y-2">
-      <div className="flex items-baseline justify-between gap-2 text-xs">
-        <span className="flex items-center gap-1.5 text-muted-foreground [&_svg]:h-3.5 [&_svg]:w-3.5">
-          {icon}
-          {label}
-        </span>
-        <span className="truncate tabular-nums text-subtle-foreground">
-          {latest != null && <span className="font-medium text-foreground">{format(latest)}</span>}
-          {peak != null && <span> · peak {format(peak)}</span>}
-        </span>
+    <div className={cn("grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 border-b border-border py-3", ROW_COLUMNS)}>
+      <div className="min-w-0">
+        <h3 className="text-base font-semibold text-foreground">{label}</h3>
+        {sub && (
+          <p className="truncate text-sm text-muted-foreground" title={sub}>
+            {sub}
+          </p>
+        )}
       </div>
-      <Sparkline
-        points={points}
-        format={format}
-        max={max}
-        height={64}
-        label={`${label} over ${range}`}
-        domain={domain}
-        maxGapMs={gapMs}
-        formatTime={timeFormatter(range)}
-        emptyLabel={`No ${label.toLowerCase()} samples in this range`}
-      />
+      <div className="min-w-0 max-md:order-last max-md:col-span-2">{children}</div>
+      <div className="text-right tabular-nums">
+        <p className="text-base font-semibold text-foreground">{value}</p>
+        {peak && <p className="text-sm text-muted-foreground">{peak}</p>}
+      </div>
     </div>
   );
 }
 
-/** Downsampled CPU / memory / GPU history with a range picker. Gaps = no data. */
-export function MetricHistoryCard({ device, refreshKey }: { device: Device; refreshKey?: unknown }) {
-  const [range, setRange] = useState<HistoryRange>("1h");
+const pct = (v: number) => `${v.toFixed(0)}%`;
+
+/** What the device reports now, with its history over a chosen range. Gaps = no data. */
+export function DeviceLoad({ device, refreshKey }: { device: Device; refreshKey?: unknown }) {
+  const [range, setRange] = useState<HistoryRange>(device.status === "online" ? "1h" : "24h");
   const [data, setData] = useState<MetricHistoryResponse | null>(null);
   const [error, setError] = useState("");
 
@@ -121,118 +107,126 @@ export function MetricHistoryCard({ device, refreshKey }: { device: Device; refr
       memPeak: maxOf(memPct),
       gpu: pick((p) => p.gpu_avg),
       gpuPeak: maxOf((p) => p.gpu_max),
-      temp: pick((p) => p.gpu_temperature_max),
-      tempPeak: maxOf((p) => p.gpu_temperature_max),
+      battery: pick((p) => p.battery_avg),
       domain: [new Date(data.from).getTime(), new Date(data.to).getTime()] as [number, number],
       // A bucket boundary may fall between heartbeats; only call it a gap past ~2.5 buckets.
       gapMs: Math.max(data.bucket_seconds * 2500, 90_000),
-      samples: pts.reduce((n, p) => n + p.samples, 0),
-      firstAt: pts.length ? new Date(pts[0].t) : null,
     };
   }, [data]);
 
-  const hasGpu = (device.metrics?.gpus?.length ?? 0) > 0 || (series?.gpu.length ?? 0) > 0;
-  const hasTemp = (series?.temp.length ?? 0) > 0;
-
-  return (
-    <Card>
-      <CardHeader
-        title="Trends"
-        description={
-          data && series
-            ? [
-                `${series.samples} samples`,
-                `averaged per ${data.bucket_seconds >= 60 ? `${Math.round(data.bucket_seconds / 60)} min` : `${data.bucket_seconds}s`}`,
-                series.firstAt && series.firstAt.getTime() - series.domain[0] > data.bucket_seconds * 2000
-                  ? `data since ${timeFormatter(range)(series.firstAt)}`
-                  : null,
-                `kept ${Math.round(data.retention_hours / 24)} days`,
-              ]
-                .filter(Boolean)
-                .join(" · ")
-            : "Averaged history from agent heartbeats"
-        }
-        action={<SegmentedControl label="History range" value={range} onChange={setRange} options={RANGES} />}
+  const m = device.metrics;
+  const live = device.status === "online";
+  const memPct = memPercent(device);
+  const diskPct = diskPercent(device);
+  const gpus = m?.gpus ?? [];
+  const gpu = primaryGpu(device);
+  const chart = (label: string, points: SparkPoint[] | undefined, format = pct) =>
+    !series ? (
+      error ? null : <Skeleton className="h-12" />
+    ) : (
+      <Sparkline
+        points={points ?? []}
+        format={format}
+        max={100}
+        height={48}
+        label={`${label} over ${range}`}
+        domain={series.domain}
+        maxGapMs={series.gapMs}
+        formatTime={timeFormatter(range)}
+        emptyLabel={live ? "Collecting history…" : "Nothing measured in this range"}
       />
-      <CardBody>
-        {error ? (
-          <p className="py-6 text-center text-xs text-muted-foreground">{error}</p>
-        ) : !series ? (
-          <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-            <Skeleton className="h-20" />
-            <Skeleton className="h-20" />
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 gap-x-6 gap-y-5 md:grid-cols-2">
-            <Trend label="CPU" icon={<Cpu />} points={series.cpu} peak={series.cpuPeak} format={(v) => `${v.toFixed(0)}%`} max={100} domain={series.domain} gapMs={series.gapMs} range={range} />
-            <Trend label="Memory" icon={<MemoryStick />} points={series.mem} peak={series.memPeak} format={(v) => `${v.toFixed(0)}%`} max={100} domain={series.domain} gapMs={series.gapMs} range={range} />
-            {hasGpu && (
-              <Trend label="GPU" icon={<GpuIcon />} points={series.gpu} peak={series.gpuPeak} format={(v) => `${v.toFixed(0)}%`} max={100} domain={series.domain} gapMs={series.gapMs} range={range} />
-            )}
-            {hasTemp && (
-              <Trend label="GPU temperature" icon={<Thermometer />} points={series.temp} peak={series.tempPeak} format={(v) => `${v.toFixed(0)}°C`} max={Math.max(100, (series.tempPeak ?? 0) + 5)} domain={series.domain} gapMs={series.gapMs} range={range} />
-            )}
-          </div>
-        )}
-      </CardBody>
-    </Card>
+    );
+  const peak = (v: number | null | undefined) => (v != null ? `peak ${pct(v)}` : undefined);
+
+  // One sentence beats rows of dashes when a device was off all along.
+  const empty = m?.cpu_usage_percent == null && memPct == null && diskPct == null && series !== null && !series.cpu.length && !series.mem.length;
+
+  return (
+    <Section
+      title="Load"
+      description={
+        error || (!live && m ? `Last reported ${formatRelativeTime(device.last_metrics_at ?? device.last_seen_at)}` : undefined)
+      }
+      action={<SegmentedControl label="Time range" value={range} onChange={setRange} options={RANGES} />}
+    >
+      {empty ? (
+        <p className="py-3 text-sm text-muted-foreground">Nothing measured in this range.</p>
+      ) : (
+        <>
+          <LoadRow
+            label="CPU"
+            sub={[
+              (device.cpu_cores ?? m?.cpu_cores) ? `${device.cpu_cores ?? m?.cpu_cores} cores` : "",
+              m?.load_avg_1 != null ? `load ${m.load_avg_1.toFixed(1)}` : "",
+            ]
+              .filter(Boolean)
+              .join(", ")}
+            value={m?.cpu_usage_percent != null ? pct(m.cpu_usage_percent) : "—"}
+            peak={peak(series?.cpuPeak)}
+          >
+            {chart("CPU", series?.cpu)}
+          </LoadRow>
+          <LoadRow
+            label="Memory"
+            sub={m?.memory_used_bytes && m.memory_total_bytes ? `${formatBytes(m.memory_used_bytes)} of ${formatBytes(m.memory_total_bytes)}` : undefined}
+            value={memPct != null ? pct(memPct) : "—"}
+            peak={peak(series?.memPeak)}
+          >
+            {chart("Memory", series?.mem)}
+          </LoadRow>
+          {gpu && (
+            <LoadRow
+              label="GPU"
+              sub={gpus.length > 1 ? `Busiest of ${gpus.length}` : gpuFacts(gpu)}
+              value={gpu.utilization_percent != null ? pct(gpu.utilization_percent) : "—"}
+              peak={peak(series?.gpuPeak)}
+            >
+              {gpu.utilization_percent != null ? (
+                chart("GPU", series?.gpu)
+              ) : (
+                <p className="text-sm text-muted-foreground">This adapter does not report its load.</p>
+              )}
+            </LoadRow>
+          )}
+          {gpus.length > 1 &&
+            gpus.map((g, i) => (
+              <Row
+                key={`${g.name}-${i}`}
+                title={g.name}
+                description={gpuFacts(g)}
+                action={<span className="text-sm tabular-nums text-foreground">{g.utilization_percent != null ? pct(g.utilization_percent) : "No load reported"}</span>}
+              />
+            ))}
+          <LoadRow
+            label="Disk"
+            sub={m?.disk_total_bytes ? `${formatBytes(m.disk_total_bytes - (m.disk_used_bytes ?? 0))} free of ${formatBytes(m.disk_total_bytes)}` : undefined}
+            value={diskPct != null ? pct(diskPct) : "—"}
+          >
+            <Meter percent={diskPct} label="Disk usage" />
+          </LoadRow>
+          {m?.battery_percent != null && (
+            <LoadRow
+              label="Battery"
+              sub={m.battery_charging ? "Charging" : m.on_ac_power ? "Plugged in" : "On battery"}
+              value={pct(m.battery_percent)}
+            >
+              {chart("Battery", series?.battery)}
+            </LoadRow>
+          )}
+        </>
+      )}
+    </Section>
   );
 }
 
-function GpuRow({ g }: { g: Gpu }) {
-  const memPct = gpuMemPercent(g);
-  const facts = [
-    g.core_count ? `${g.core_count} GPU cores` : null,
-    g.temperature_c != null ? `${g.temperature_c.toFixed(0)}°C` : null,
-    g.power_watts != null ? `${g.power_watts.toFixed(0)} W` : null,
-  ].filter(Boolean);
-  return (
-    <li className="space-y-2.5 py-3 first:pt-0 last:pb-0">
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <p className="truncate text-sm font-medium text-foreground">{g.name}</p>
-          <p className="text-xs text-muted-foreground">
-            {gpuVendorLabel(g.vendor)}
-            {facts.length > 0 && ` · ${facts.join(" · ")}`}
-          </p>
-        </div>
-        {g.utilization_percent != null ? (
-          <span className="shrink-0 text-sm font-semibold tabular-nums text-foreground">{g.utilization_percent.toFixed(0)}%</span>
-        ) : (
-          <Badge tone="neutral" className="shrink-0" title="This platform doesn't expose live load for this adapter without extra drivers">
-            Load n/a
-          </Badge>
-        )}
-      </div>
-      {g.utilization_percent != null && <Meter percent={g.utilization_percent} label={`${g.name} load`} />}
-      <dl className="flex flex-wrap justify-between gap-x-4 gap-y-1 text-xs">
-        <div className="flex gap-1.5">
-          <dt className="text-subtle-foreground">{g.memory_shared ? "Unified memory in use" : "VRAM"}</dt>
-          <dd className="tabular-nums text-foreground">
-            {g.memory_used_bytes != null ? formatBytes(g.memory_used_bytes) : "—"}
-            {g.memory_total_bytes ? ` / ${formatBytes(g.memory_total_bytes)}` : ""}
-            {memPct != null ? ` · ${memPct.toFixed(0)}%` : ""}
-          </dd>
-        </div>
-        <div className="text-subtle-foreground">via {GPU_SOURCE_TEXT[g.source] ?? g.source}</div>
-      </dl>
-    </li>
-  );
-}
-
-export function GpuCard({ device }: { device: Device }) {
-  const gpus = device.metrics?.gpus ?? [];
-  if (gpus.length === 0) return null;
-  return (
-    <Card>
-      <CardHeader title={gpus.length > 1 ? `GPUs (${gpus.length})` : "GPU"} icon={<GpuIcon />} action={gpus.some((g) => g.power_watts != null) ? <Zap className="h-3.5 w-3.5 text-subtle-foreground" /> : undefined} />
-      <CardBody>
-        <ul className="divide-y divide-border">
-          {gpus.map((g, i) => (
-            <GpuRow key={`${g.name}-${i}`} g={g} />
-          ))}
-        </ul>
-      </CardBody>
-    </Card>
-  );
+function gpuFacts(g: Gpu): string {
+  return [
+    g.memory_used_bytes != null
+      ? `${formatBytes(g.memory_used_bytes)}${g.memory_total_bytes ? ` of ${formatBytes(g.memory_total_bytes)}` : " in use"}`
+      : "",
+    g.temperature_c != null ? `${g.temperature_c.toFixed(0)}°C` : "",
+    g.power_watts != null ? `${g.power_watts.toFixed(0)} W` : "",
+  ]
+    .filter(Boolean)
+    .join(", ");
 }
