@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -94,8 +95,8 @@ func (o *outbox) wait(t *testing.T, name, state string) Status {
 // does not prove isolation, which needs a real runtime.
 func fakeRuntime(t *testing.T) engine {
 	t.Helper()
-	if _, err := exec.LookPath("sh"); err != nil {
-		t.Skip("needs a shell")
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows cannot run the shell script that stands in for docker")
 	}
 	dir := t.TempDir()
 	path := filepath.Join(dir, "docker")
@@ -170,8 +171,8 @@ func TestDisabledDeviceRefuses(t *testing.T) {
 // The entrypoint is run against a stand-in runner that writes and deletes a page
 // file the way the real one does.
 func TestEntrypointFollowsStepOutput(t *testing.T) {
-	if _, err := exec.LookPath("bash"); err != nil {
-		t.Skip("needs bash")
+	if runtime.GOOS == "windows" {
+		t.Skip("the entrypoint only ever runs inside a Linux container")
 	}
 	home := t.TempDir()
 	run := `#!/bin/sh
