@@ -82,6 +82,6 @@
 - [ ] Verified with a second real repository
 
 ## Open
-- [ ] GitHub billing: CI and release workflows do not start until it is fixed
+- [ ] Agent tests on real Windows: GitHub's Windows runners need a budget, the release workflow only compiles for it
 - [ ] Terminal, wake and sleep verified on real Windows and Linux hardware
 - [ ] Code-signed Windows binaries

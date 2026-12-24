@@ -85,6 +85,17 @@ Bei anderen Repositories geht es genauso: `runs-on: ${{ fromJSON(vars.ORBIT_RUNS
 in den Workflow und die Variable im jeweiligen Repository setzen. GitHub kennt für private
 Accounts keine gemeinsamen Variablen.
 
+### Ohne Budget bei GitHub
+
+Jobs auf eigenen Geräten verbrauchen keine GitHub-Minuten. Ohne Budget muss in jedem privaten
+Repository `ORBIT_RUNS_ON` gesetzt sein, sonst warten die Jobs auf bezahlte Runner und schlagen
+fehl. Orbit startet nur Linux-Container. In diesem Repository gilt deshalb:
+
+- CI und Release laufen ganz auf eigenen Geräten.
+- `make publish-release` testet den Agent vor dem Signieren auf dem Mac.
+- Für Windows prüft der Release-Workflow nur, ob der Agent kompiliert. Mit Budget startet
+  **Actions → CI → Run workflow → all_systems** auch die Tests auf Windows und macOS.
+
 ## Wohin ein Job geht
 
 1. Ein freies, eingeschaltetes Gerät, das nicht der Server ist (das stärkste zuerst).
