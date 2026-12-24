@@ -185,7 +185,7 @@ paths:
   /system/updates/source:
     put:
       summary: 'Set the GitHub repository and read token'
-      description: 'Browser session, admin.'
+      description: 'Browser session, admin. Until it is set, releases come from the Orbit repository. An empty repo turns the lookup off.'
       requestBody:
         description: '{repo, token?, password}'
         content:

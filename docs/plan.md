@@ -24,7 +24,7 @@ protocol additions stay backward compatible with agent 0.5.0.
 
 ## Status
 
-- [x] Private repository `vctrchappot/orbit`
+- [x] Public repository `vctrchappot/orbit` (MIT)
 - [x] 1. CI/releases, network detection, wake diagnostics, agent reliability
 - [x] 2. Streams: terminal, tunnels, file transfer, VNC/RDP
 - [x] 3. Fleet updates (server + agents), offline queue, progress, rollback

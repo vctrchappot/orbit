@@ -77,24 +77,18 @@ runs-on: [self-hosted, orbit, orbit-m]
 Ohne Grössenlabel gilt `orbit-m`. Zusätzlich `x64` oder `arm64` wählt die Architektur.
 Jobs laufen immer in Linux-Containern, `windows` und `macos` werden abgelehnt.
 
-Die Workflows dieses Repositories wechseln mit der Repository-Variable
-`ORBIT_RUNS_ON = ["self-hosted","orbit","orbit-m"]` auf die eigenen Geräte. Ohne die Variable
-bleibt alles auf den Runnern von GitHub.
+Am einfachsten steuert das eine Repository-Variable, zum Beispiel
+`ORBIT_RUNS_ON = ["self-hosted","orbit","orbit-m"]`. Ohne sie bleibt alles auf den Runnern von
+GitHub:
 
-Bei anderen Repositories geht es genauso: `runs-on: ${{ fromJSON(vars.ORBIT_RUNS_ON || '"ubuntu-latest"') }}`
-in den Workflow und die Variable im jeweiligen Repository setzen. GitHub kennt für private
-Accounts keine gemeinsamen Variablen.
+```yaml
+runs-on: ${{ fromJSON(vars.ORBIT_RUNS_ON || '"ubuntu-latest"') }}
+```
 
-### Ohne Budget bei GitHub
+Die Variable gehört in jedes Repository einzeln, GitHub kennt für private Accounts keine
+gemeinsamen. Jobs auf eigenen Geräten verbrauchen keine GitHub-Minuten.
 
-Jobs auf eigenen Geräten verbrauchen keine GitHub-Minuten. Ohne Budget muss in jedem privaten
-Repository `ORBIT_RUNS_ON` gesetzt sein, sonst warten die Jobs auf bezahlte Runner und schlagen
-fehl. Orbit startet nur Linux-Container. In diesem Repository gilt deshalb:
-
-- CI und Release laufen ganz auf eigenen Geräten.
-- `make publish-release` testet den Agent vor dem Signieren auf dem Mac.
-- Für Windows prüft der Release-Workflow nur, ob der Agent kompiliert. Mit Budget startet
-  **Actions → CI → Run workflow → all_systems** auch die Tests auf Windows und macOS.
+Orbit selbst ist öffentlich und nutzt deshalb nur die Runner von GitHub.
 
 ## Wohin ein Job geht
 

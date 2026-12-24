@@ -22,27 +22,33 @@ type Source struct {
 	Token string `json:"token,omitempty"`
 }
 
+// DefaultRepo publishes Orbit's own releases. It is used until an admin chooses
+// another repository or none. What gets installed is decided by the signature.
+const DefaultRepo = "vctrchappot/orbit"
+
 var repoRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$`)
 
 func sourcePath(dir string) string { return filepath.Join(dir, "source.json") }
 
-// ReadSource returns the configured repository, if any.
+// ReadSource returns the chosen repository, or the default one. Its Repo is
+// empty when an admin turned the lookup off.
 func ReadSource(dir string) Source {
+	b, err := os.ReadFile(sourcePath(dir))
+	if errors.Is(err, os.ErrNotExist) {
+		return Source{Repo: DefaultRepo}
+	}
 	var s Source
-	if b, err := os.ReadFile(sourcePath(dir)); err == nil {
+	if err == nil {
 		_ = json.Unmarshal(b, &s)
 	}
 	return s
 }
 
-// SaveSource stores the repository; an empty repo removes it and its token.
+// SaveSource stores the repository; an empty repo turns the lookup off and
+// forgets the token.
 func SaveSource(dir string, s Source) error {
 	if s.Repo == "" {
-		err := os.Remove(sourcePath(dir))
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		return err
+		return writeJSONFile(sourcePath(dir), Source{})
 	}
 	if !repoRE.MatchString(s.Repo) {
 		return errors.New("repository must look like owner/name")

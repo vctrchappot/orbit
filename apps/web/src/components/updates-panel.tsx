@@ -83,6 +83,11 @@ export function UpdatesPanel() {
     }
   };
 
+  const openSource = () => {
+    setRepo(server.source.repo);
+    setSourceOpen(true);
+  };
+
   const check = () =>
     run("check", async () => {
       const res = await api.checkUpdates();
@@ -141,10 +146,7 @@ export function UpdatesPanel() {
               <Button
                 size="sm"
                 variant="ghost"
-                onClick={() => {
-                  setRepo(server.source.repo);
-                  setSourceOpen(true);
-                }}
+                onClick={openSource}
               >
                 Source
               </Button>
@@ -329,7 +331,7 @@ export function UpdatesPanel() {
         open={sourceOpen}
         onClose={close}
         title="Release source"
-        description="Where new releases are looked for. A private repository needs a fine-grained GitHub token with read-only access to its contents. Leave the repository empty to turn this off."
+        description="Where new releases are looked for. A private repository needs a fine-grained GitHub token for only that repository, with Contents: read-only. Leave the repository empty to turn this off."
         className="sm:max-w-md"
       >
         <form
@@ -339,6 +341,7 @@ export function UpdatesPanel() {
             void submit(async () => {
               await api.setUpdateSource(repo, token, password);
               setAvailable(null);
+              if (repo.trim()) void check();
             });
           }}
         >

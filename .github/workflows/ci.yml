@@ -4,11 +4,6 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
-    inputs:
-      all_systems:
-        description: Also test on GitHub's Windows and macOS runners (costs minutes)
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -22,13 +17,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Windows and macOS only exist as GitHub's paid runners, so they run on
-        # demand. `make publish-release` runs the macOS tests on your Mac.
-        os: ${{ fromJSON(inputs.all_systems && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest"]') }}
-    # Set the repository variable ORBIT_RUNS_ON, for example to
-    # ["self-hosted","orbit","orbit-m"], to run the Linux jobs on your own
-    # devices instead of GitHub's (see docs/ci.md).
-    runs-on: ${{ fromJSON(matrix.os == 'ubuntu-latest' && vars.ORBIT_RUNS_ON || format('"{0}"', matrix.os)) }}
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    # Always GitHub's runners: this repository is public, and anyone could run
+    # code on a self-hosted one with a pull request.
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -53,7 +45,7 @@ jobs:
         run: python3 scripts/e2e_update.py
 
   core:
-    runs-on: ${{ fromJSON(vars.ORBIT_RUNS_ON || '"ubuntu-latest"') }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -67,10 +59,9 @@ jobs:
           done
 
   web:
-    runs-on: ${{ fromJSON(vars.ORBIT_RUNS_ON || '"ubuntu-latest"') }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      # Node first: a self-hosted runner image has none for pnpm's installer.
       - uses: actions/setup-node@v4
         with:
           node-version: 22

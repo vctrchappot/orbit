@@ -67,3 +67,7 @@ Or run manually — see [docs/local-development.md](docs/local-development.md).
 - Tailscale-only remote access recommended (loopback bind by default).
 - FileVault, SIP, BitLocker, UAC, and OS firewalls are never weakened; agents run per-user, never as root/SYSTEM.
 - Clearly labeled demo devices (`is_demo: true`) — real hardware status is never simulated.
+
+## License
+
+[MIT](LICENSE)
