@@ -557,7 +557,7 @@ export default function DeviceDetailPage() {
               </div>
               {d.services.length > 0 && !d.services.some((x) => x.id === "app") && (
                 <p className="text-xs text-muted-foreground">
-                  To start and watch your own programs, register them on the device:{" "}
+                  To start and watch a program Orbit does not recognise, register it on the device:{" "}
                   <code className="rounded bg-muted px-1 py-0.5 break-all">compute-hub-agent app add --name &quot;T3 Code&quot; --path …</code>
                 </p>
               )}
@@ -565,8 +565,8 @@ export default function DeviceDetailPage() {
                 <DeviceServices device={d} />
               ) : (
                 <Callout tone="neutral" icon={<Info />}>
-                  This agent ({d.agent_version ? `v${d.agent_version}` : "unknown version"}) doesn&apos;t report services yet. Update it to v0.3 to see
-                  Ollama, Docker, SSH and Sunshine here.
+                  This agent ({d.agent_version ? `v${d.agent_version}` : "unknown version"}) doesn&apos;t report services yet. Update it to see
+                  its apps, containers and servers here.
                 </Callout>
               )}
             </section>

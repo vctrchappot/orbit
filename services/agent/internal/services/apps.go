@@ -25,6 +25,9 @@ type App struct {
 	Unit string `json:"unit,omitempty"`
 	// Port, when set, must answer on localhost for the entry to count as running.
 	Port int `json:"port,omitempty"`
+
+	// also lists further executables of a recognised program.
+	also []string
 }
 
 // AppState is what is reported about a registered entry.
@@ -74,6 +77,9 @@ func (p Process) matches(a App) bool {
 			}
 		}
 	}
+	if p.path != "" && slices.ContainsFunc(a.also, func(s string) bool { return samePath(s, p.path) }) {
+		return true
+	}
 	same := func(s string) bool { return samePath(s, a.Path) }
 	if strings.HasSuffix(a.Path, ".app") {
 		prefix := strings.TrimSuffix(a.Path, "/") + "/Contents/MacOS/"
@@ -104,20 +110,21 @@ func (p *Prober) appState(ctx context.Context, a App, procs []Process) AppState 
 
 func (p *Prober) probeApps(ctx context.Context) Service {
 	s := Service{ID: "app", Name: "Applications", Status: StatusNotInstalled}
-	if len(p.apps) == 0 {
+	apps := p.allApps()
+	if len(apps) == 0 {
 		return s
 	}
 	procs, _ := Processes(ctx)
-	fillArgs(ctx, procs, p.apps)
+	fillArgs(ctx, procs, apps)
 	running := 0
-	for _, a := range p.apps {
+	for _, a := range apps {
 		st := p.appState(ctx, a, procs)
 		if st.State == StatusRunning {
 			running++
 		}
 		s.Apps = append(s.Apps, st)
 	}
-	s.Status, s.Detail = StatusRunning, fmt.Sprintf("%d of %d running", running, len(p.apps))
+	s.Status, s.Detail = StatusRunning, fmt.Sprintf("%d of %d running", running, len(apps))
 	if p.allowControl {
 		s.Controls = []string{CtlStart, CtlStop, CtlRestart}
 	} else {
@@ -128,11 +135,12 @@ func (p *Prober) probeApps(ctx context.Context) Service {
 
 // appLifecycle succeeds only when the wanted state is observed afterwards.
 func (p *Prober) appLifecycle(ctx context.Context, actionType, id string) (string, string) {
-	i := slices.IndexFunc(p.apps, func(a App) bool { return a.ID == id })
+	apps := p.allApps()
+	i := slices.IndexFunc(apps, func(a App) bool { return a.ID == id })
 	if i < 0 {
-		return "failed", "This application is not registered on the device"
+		return "failed", "This application is neither registered nor recognised on the device"
 	}
-	a := p.apps[i]
+	a := apps[i]
 	running := func(ctx context.Context) bool {
 		procs, _ := Processes(ctx)
 		fillArgs(ctx, procs, []App{a})

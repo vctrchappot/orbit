@@ -153,6 +153,9 @@ func (f *fakeOllama) handler() http.Handler {
 func testProber(t *testing.T, allow bool, ollama http.Handler) *Prober {
 	t.Helper()
 	p := NewProber(allow)
+	// What this machine has installed must not decide a test.
+	p.servers = nil
+	p.recognise = func() []App { return nil }
 	p.sshAddr = "127.0.0.1:1"      // nothing listens on port 1
 	p.sunshineAddr = "127.0.0.1:1" // ditto
 	if ollama != nil {

@@ -29,6 +29,7 @@ import {
   Input,
   Label,
   SectionHeader,
+  SegmentedControl,
 } from "@compute-hub/ui";
 import { api } from "@/lib/api";
 import { useApp } from "@/components/app-provider";
@@ -78,6 +79,8 @@ const SERVICE_ACTIONS = [
   { value: "model_unload", label: "Unload Ollama Model (Confirm)" },
 ];
 
+type Target = { device_id?: string; service?: string; target?: string };
+
 export default function WorkflowsPage() {
   const { devices, user, lastEvent, toast } = useApp();
   const realDevices = useMemo(() => devices.filter((d) => !d.is_demo), [devices]);
@@ -87,6 +90,8 @@ export default function WorkflowsPage() {
 
   const [workflows, setWorkflows] = useState<Workflow[]>([]);
   const [templates, setTemplates] = useState<WorkflowTemplate[]>([]);
+  const [category, setCategory] = useState("All");
+  const [fromTemplate, setFromTemplate] = useState(false);
   const [webhookSet, setWebhookSet] = useState(false);
   const [loading, setLoading] = useState(true);
   const [notifPerm, setNotifPerm] = useState<string>("default");
@@ -144,16 +149,17 @@ export default function WorkflowsPage() {
   const openNew = (tpl?: WorkflowTemplate) => {
     setEditing(null);
     setFormErr("");
+    setFromTemplate(Boolean(tpl));
     if (tpl) {
       setName(tpl.name);
       setDescription(tpl.description);
-      setAuto(emptyAutomation);
-      setSteps(
-        tpl.steps.map((s) => ({
-          ...s,
-          device_id: s.device_id && realDevices.some((d) => d.id === s.device_id) ? s.device_id : defaultDeviceId,
-        }))
-      );
+      setAuto({
+        ...emptyAutomation,
+        mode: tpl.trigger?.type ?? "manual",
+        trigger: tpl.trigger ?? emptyAutomation.trigger,
+        conditions: tpl.conditions ?? {},
+      });
+      setSteps(tpl.steps.map((s) => (s.type === "delay" || s.type === "notify" ? { ...s } : { ...s, device_id: s.device_id || defaultDeviceId })));
     } else {
       setName("");
       setDescription("");
@@ -177,6 +183,7 @@ export default function WorkflowsPage() {
 
   const openEdit = (wf: Workflow) => {
     setEditing(wf);
+    setFromTemplate(false);
     setFormErr("");
     setName(wf.name);
     setDescription(wf.description);
@@ -190,7 +197,41 @@ export default function WorkflowsPage() {
     setBuilderOpen(true);
   };
 
+  /** In a template, another device or app is meant for every step that used the old one. */
+  const retarget = (old: Target, patch: Target) => {
+    const nameOf = (deviceId?: string, target?: string) =>
+      target === undefined
+        ? deviceMap.get(deviceId ?? "")?.name
+        : deviceMap.get(deviceId ?? "")?.services.find((s) => s.id === "app")?.apps?.find((a) => a.id === target)?.name;
+    const newDevice = patch.device_id && patch.device_id !== old.device_id ? patch.device_id : undefined;
+    const newTarget = patch.target !== undefined && patch.target !== old.target ? patch.target : undefined;
+    const from = newDevice ? nameOf(old.device_id) : nameOf(old.device_id, old.target ?? "");
+    const to = newDevice ? nameOf(newDevice) : nameOf(old.device_id, newTarget ?? "");
+    const text = (s?: string) => (s && from && to ? s.replaceAll(from, to) : s);
+    const move = <T extends Target>(s: T): T => {
+      if (newDevice) return s.device_id === old.device_id ? { ...s, device_id: newDevice } : s;
+      const same = s.device_id === old.device_id && s.service === old.service && (s.target ?? "") === (old.target ?? "");
+      return newTarget !== undefined && same ? { ...s, target: newTarget } : s;
+    };
+    if (!newDevice && newTarget === undefined) return;
+    setSteps((prev) => prev.map((s) => ({ ...move(s), label: text(s.label), message: text(s.message) })));
+    setAuto((prev) => ({
+      ...prev,
+      trigger: move(prev.trigger),
+      conditions:
+        newDevice && prev.conditions.device_online === old.device_id
+          ? { ...prev.conditions, device_online: newDevice }
+          : prev.conditions,
+    }));
+  };
+
+  const changeAutomation = (next: Automation) => {
+    setAuto(next);
+    if (fromTemplate && next.mode === auto.mode) retarget(auto.trigger, next.trigger);
+  };
+
   const updateStep = (idx: number, patch: Partial<WorkflowStep>) => {
+    if (fromTemplate && !patch.type) retarget(steps[idx], patch);
     setSteps((prev) =>
       prev.map((s, i) => {
         if (i !== idx) return s;
@@ -202,7 +243,7 @@ export default function WorkflowsPage() {
               : patch.type === "service_action"
                 ? "service_start"
                 : undefined;
-          next.service = patch.type === "service_action" || patch.type === "wait_for_service" ? "ollama" : undefined;
+          next.service = patch.type === "service_action" || patch.type === "wait_for_service" ? "app" : undefined;
           next.target = undefined;
           next.timeout_seconds =
             patch.type === "wait_for_online" ? 90 : patch.type === "wait_for_service" ? 120 : undefined;
@@ -260,7 +301,7 @@ export default function WorkflowsPage() {
       if (s.type === "sleep_when_idle") out.idle_minutes = s.idle_minutes || 20;
       if (s.type === "wait_for_service") out.timeout_seconds = s.timeout_seconds || 120;
       if (s.type === "service_action" || s.type === "wait_for_service") {
-        out.service = s.service || "ollama";
+        out.service = s.service || "app";
         if (s.target?.trim()) out.target = s.target.trim();
       }
       if (s.type === "wait_for_online") out.timeout_seconds = s.timeout_seconds || 90;
@@ -408,7 +449,7 @@ export default function WorkflowsPage() {
           <EmptyState
             icon={<GitBranch className="h-5 w-5" />}
             title="No workflows created yet"
-            description="Start from one of the Mac-first templates below or build a custom multi-step workflow."
+            description="Start from one of the templates below or build a custom multi-step workflow."
           />
         ) : (
           <div className="grid gap-3 md:grid-cols-2">
@@ -502,12 +543,12 @@ export default function WorkflowsPage() {
         )}
       </section>
 
-      {/* Mac-first Starter Templates */}
+      {/* Starter templates */}
       <section className="space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Sparkles className="h-4 w-4 text-muted-foreground" />
-            <h2 className="text-sm font-semibold text-foreground">Quick-Start Templates</h2>
+            <h2 className="text-sm font-semibold text-foreground">Templates</h2>
           </div>
           <span className="text-[11px] text-muted-foreground">
             Notifications: {notifPerm === "granted" ? "PWA alerts ON" : "In-app toasts"}
@@ -515,8 +556,15 @@ export default function WorkflowsPage() {
           </span>
         </div>
 
-        <div className="grid gap-3 sm:grid-cols-2">
-          {templates.map((tpl) => (
+        <SegmentedControl
+          label="Filter templates"
+          value={category}
+          onChange={setCategory}
+          options={["All", ...new Set(templates.map((t) => t.category))].map((c) => ({ value: c, label: c }))}
+        />
+
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          {templates.filter((t) => category === "All" || t.category === category).map((tpl) => (
             <Card key={tpl.id} className="flex flex-col justify-between gap-3 p-4">
               <div>
                 <div className="flex items-center justify-between gap-2">
@@ -571,7 +619,7 @@ export default function WorkflowsPage() {
             </div>
           </div>
 
-          <AutomationFields value={auto} devices={realDevices} timezone={timezone} onChange={setAuto} />
+          <AutomationFields value={auto} devices={realDevices} timezone={timezone} onChange={changeAutomation} />
 
           <div className="space-y-2">
             <div className="flex items-center justify-between">

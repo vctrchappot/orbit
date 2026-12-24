@@ -187,7 +187,7 @@ func (s *Server) tools() []toolDef {
 		},
 		{
 			Name:        "get_device",
-			Description: "Get full details for one device including live CPU/RAM/GPU metrics, service probes (Ollama, Docker, SSH, Sunshine), and recent wake/action history.",
+			Description: "Get full details for one device including live CPU/RAM/GPU metrics, service probes (apps, Docker, SSH, media servers, databases and more), and recent wake/action history.",
 			InputSchema: map[string]any{
 				"type":     "object",
 				"required": []string{"device_id"},

@@ -24,7 +24,7 @@ AMD load on Windows needs the PDH "GPU Engine" counters or AMD ADLX; that's trac
 
 ## Service adapters
 
-The agent probes four services on loopback only. It caches results for 30 s and refreshes them immediately after `refresh_metrics` or a service action.
+The agent probes services on loopback only. It caches results for 30 s and refreshes them immediately after `refresh_metrics` or a service action.
 
 | Adapter | How it's detected | Control (opt-in only) |
 | --- | --- | --- |
@@ -32,6 +32,28 @@ The agent probes four services on loopback only. It caches results for 30 s and 
 | Docker | `docker version`, `docker ps -a` | Start, stop or restart a listed container |
 | SSH server | SSH banner on `127.0.0.1:22` | Read-only (toggling sshd needs admin) |
 | Sunshine | Web UI port `127.0.0.1:47990` | Read-only (usually a system service) |
+| Applications | Programs you registered, plus well-known ones the agent recognises (below) | Start, stop, restart |
+| Self-hosted servers | Their answer on localhost (below) | Read-only |
+
+### Recognised programs
+
+These appear under Applications without `app add` when they are installed in their usual place:
+
+- **macOS:** T3 Code, Docker Desktop, OrbStack, Steam, OBS Studio, Spotify, Blender, Plex Media Server, Jellyfin, Syncthing, LM Studio
+- **Windows:** T3 Code, Docker Desktop, Steam, Epic Games Launcher, GOG Galaxy, Playnite, OBS Studio, Spotify, Blender, Plex Media Server, LM Studio
+- **Linux:** Jellyfin and Syncthing, if you run them as a systemd user unit
+
+The list and its paths are part of the agent (`services/agent/internal/services/catalog.go`), so the
+server still cannot name a program to run. With `--allow-service-control` they can be started and
+stopped like registered ones; without it they are only listed. An entry you registered yourself wins.
+Tailscale is left out because stopping it would cut off the device.
+
+### Recognised servers
+
+Plex, Jellyfin, Immich, Home Assistant, Syncthing, Uptime Kuma, Grafana, Portainer, PostgreSQL and
+Redis, each on its default port. Orbit checks what the port answers, so another program on the same
+port is not mistaken for it, and it never signs in. A server shows up once it has answered; if it
+goes quiet later it is shown as stopped until the agent restarts.
 
 ### Enabling control
 
@@ -62,7 +84,7 @@ If the running Ollama isn't the managed one (for example `ollama serve` in a ter
 ### Safety model
 
 - **Two allowlists:** the server registry and the agent's advertised `capabilities.actions`. Without the opt-in, the agent doesn't advertise service actions and the server returns `409`.
-- **Parameter validation on both sides:** the service must be `ollama` or `docker`. Container IDs must be 12–64 lowercase hex characters, and model names follow a strict pattern.
+- **Parameter validation on both sides:** the service must be `ollama`, `docker`, `app` or, for stopping, `process`. Container IDs must be 12–64 lowercase hex characters, and model names follow a strict pattern.
 - **Targets come from real reports:** the server only accepts a container or model that the device's latest report lists. The agent re-reads live state before acting.
 - **No shell:** only fixed argv (`docker stop <id>`, `brew services stop ollama`, …) or loopback HTTP calls.
 - **Roles and confirmation:** operators and admins only. Stop, restart and unload require `confirm: true` and a confirmation dialog.

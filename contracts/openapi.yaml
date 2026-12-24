@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Orbit Control Plane API
-  version: 0.9.2
+  version: 0.10.0
   description: |
     Self-hosted personal infrastructure control plane API.
     All management endpoints require authentication and role-based authorization.
@@ -448,11 +448,11 @@ paths:
                   type: object
                   description: |
                     Only for service actions (forbidden otherwise). Validated on the control plane and again on the agent:
-                    - service_start|stop|restart: service=ollama (no target) or service=docker with target = container ID (12–64 lowercase hex) present in the device's latest report
+                    - service_start|stop|restart: service=ollama (no target), service=docker with target = container ID (12–64 lowercase hex) or service=app with target = app id, both present in the device's latest report
                     - model_unload: service=ollama, target = a model currently loaded according to the latest report
-                    sshd and sunshine are read-only.
+                    All other services are read-only.
                   properties:
-                    service: { type: string, enum: [ollama, docker] }
+                    service: { type: string, enum: [ollama, docker, app, process] }
                     target: { type: string }
       responses:
         "202": { description: Action dispatched. The final status arrives as an action.updated event; service actions report succeeded only after the post-condition is verified. }
@@ -630,9 +630,9 @@ paths:
   /workflows:
     get:
       tags: [System]
-      summary: List declarative workflows and Mac-first starter templates (v0.5)
+      summary: List declarative workflows and starter templates
       responses:
-        "200": { description: Workflows and starter templates }
+        "200": { description: "Workflows and starter templates. A template has id, category, name, description, badge, steps and, for automations, trigger and conditions." }
     post:
       tags: [System]
       summary: Create a workflow, on-demand session or automation

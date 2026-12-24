@@ -1,13 +1,38 @@
-import { AppWindow, Boxes, BrainCircuit, Gamepad2, Terminal, type LucideIcon } from "lucide-react";
+import {
+  Activity,
+  AppWindow,
+  Boxes,
+  BrainCircuit,
+  ChartLine,
+  Clapperboard,
+  Container,
+  Database,
+  FolderSync,
+  Gamepad2,
+  House,
+  Images,
+  Terminal,
+  type LucideIcon,
+} from "lucide-react";
 import type { Device, Gpu, ServiceId, ServiceInfo, ServiceStatus } from "@compute-hub/api-client";
 import type { Tone } from "@compute-hub/ui";
 
 export const SERVICE_META: Record<ServiceId, { label: string; icon: LucideIcon; blurb: string }> = {
-  ollama: { label: "Ollama", icon: BrainCircuit, blurb: "Local LLM runtime" },
+  app: { label: "Applications", icon: AppWindow, blurb: "Programs found or registered on the device" },
   docker: { label: "Docker", icon: Boxes, blurb: "Container engine" },
   sshd: { label: "SSH server", icon: Terminal, blurb: "Remote shell over Tailscale" },
   sunshine: { label: "Sunshine", icon: Gamepad2, blurb: "Game-streaming host for Moonlight" },
-  app: { label: "Applications", icon: AppWindow, blurb: "Programs and services registered on the device" },
+  ollama: { label: "Ollama", icon: BrainCircuit, blurb: "Local LLM runtime" },
+  plex: { label: "Plex", icon: Clapperboard, blurb: "Media server" },
+  jellyfin: { label: "Jellyfin", icon: Clapperboard, blurb: "Media server" },
+  immich: { label: "Immich", icon: Images, blurb: "Photo library" },
+  homeassistant: { label: "Home Assistant", icon: House, blurb: "Smart home" },
+  syncthing: { label: "Syncthing", icon: FolderSync, blurb: "File synchronisation" },
+  uptimekuma: { label: "Uptime Kuma", icon: Activity, blurb: "Uptime monitoring" },
+  grafana: { label: "Grafana", icon: ChartLine, blurb: "Dashboards" },
+  portainer: { label: "Portainer", icon: Container, blurb: "Container management" },
+  postgres: { label: "PostgreSQL", icon: Database, blurb: "Database" },
+  redis: { label: "Redis", icon: Database, blurb: "In-memory database" },
   process: { label: "Process", icon: Terminal, blurb: "" },
 };
 

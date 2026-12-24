@@ -13,7 +13,10 @@ import (
 
 // KnownServiceIDs are the adapters the control plane understands. Anything
 // else an agent reports is dropped rather than rendered.
-var KnownServiceIDs = []string{"ollama", "docker", "sshd", "sunshine", "app"}
+var KnownServiceIDs = []string{
+	"app", "docker", "sshd", "sunshine", "ollama",
+	"plex", "jellyfin", "immich", "homeassistant", "syncthing", "uptimekuma", "grafana", "portainer", "postgres", "redis",
+}
 
 var (
 	knownServiceStatus = []string{"running", "stopped", "not_installed", "unknown"}

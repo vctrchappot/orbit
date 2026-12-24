@@ -12,7 +12,7 @@ Requirements on the device:
 
 | For | Needs |
 | --- | --- |
-| Starting apps | `--allow-service-control` and `compute-hub-agent app add` |
+| Starting apps | `--allow-service-control`; `compute-hub-agent app add` for programs Orbit does not recognise |
 | Sleeping | `--allow-power-actions` |
 | Waking | Wake-on-LAN that works for this hardware (see the wake diagnostics) |
 
@@ -29,6 +29,12 @@ that goes around it: if you work on a device over Tailscale directly (SSH, T3 Co
 and it is otherwise quiet, it can be put to sleep. Choose a generous period or leave sleep
 off. Cancel the job to keep the device awake. After 12 hours of use the job ends and the
 device stays on. A server restart or update ends running jobs; the device stays on then too.
+
+## Templates
+
+**Workflows → Templates** has ready-made sessions, routines, alerts and service tasks. Orbit fills in
+the device and app that fit best. Changing the device or app in one step changes it in the whole
+template. Nothing is saved or run before you press Create.
 
 ## Automations
 

@@ -125,7 +125,23 @@ export interface Gpu {
   source: "ioreg" | "nvidia-smi" | "sysfs" | "registry" | string;
 }
 
-export type ServiceId = "ollama" | "docker" | "sshd" | "sunshine" | "app" | "process";
+export type ServiceId =
+  | "app"
+  | "docker"
+  | "sshd"
+  | "sunshine"
+  | "ollama"
+  | "plex"
+  | "jellyfin"
+  | "immich"
+  | "homeassistant"
+  | "syncthing"
+  | "uptimekuma"
+  | "grafana"
+  | "portainer"
+  | "postgres"
+  | "redis"
+  | "process";
 
 /** A program or system service the device's owner registered on the device. */
 export interface AppState {
@@ -567,10 +583,13 @@ export interface Workflow {
 
 export interface WorkflowTemplate {
   id: string;
+  category: string;
   name: string;
   description: string;
   badge: string;
   steps: WorkflowStep[];
+  trigger?: WorkflowTrigger;
+  conditions?: WorkflowConditions;
 }
 
 export interface JobStepState {

@@ -117,7 +117,7 @@ Virtual display adapters (Microsoft Basic Display, Parsec, IDD drivers…) are d
 
 #### Service adapters (v0.3)
 
-Heartbeats carry `services`: the latest read-only probe of four adapters, cached by the agent for 30 s (forced fresh after `refresh_metrics` and after every service action).
+Heartbeats carry `services`: the latest read-only probe of the local services, cached by the agent for 30 s (forced fresh after `refresh_metrics` and after every service action).
 
 ```json
 "services": [
@@ -140,6 +140,8 @@ Heartbeats carry `services`: the latest read-only probe of four adapters, cached
 | `docker` | `docker version`, `docker ps -a` | `docker start\|stop\|restart <id>` for a container in the fresh `ps` list |
 | `sshd` | TCP banner on 127.0.0.1:22 | none, read-only |
 | `sunshine` | TCP 127.0.0.1:47990 | none, read-only |
+| `app` | registered programs plus the agent's built-in catalog, listed in `apps` | start/stop/restart by id |
+| `plex`, `jellyfin`, `immich`, `homeassistant`, `syncthing`, `uptimekuma`, `grafana`, `portainer`, `postgres`, `redis` | identifying answer on the default port of 127.0.0.1; reported only once seen | none, read-only |
 
 Service actions are `action_request`s with `params: {"service": "...", "target": "..."}`. The agent re-validates the params, re-reads live state, runs a fixed argv (never a shell), then **verifies the post-condition** before answering `succeeded`. For example: Ollama answers again after a start, the model is gone from `/api/ps` after an unload, and `docker inspect` agrees after a container stop.
 

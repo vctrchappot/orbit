@@ -22,7 +22,7 @@ export function ServiceFields({
   needsModel?: boolean;
   onChange: (patch: { service: string; target?: string }) => void;
 }) {
-  const service = value.service || "ollama";
+  const service = value.service || "app";
   const options =
     service === "app"
       ? appsOf(device).map((a) => ({ id: a.id, name: a.name }))
@@ -37,7 +37,7 @@ export function ServiceFields({
         onChange={(e) => onChange({ service: e.target.value, target: undefined })}
         className={selectClass}
       >
-        <option value="app">Registered app</option>
+        <option value="app">App</option>
         <option value="docker">Docker container</option>
         <option value="ollama">Ollama</option>
       </select>
@@ -105,7 +105,7 @@ export function automationPayload(a: Automation) {
       ? a.mode === "daily"
         ? { type: a.mode, time: t.time || "23:00" }
         : a.mode === "service_stopped"
-          ? { type: a.mode, device_id: t.device_id, service: t.service || "ollama", target: t.target }
+          ? { type: a.mode, device_id: t.device_id, service: t.service || "app", target: t.target }
           : { type: a.mode as WorkflowTrigger["type"], device_id: t.device_id }
       : null,
     conditions: event && Object.values(conditions).some(Boolean) ? conditions : null,
@@ -321,7 +321,7 @@ export function SessionModal({
           {choices.length === 0 || !canStart ? (
             <p className="text-xs text-muted-foreground">
               {canStart
-                ? "No apps registered. On the device: compute-hub-agent app add --name \"T3 Code\" --path …"
+                ? "No apps found. Register one on the device: compute-hub-agent app add --name \"T3 Code\" --path …"
                 : "The agent on this device does not allow service control (--allow-service-control)."}
             </p>
           ) : (

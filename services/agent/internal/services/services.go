@@ -92,6 +92,9 @@ type Prober struct {
 	ollamaAddr   string
 	sshAddr      string
 	sunshineAddr string
+	servers      []server
+	seenServers  sync.Map     // ids that answered since the agent started
+	recognise    func() []App // programs known without registration
 
 	mu     sync.Mutex
 	cache  []Service
@@ -107,6 +110,8 @@ func NewProber(allowControl bool) *Prober {
 		ollamaAddr:   OllamaAddr(os.Getenv("OLLAMA_HOST")),
 		sshAddr:      "127.0.0.1:22",
 		sunshineAddr: "127.0.0.1:47990",
+		servers:      servers,
+		recognise:    installedApps,
 	}
 }
 
@@ -129,7 +134,7 @@ func (p *Prober) Snapshot(ctx context.Context, force bool) []Service {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	probes := []func(context.Context) Service{p.probeOllama, p.probeDocker, p.probeSSH, p.probeSunshine}
-	if len(p.apps) > 0 {
+	if len(p.allApps()) > 0 {
 		probes = append(probes, p.probeApps)
 	}
 	results := make([]Service, len(probes))
@@ -143,7 +148,9 @@ func (p *Prober) Snapshot(ctx context.Context, force bool) []Service {
 			results[i] = s
 		}(i, fn)
 	}
+	others := p.probeServers(ctx)
 	wg.Wait()
+	results = append(results, others...)
 
 	p.mu.Lock()
 	p.cache, p.cached = results, time.Now()
