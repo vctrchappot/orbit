@@ -145,7 +145,7 @@ export default function HomePage() {
             data && (
               <p className="text-sm text-muted-foreground">
                 Nothing is scheduled for the next 24 hours.{" "}
-                <Link href="/workflows" className="text-foreground underline decoration-border-strong underline-offset-4 hover:decoration-foreground">
+                <Link href="/automations" className="text-foreground underline decoration-border-strong underline-offset-4 hover:decoration-foreground">
                   Set up a workflow
                 </Link>
               </p>

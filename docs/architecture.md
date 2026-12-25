@@ -49,7 +49,7 @@ Cross-platform Go binary with build-tagged platform collectors/executors:
 - `internal/client`: Enrollment client (`POST /api/v1/agent/enroll`) and resilient WebSocket loop with exponential backoff + jitter, periodic heartbeats, clean disconnect signals, and graceful shutdown.
 
 ### 3. Web Dashboard (`apps/web`)
-Next.js App Router app with strict TypeScript, Tailwind CSS, neutral Vercel/Cloudflare/Supabase-inspired aesthetic, Inter typography, light/dark themes, command palette (`Cmd+K` / `Ctrl+K`), responsive mobile drawer + bottom-safe layouts for iPhone, and PWA manifest + service worker (static shell caching only—never caches authenticated API responses).
+Next.js App Router app with strict TypeScript, Tailwind CSS, its own graphite-blue design built around a 24-hour track per device, Inter typography, light/dark themes, command palette (`Cmd+K` / `Ctrl+K`), a bottom tab bar with safe-area layouts for iPhone, and PWA manifest + service worker (static shell caching only—never caches authenticated API responses).
 
 ### 4. Shared Packages
 - `packages/api-client`: Typed REST and WebSocket client matching `contracts/openapi.yaml`.

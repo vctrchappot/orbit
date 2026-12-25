@@ -56,6 +56,10 @@ export function describeAction(a: DeviceAction, defs?: Array<{ id: string; label
       ?.containers?.find((c) => c.id.startsWith(target))?.name;
     return `${verb} container ${name ?? target.slice(0, 12)}`;
   }
+  if (service === "app") {
+    const app = device?.services?.find((s) => s.id === "app")?.apps?.find((x) => x.id === target);
+    return `${verb} ${app?.name ?? target}`;
+  }
   return `${verb} ${SERVICE_NAME[service] ?? service}`;
 }
 

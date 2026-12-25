@@ -160,31 +160,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <AccountMenu pathname={pathname} />
           </div>
         </div>
-
-        {section?.pages && (
-          <nav aria-label={section.label} className="border-b border-border">
-            <div className={cn(FRAME, "flex gap-5 overflow-x-auto [scrollbar-width:none]")}>
-              {section.pages.map((p) => {
-                const active = isActive(pathname, p.href);
-                return (
-                  <Link
-                    key={p.href}
-                    href={p.href}
-                    aria-current={active ? (pathname === p.href ? "page" : "true") : undefined}
-                    className={cn(
-                      "-mb-px flex h-10 shrink-0 items-center border-b-2 text-sm whitespace-nowrap transition-colors",
-                      active
-                        ? "border-accent font-medium text-foreground"
-                        : "border-transparent text-muted-foreground hover:text-foreground"
-                    )}
-                  >
-                    {p.label}
-                  </Link>
-                );
-              })}
-            </div>
-          </nav>
-        )}
       </header>
 
       <main

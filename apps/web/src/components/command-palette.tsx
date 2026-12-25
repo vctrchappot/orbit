@@ -2,12 +2,35 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { CornerDownLeft, FolderOpen, KeyRound, Monitor, Moon, Power, Search, SquareTerminal, Sun } from "lucide-react";
+import { CornerDownLeft, FolderOpen, KeyRound, Monitor, Moon, Play, Plus, Power, Search, SquareTerminal, Sun, Zap } from "lucide-react";
 import { Kbd, StatusDot, cn, statusLabel } from "@compute-hub/ui";
+import type { DeviceAction, Role, Workflow } from "@compute-hub/api-client";
+import { api } from "@/lib/api";
+import { ACTION_ICONS } from "@/lib/jobs";
+import { errorText } from "@/lib/use-automations";
 import { useApp } from "@/components/app-provider";
-import { useDialogBehavior } from "@/components/modal";
+import { ConfirmModal, useDialogBehavior } from "@/components/modal";
 import { ALL_NAV_ITEMS } from "@/components/nav";
+import { runQuestion } from "@/components/workflow-list";
 import { deviceHref, wakeBlocker } from "@/lib/device";
+
+const ASKS = "Asks first";
+
+const DEVICE_VERB: Record<string, (name: string) => string> = {
+  ping_agent: (n) => `Ping ${n}`,
+  refresh_metrics: (n) => `Refresh measurements of ${n}`,
+  lock_screen: (n) => `Lock ${n}`,
+  sleep: (n) => `Put ${n} to sleep`,
+  restart: (n) => `Restart ${n}`,
+  shutdown: (n) => `Shut down ${n}`,
+};
+
+interface Question {
+  title: string;
+  description: string;
+  confirmLabel: string;
+  run: () => Promise<void>;
+}
 
 interface PaletteItem {
   id: string;
@@ -16,29 +39,36 @@ interface PaletteItem {
   keywords?: string;
   hint?: string;
   icon: React.ReactNode;
+  /** Only offered once something is typed, to keep the opening list short. */
+  typed?: boolean;
   run: () => void;
 }
 
-/** Subsequence match with a bonus for word-start and contiguous hits. Returns -1 if no match. */
-function score(text: string, query: string): number {
-  const t = text.toLowerCase();
-  const q = query.toLowerCase();
-  if (t.includes(q)) return 100 - t.indexOf(q);
-  let ti = 0;
-  let s = 0;
-  for (const ch of q) {
-    const found = t.indexOf(ch, ti);
-    if (found === -1) return -1;
-    s += found === ti ? 3 : 1;
-    if (found === 0 || t[found - 1] === " ") s += 2;
-    ti = found + 1;
+const MAX_RESULTS = 30;
+
+/** Every typed word has to appear; words in the label and at a word's start count more. */
+function score(item: PaletteItem, words: string[]): number {
+  const label = item.label.toLowerCase();
+  const keywords = (item.keywords ?? "").toLowerCase();
+  let total = 0;
+  for (const w of words) {
+    const at = label.indexOf(w);
+    if (at === 0) total += 5;
+    else if (at > 0) total += label[at - 1] === " " ? 4 : 2;
+    else if (keywords.includes(w)) total += 1;
+    else return -1;
   }
-  return s;
+  return total;
 }
 
 export function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
   const router = useRouter();
-  const { devices, theme, toggleTheme, user, wakeDevice } = useApp();
+  const { devices, theme, toggleTheme, user, wakeDevice, capabilities, recentActions, toast, refreshData } = useApp();
+  const [workflows, setWorkflows] = useState<Workflow[]>([]);
+  const [question, setQuestion] = useState<Question | null>(null);
+  const [busy, setBusy] = useState(false);
+  /** Sent actions whose result is still open: action id to what was asked. */
+  const waiting = useRef(new Map<string, string>());
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -49,12 +79,53 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
     if (open) {
       setQuery("");
       setActive(0);
+      api
+        .listWorkflows()
+        .then((r) => setWorkflows(r.workflows))
+        .catch(() => {});
     }
   }, [open]);
+
+  // The agent answers later than the request, so report the result when it is in.
+  useEffect(() => {
+    for (const a of recentActions) {
+      const label = waiting.current.get(a.id);
+      if (!label || a.status === "queued" || a.status === "dispatched") continue;
+      waiting.current.delete(a.id);
+      toast(`${label}: ${a.message || a.status}`, a.status === "succeeded" ? "success" : "error");
+    }
+  }, [recentActions, toast]);
 
   const canOperate = user?.role === "admin" || user?.role === "operator";
 
   const items = useMemo<PaletteItem[]>(() => {
+    const attempt = async (label: string, fn: () => Promise<DeviceAction | void>) => {
+      setBusy(true);
+      try {
+        const action = await fn();
+        if (action && (action.status === "queued" || action.status === "dispatched")) {
+          waiting.current.set(action.id, label);
+          toast(`${label}: sent`, "info");
+          // The answer may have arrived before this did.
+          void refreshData();
+        } else if (action) {
+          toast(`${label}: ${action.message || action.status}`, action.status === "succeeded" ? "success" : "error");
+        } else {
+          toast(`${label}: started`, "success");
+        }
+      } catch (err) {
+        toast(errorText(err, `${label} failed`), "error");
+      } finally {
+        setBusy(false);
+        setQuestion(null);
+      }
+    };
+    /** Runs right away, or asks first when it interrupts something. */
+    const start = (label: string, ask: Omit<Question, "run"> | null, fn: () => Promise<DeviceAction | void>) => () => {
+      onClose();
+      if (ask) setQuestion({ ...ask, run: () => attempt(label, fn) });
+      else void attempt(label, fn);
+    };
     const go = (href: string) => () => {
       onClose();
       const [path, hash] = href.split("#");
@@ -110,9 +181,103 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
           run: go(deviceHref(d.id, "files")),
         })),
     ];
+    const mayUse = (role: Role) => role === "viewer" || user?.role === "admin" || (role === "operator" && canOperate);
+
+    const workflowItems: PaletteItem[] = workflows
+      .filter((w) => canOperate && mayUse(w.min_role))
+      .map((w) => ({
+        id: `wf-${w.id}`,
+        label: `Run ${w.name}`,
+        group: "Actions",
+        keywords: `workflow session automation start ${w.description}`,
+        hint: w.requires_confirm ? ASKS : undefined,
+        icon: <Play className="h-4 w-4" />,
+        run: start(w.name, w.requires_confirm ? runQuestion(w) : null, async () => {
+          await api.runWorkflow(w.id, w.requires_confirm);
+        }),
+      }));
+
+    const systemItems: PaletteItem[] = online.flatMap((d) =>
+      (capabilities?.actions ?? [])
+        .filter((def) => !def.service_action && def.id !== "update_agent" && mayUse(def.min_role))
+        .filter((def) => def.id === "ping_agent" || d.capabilities.actions?.includes(def.id))
+        .map((def) => {
+          const Icon = ACTION_ICONS[def.id] ?? Zap;
+          const label = `${DEVICE_VERB[def.id]?.(d.name) ?? `${def.label}: ${d.name}`}`;
+          return {
+            id: `do-${def.id}-${d.id}`,
+            label,
+            group: "Actions" as const,
+            keywords: `${def.label} ${d.hostname}`,
+            hint: def.requires_confirm ? ASKS : undefined,
+            icon: <Icon className="h-4 w-4" />,
+            typed: true,
+            run: start(
+              label,
+              def.requires_confirm ? { title: `${label}?`, description: def.description, confirmLabel: def.label } : null,
+              async () => (await api.runAction(d.id, def.id, def.requires_confirm)).action
+            ),
+          };
+        })
+    );
+
+    const programItems: PaletteItem[] = !canOperate
+      ? []
+      : online.flatMap((d) =>
+          d.services.flatMap((s) => {
+            const controls = s.controls ?? [];
+            const programs =
+              s.id === "app"
+                ? (s.apps ?? []).filter((a) => a.state !== "not_installed").map((a) => ({ name: a.name, target: a.id as string | undefined, running: a.state === "running" }))
+                : s.id === "docker"
+                  ? (s.containers ?? []).map((c) => ({ name: c.name, target: c.id as string | undefined, running: c.state === "running" }))
+                  : s.id === "ollama" && s.status !== "not_installed"
+                    ? [{ name: "Ollama", target: undefined, running: s.status === "running" }]
+                    : [];
+            return programs.flatMap((p) =>
+              (p.running ? (["restart", "stop"] as const) : (["start"] as const))
+                .filter((op) => controls.includes(op))
+                .map((op) => {
+                  const type = `service_${op}` as const;
+                  const Icon = ACTION_ICONS[type];
+                  const label = `${op.charAt(0).toUpperCase()}${op.slice(1)} ${p.name} on ${d.name}`;
+                  const ask =
+                    op === "start"
+                      ? null
+                      : { title: `${label}?`, description: "Unsaved work in it may be lost, and anything using it is interrupted.", confirmLabel: op === "stop" ? "Stop" : "Restart" };
+                  return {
+                    id: `svc-${op}-${d.id}-${s.id}-${p.target ?? ""}`,
+                    label,
+                    group: "Actions" as const,
+                    keywords: "app service program container",
+                    hint: ask ? ASKS : undefined,
+                    icon: <Icon className="h-4 w-4" />,
+                    typed: true,
+                    run: start(label, ask, async () => (await api.runServiceAction(d.id, type, { service: s.id, target: p.target }, ask !== null)).action),
+                  };
+                })
+            );
+          })
+        );
+
     const actionItems: PaletteItem[] = [
       ...deviceActions,
       ...wakeItems,
+      ...workflowItems,
+      ...systemItems,
+      ...programItems,
+      ...(canOperate
+        ? [
+            {
+              id: "act-workflow",
+              label: "New workflow",
+              group: "Actions" as const,
+              keywords: "create automation schedule",
+              icon: <Plus className="h-4 w-4" />,
+              run: go("/automations#new"),
+            },
+          ]
+        : []),
       ...(user?.role === "admin"
         ? [
             {
@@ -143,21 +308,21 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
         id: `nav-${n.href}`,
         label: n.label,
         group: "Pages",
-        hint: n.phase ? `Planned · ${n.phase}` : undefined,
         icon: <Icon className="h-4 w-4" />,
         run: go(n.href),
       };
     });
     return [...deviceItems, ...actionItems, ...pageItems];
-  }, [devices, theme, toggleTheme, router, onClose, canOperate, user?.role, wakeDevice]);
+  }, [devices, workflows, capabilities, theme, toggleTheme, router, onClose, canOperate, user?.role, wakeDevice, toast, refreshData]);
 
   const filtered = useMemo(() => {
-    const q = query.trim();
-    if (!q) return items;
+    const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (words.length === 0) return items.filter((i) => !i.typed);
     return items
-      .map((i) => ({ i, s: Math.max(score(i.label, q), i.keywords ? score(i.keywords, q) - 20 : -1) }))
+      .map((i) => ({ i, s: score(i, words) }))
       .filter((x) => x.s >= 0)
       .sort((a, b) => b.s - a.s)
+      .slice(0, MAX_RESULTS)
       .map((x) => x.i);
   }, [items, query]);
 
@@ -182,7 +347,19 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
     listRef.current?.querySelector(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" });
   }, [active]);
 
-  if (!open) return null;
+  if (!open) {
+    return (
+      <ConfirmModal
+        open={question !== null}
+        onClose={() => setQuestion(null)}
+        onConfirm={() => void question?.run()}
+        busy={busy}
+        title={question?.title ?? ""}
+        description={question?.description ?? ""}
+        confirmLabel={question?.confirmLabel}
+      />
+    );
+  }
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "ArrowDown") {
@@ -240,7 +417,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
             <div className="flex flex-col items-center gap-1 px-3 py-10 text-center">
               <Monitor className="h-5 w-5 text-subtle-foreground" />
               <p className="text-sm text-foreground">No results for “{query}”</p>
-              <p className="text-xs text-muted-foreground">Try a device name, hostname, or page.</p>
+              <p className="text-xs text-muted-foreground">Try a device, a program, a workflow or something to do, like “restart”.</p>
             </div>
           ) : (
             grouped.map((g) => (
@@ -281,7 +458,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
         </div>
         <div className="hidden items-center gap-4 border-t border-border px-4 py-2 text-xs text-subtle-foreground sm:flex">
           <span className="flex items-center gap-1.5"><Kbd>↑</Kbd><Kbd>↓</Kbd> navigate</span>
-          <span className="flex items-center gap-1.5"><Kbd>↵</Kbd> open</span>
+          <span className="flex items-center gap-1.5"><Kbd>↵</Kbd> open or run</span>
           <span className="flex items-center gap-1.5"><Kbd>/</Kbd> or <Kbd>⌘K</Kbd> toggle</span>
         </div>
       </div>

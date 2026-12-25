@@ -10,13 +10,16 @@ const nextConfig: NextConfig = {
     if (!isServer) config.output.environment = { ...config.output.environment, asyncFunction: true };
     return config;
   },
-  // Files, sessions and network moved to each device; old links keep working.
+  // Pages that moved to a device or into Automations; old links keep working.
   async redirects() {
     const device = [{ type: "query" as const, key: "device", value: "(?<id>[\\w-]+)" }];
     return [
       { source: "/files", has: device, destination: "/devices/:id#files", permanent: false },
       { source: "/sessions", has: device, destination: "/devices/:id#remote", permanent: false },
       { source: "/:page(files|sessions|network)", destination: "/devices", permanent: false },
+      { source: "/workflows", destination: "/automations", permanent: false },
+      { source: "/jobs", destination: "/automations#runs", permanent: false },
+      { source: "/ci", destination: "/automations#ci", permanent: false },
     ];
   },
   async rewrites() {

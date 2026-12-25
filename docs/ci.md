@@ -51,9 +51,9 @@ geprüft. Reicht es nicht, steht die Meldung von GitHub oben auf der CI-Seite.
 
 ### 3. Im Dashboard
 
-**CI/CD → Connect**, Repositories (höchstens 20) und Token eintragen, mit dem Passwort
+**Automations → CI → Connect repositories**, Repositories (höchstens 20) und Token eintragen, mit dem Passwort
 bestätigen. Kommt später eines dazu, zuerst den Token bei GitHub dafür freigeben, dann das
-Repository unter **Settings** ergänzen. Der gespeicherte Token bleibt, solange mindestens ein
+Repository unter **Repositories → Change** ergänzen. Der gespeicherte Token bleibt, solange mindestens ein
 bisheriges Repository verbunden bleibt. Ein entferntes Repository verliert seine laufenden Jobs.
 
 Alle Repositories teilen sich die Geräte, der älteste wartende Job kommt zuerst. Ist eines nicht

@@ -14,36 +14,30 @@ export interface NavItem {
   label: string;
   href: string;
   icon: LucideIcon;
-  phase?: string;
 }
 
-/** A top-level destination. Its pages share one row of tabs below the header. */
-export interface NavSection extends NavItem {
-  pages?: NavItem[];
-}
-
-const WORKFLOWS: NavItem = { label: "Workflows", href: "/workflows", icon: GitBranch };
-
-export const NAV_SECTIONS: NavSection[] = [
+export const NAV_SECTIONS: NavItem[] = [
   { label: "Home", href: "/", icon: House },
   { label: "Devices", href: "/devices", icon: Laptop },
   { label: "Services", href: "/services", icon: Server },
-  {
-    ...WORKFLOWS,
-    label: "Automations",
-    pages: [WORKFLOWS, { label: "Jobs", href: "/jobs", icon: ListChecks }, { label: "CI/CD", href: "/ci", icon: Boxes }],
-  },
+  { label: "Automations", href: "/automations", icon: GitBranch },
   { label: "Activity", href: "/activity", icon: Activity },
 ];
 
 export const SETTINGS_ITEM: NavItem = { label: "Settings", href: "/settings", icon: Settings };
 
-export const ALL_NAV_ITEMS: NavItem[] = [...NAV_SECTIONS.flatMap((s) => s.pages ?? [s]), SETTINGS_ITEM];
+/** Every place the command palette can jump to, tabs included. */
+export const ALL_NAV_ITEMS: NavItem[] = [
+  ...NAV_SECTIONS,
+  { label: "Runs", href: "/automations#runs", icon: ListChecks },
+  { label: "CI", href: "/automations#ci", icon: Boxes },
+  SETTINGS_ITEM,
+];
 
 export function isActive(pathname: string, href: string): boolean {
   return href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`);
 }
 
-export function currentSection(pathname: string): NavSection | undefined {
-  return NAV_SECTIONS.find((s) => (s.pages ?? [s]).some((p) => isActive(pathname, p.href)));
+export function currentSection(pathname: string): NavItem | undefined {
+  return NAV_SECTIONS.find((s) => isActive(pathname, s.href));
 }

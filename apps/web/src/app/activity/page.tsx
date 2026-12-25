@@ -7,18 +7,9 @@ import { Badge, Button, Card, EmptyState, Input, SectionHeader, SegmentedControl
 import { useApp } from "@/components/app-provider";
 import { actorLabel, auditIcon, auditLabel, outcomeTone } from "@/lib/audit";
 import { absoluteTime } from "@/lib/device";
+import { dayLabel } from "@/lib/now";
 
 type Outcome = "all" | "success" | "failure" | "denied";
-
-function dayLabel(iso: string): string {
-  const d = new Date(iso);
-  const today = new Date();
-  const yesterday = new Date();
-  yesterday.setDate(today.getDate() - 1);
-  if (d.toDateString() === today.toDateString()) return "Today";
-  if (d.toDateString() === yesterday.toDateString()) return "Yesterday";
-  return d.toLocaleDateString([], { weekday: "long", month: "short", day: "numeric" });
-}
 
 export default function ActivityPage() {
   const { recentAudit, refreshData, devices } = useApp();

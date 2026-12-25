@@ -2,10 +2,8 @@
 
 import React, { useState } from "react";
 import type { Device, WorkflowConditions, WorkflowStep, WorkflowTrigger } from "@compute-hub/api-client";
-import { Button, Input, Label } from "@compute-hub/ui";
+import { Button, Input, Label, Select } from "@compute-hub/ui";
 import { Modal } from "@/components/modal";
-
-export const selectClass = "flex h-9 w-full min-w-0 rounded-lg border border-border bg-background px-2.5 text-sm text-foreground";
 
 const appsOf = (d?: Device) => d?.services.find((s) => s.id === "app")?.apps ?? [];
 const containersOf = (d?: Device) => d?.services.find((s) => s.id === "docker")?.containers ?? [];
@@ -31,23 +29,21 @@ export function ServiceFields({
         : null;
   return (
     <>
-      <select
+      <Select
         aria-label="Service"
         value={service}
         onChange={(e) => onChange({ service: e.target.value, target: undefined })}
-        className={selectClass}
       >
         <option value="app">App</option>
         <option value="docker">Docker container</option>
         <option value="ollama">Ollama</option>
-      </select>
+      </Select>
       {options && (
-        <select
+        <Select
           aria-label={service === "app" ? "App" : "Container"}
           required
           value={value.target ?? ""}
           onChange={(e) => onChange({ service, target: e.target.value })}
-          className={selectClass}
         >
           <option value="">{options.length ? "Select…" : `No ${service === "app" ? "apps" : "containers"} reported`}</option>
           {value.target && !options.some((o) => o.id === value.target) && (
@@ -58,7 +54,7 @@ export function ServiceFields({
               {o.name}
             </option>
           ))}
-        </select>
+        </Select>
       )}
       {needsModel && (
         <Input
@@ -133,14 +129,13 @@ export function AutomationFields({
   const event = mode !== "manual" && mode !== "interval";
   const needsDevice = mode === "device_online" || mode === "device_offline" || mode === "service_stopped";
   return (
-    <div className="space-y-2 rounded-lg border border-border p-3">
+    <div className="space-y-2">
       <Label htmlFor="wf-when">Runs</Label>
       <div className="grid gap-2 sm:grid-cols-2">
-        <select
+        <Select
           id="wf-when"
           value={mode}
           onChange={(e) => onChange({ ...value, mode: e.target.value as RunMode })}
-          className={selectClass}
         >
           <option value="manual">Only when I start it</option>
           <option value="interval">Every few minutes</option>
@@ -148,7 +143,7 @@ export function AutomationFields({
           <option value="device_online">When a device comes online</option>
           <option value="device_offline">When a device goes offline</option>
           <option value="service_stopped">When a program stops</option>
-        </select>
+        </Select>
         {mode === "interval" && (
           <Input
             type="number"
@@ -169,12 +164,11 @@ export function AutomationFields({
           />
         )}
         {needsDevice && (
-          <select
+          <Select
             aria-label="Trigger device"
             required
             value={trigger.device_id ?? ""}
             onChange={(e) => setTrigger({ device_id: e.target.value, target: undefined })}
-            className={selectClass}
           >
             <option value="">Select device…</option>
             {devices.map((d) => (
@@ -182,7 +176,7 @@ export function AutomationFields({
                 {d.name}
               </option>
             ))}
-          </select>
+          </Select>
         )}
         {mode === "service_stopped" && (
           <ServiceFields device={devices.find((d) => d.id === trigger.device_id)} value={trigger} onChange={setTrigger} />
@@ -191,7 +185,7 @@ export function AutomationFields({
 
       {event && (
         <details className="text-sm" open={Boolean(conditions.days?.length || conditions.from || conditions.device_online)}>
-          <summary className="cursor-pointer py-1 text-xs font-medium text-muted-foreground">
+          <summary className="cursor-pointer py-1 text-sm text-muted-foreground">
             Only if… (times in {timezone})
           </summary>
           <div className="mt-2 space-y-2">
@@ -217,11 +211,10 @@ export function AutomationFields({
               <Input type="time" aria-label="From" value={conditions.from ?? ""} onChange={(e) => setCond({ from: e.target.value })} />
               <Input type="time" aria-label="To" value={conditions.to ?? ""} onChange={(e) => setCond({ to: e.target.value })} />
             </div>
-            <select
+            <Select
               aria-label="Device that must be online"
               value={conditions.device_online ?? ""}
               onChange={(e) => setCond({ device_online: e.target.value })}
-              className={selectClass}
             >
               <option value="">No device has to be online</option>
               {devices.map((d) => (
@@ -229,7 +222,7 @@ export function AutomationFields({
                   {d.name} is online
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
         </details>
       )}
@@ -299,21 +292,20 @@ export function SessionModal({
       <form onSubmit={submit} className="space-y-4">
         <div className="space-y-1.5">
           <Label htmlFor="se-device">Device</Label>
-          <select
+          <Select
             id="se-device"
             value={device?.id ?? ""}
             onChange={(e) => {
               setDeviceId(e.target.value);
               setPicked([]);
             }}
-            className={selectClass}
           >
             {devices.map((d) => (
               <option key={d.id} value={d.id}>
                 {d.name}
               </option>
             ))}
-          </select>
+          </Select>
         </div>
 
         <fieldset className="space-y-1" disabled={!canStart}>
@@ -366,7 +358,7 @@ export function SessionModal({
           {sleep && canSleep && (
             <p className="text-xs text-muted-foreground">
               Stays awake while a terminal, screen view or tunnel is in use, the CPU is busy or someone is at the keyboard.
-              Cancel the job to keep it awake.
+              Cancel the run to keep it awake.
             </p>
           )}
         </fieldset>

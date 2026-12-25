@@ -4,7 +4,7 @@ Both are workflows: a list of allowlisted steps the control plane runs as a job.
 
 ## On-demand session
 
-**Workflows → New Session**: pick a device, the apps to start and when it may sleep.
+**Automations → New → Session**: pick a device, the apps to start and when it may sleep.
 Orbit then wakes it, waits for the agent, starts each app, waits until the agent reports it
 running and, last, waits until the device is unused before sending it to sleep.
 
@@ -27,14 +27,18 @@ It stays awake while any of these is true, and the idle period starts again:
 It never sleeps sooner than the idle period after the step started. Orbit cannot see traffic
 that goes around it: if you work on a device over Tailscale directly (SSH, T3 Code, an IDE)
 and it is otherwise quiet, it can be put to sleep. Choose a generous period or leave sleep
-off. Cancel the job to keep the device awake. After 12 hours of use the job ends and the
+off. Cancel the run to keep the device awake. After 12 hours of use the job ends and the
 device stays on. A server restart or update ends running jobs; the device stays on then too.
 
 ## Templates
 
-**Workflows → Templates** has ready-made sessions, routines, alerts and service tasks. Orbit fills in
+**Automations → Start from a template** has ready-made sessions, routines, alerts and service tasks. Orbit fills in
 the device and app that fit best. Changing the device or app in one step changes it in the whole
 template. Nothing is saved or run before you press Create.
+
+The **Runs** tab lists workflow runs, CI jobs, wakes and device actions together. Open one to see its
+steps and log. `Cmd+K` / `Ctrl+K` starts workflows and actions from anywhere; whatever interrupts
+something asks first.
 
 ## Automations
 
