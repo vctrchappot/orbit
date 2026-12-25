@@ -71,7 +71,7 @@ Adresse öffnen. Auf dem iPhone: **Teilen → Zum Home-Bildschirm**. Portfreigab
 
 | Aufgabe | Befehl auf dem VIVO |
 | --- | --- |
-| Update | Dashboard → Settings → Updates (von Hand: Schritte 3 und 4) |
+| Update | Dashboard → Settings → Updates and backup (von Hand: Schritte 3 und 4) |
 | Status | `systemctl --user status 'orbit-*'` |
 | Log | `tail -f ~/.local/share/orbit/data/core.log` |
 | Neustart | `systemctl --user restart orbit-core orbit-web orbit-gateway` |
@@ -80,7 +80,7 @@ Adresse öffnen. Auf dem iPhone: **Teilen → Zum Home-Bildschirm**. Portfreigab
 ### Backup und Wiederherstellung
 
 Täglich eine Kopie in `~/.local/share/orbit/data/backups`, die letzten 14 bleiben. Sie
-liegt auf derselben Festplatte: Lade ab und zu eine unter **Settings → Updates → Backup**
+liegt auf derselben Festplatte: Lade ab und zu eine unter **Settings → Updates and backup**
 herunter.
 
 ```bash

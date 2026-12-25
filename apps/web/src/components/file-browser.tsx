@@ -19,7 +19,7 @@ import {
   type FileEntry,
   type FileListResponse,
 } from "@compute-hub/api-client";
-import { Button, Input, Label, Section, Select, buttonVariants } from "@compute-hub/ui";
+import { Button, Input, Label, Section, Select, buttonVariants, FormError } from "@compute-hub/ui";
 import { api } from "@/lib/api";
 import { useApp } from "@/components/app-provider";
 import { CodeBlock } from "@/components/code-block";
@@ -242,11 +242,7 @@ export function FileBrowser({ device }: { device: Device }) {
               })}
             </div>
 
-            {listError && (
-              <div className="rounded-lg bg-danger/10 px-3 py-2.5 text-sm text-danger">
-                {listError}
-              </div>
-            )}
+            <FormError>{listError}</FormError>
 
             {loading ? (
               <p className="border-t border-border py-4 text-sm text-muted-foreground">Loading…</p>
@@ -301,7 +297,7 @@ export function FileBrowser({ device }: { device: Device }) {
             {previewLoading ? (
               <p className="mt-3 border-t border-border py-4 text-sm text-muted-foreground">Reading the file…</p>
             ) : previewError ? (
-              <p className="mt-3 rounded-lg border border-danger/25 bg-danger/10 p-3 text-xs text-danger">
+              <p role="alert" className="mt-3 border-t border-border py-4 text-sm text-danger">
                 {previewError}
               </p>
             ) : !preview ? (
@@ -310,7 +306,7 @@ export function FileBrowser({ device }: { device: Device }) {
               </p>
             ) : (
               <div className="mt-3 flex flex-1 flex-col gap-3">
-                <div className="space-y-1 rounded-lg border border-border bg-muted/40 p-2.5 text-xs">
+                <div className="space-y-0.5 border-t border-border pt-3 text-sm">
                   <div className="flex items-center justify-between gap-2">
                     <span className="truncate font-medium text-foreground">{preview.name}</span>
                     <span className="tabular-nums text-muted-foreground">{formatBytes(preview.size)}</span>
@@ -333,9 +329,7 @@ export function FileBrowser({ device }: { device: Device }) {
                     )}
                   </>
                 ) : (
-                  <div className="rounded-lg border border-dashed border-border p-6 text-center text-xs text-muted-foreground">
-                    Binary file ({formatBytes(preview.size)}). Use Download above to save it locally.
-                  </div>
+                  <p className="text-sm text-muted-foreground">No preview for this kind of file. Download it to open it.</p>
                 )}
               </div>
             )}
@@ -351,7 +345,7 @@ export function FileBrowser({ device }: { device: Device }) {
       >
         <form onSubmit={handleUpload} className="space-y-4">
           <div className="space-y-1.5">
-            <Label htmlFor="upload-file">Choose File</Label>
+            <Label htmlFor="upload-file">File</Label>
             <Input
               id="upload-file"
               type="file"

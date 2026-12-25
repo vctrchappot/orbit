@@ -37,7 +37,7 @@ tar -xzf ~/orbit-0.8/orbit-server-linux-amd64.tar.gz -C ~/orbit-0.8
 
 Der Installer verschiebt die alte Programmversion nach
 `~/.local/share/orbit/versions/before-updates-<Zeit>` und richtet den Updater ein. Danach
-laufen Updates über **Settings → Updates** im Dashboard.
+laufen Updates über **Settings → Updates and backup** im Dashboard.
 
 ## 4. Agent auf dem Mac erneuern
 
@@ -71,9 +71,9 @@ Für CI/CD auf eigenen Geräten danach [ci.md](ci.md) folgen.
 ## 5. Prüfen
 
 - Dashboard öffnen, alle Geräte sind da und das laufende ist online.
-- **Settings → Updates** zeigt Version 0.8.0.
+- **Settings → Updates and backup** zeigt Version 0.8.0.
 - Geräteseite → Wake-Diagnose ansehen.
-- **Settings → Updates → Backup** herunterladen.
+- Unter **Settings → Updates and backup** ein Backup herunterladen.
 
 ## Zurück zur alten Version
 

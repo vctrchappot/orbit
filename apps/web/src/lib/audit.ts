@@ -1,93 +1,94 @@
-import {
-  CircleAlert,
-  KeyRound,
-  LogIn,
-  Pencil,
-  Plug,
-  Power,
-  ShieldX,
-  Unplug,
-  Zap,
-  type LucideIcon,
-} from "lucide-react";
 import type { AuditLog } from "@compute-hub/api-client";
-import type { Tone } from "@compute-hub/ui";
 
+/** What happened, read together with the device and the person. The result (denied, failed) is shown apart. */
 const LABELS: Record<string, string> = {
   "auth.login": "Signed in",
   "auth.logout": "Signed out",
-  "auth.login_failed": "Failed sign-in",
-  "auth.setup_completed": "Admin account created",
-  "agent.enrolled": "Agent enrolled",
-  "agent.enroll_failed": "Enrollment rejected",
-  "agent.connected": "Agent connected",
-  "agent.disconnected": "Agent disconnected",
-  "agent.revoked": "Agent credentials revoked",
-  "enrollment_token.created": "Enrollment token created",
-  "enrollment_token.revoked": "Enrollment token revoked",
-  "device.created": "Device registered",
-  "device.updated": "Device updated",
-  "device.deleted": "Device deleted",
-  "device.wake": "Wake-on-LAN sent",
-  "device.wake_reconnected": "Woke and reconnected",
-  "agent.auth_failed": "Agent authentication failed",
+  "auth.login_failed": "Sign-in failed",
+  "auth.setup_completed": "First account created",
   "auth.setup_failed": "Setup attempt rejected",
-  "authz.denied": "Permission denied",
-  "device.action.service_start": "Service started",
-  "device.action.service_stop": "Service stopped",
-  "device.action.service_restart": "Service restarted",
+  "authz.denied": "Not allowed",
+  "authz.token_scope_denied": "Token used for something it may not do",
+  "agent.enrolled": "Connected for the first time",
+  "agent.enroll_failed": "New device rejected",
+  "agent.connected": "Came online",
+  "agent.disconnected": "Went offline",
+  "agent.revoked": "Access of the device revoked",
+  "agent.auth_failed": "Device could not prove who it is",
+  "enrollment_token.created": "Token for a new device created",
+  "enrollment_token.revoked": "Token for a new device revoked",
+  "api_token.created": "Token for a program created",
+  "api_token.revoked": "Token for a program revoked",
+  "device.created": "Device added",
+  "device.updated": "Device changed",
+  "device.deleted": "Device deleted",
+  "device.wake": "Wake signal sent",
+  "device.wake_reconnected": "Woke up",
+  "device.probe": "Network checked",
+  "network.probe_all": "Network of all devices checked",
+  "device.update.queued": "Update planned",
+  "device.update.cancelled": "Update cancelled",
+  "device.action.ping_agent": "Connection tested",
+  "device.action.refresh_metrics": "Values refreshed",
+  "device.action.lock_screen": "Screen locked",
+  "device.action.sleep": "Put to sleep",
+  "device.action.restart": "Restarted",
+  "device.action.shutdown": "Shut down",
+  "device.action.update_agent": "Update started",
+  "device.action.service_start": "Program started",
+  "device.action.service_stop": "Program stopped",
+  "device.action.service_restart": "Program restarted",
   "device.action.model_unload": "Model unloaded",
-  "device.action.update_agent": "Agent update requested",
   "session.ssh.created": "SSH session requested",
   "session.ssh.opened": "SSH session opened",
   "session.ssh.closed": "SSH session closed",
   "session.ssh.failed": "SSH session failed",
-  "session.terminated": "Session terminated",
-  "session.launch.vnc": "Screen Sharing launched",
-  "session.launch.rdp": "Remote Desktop launched",
-  "session.launch.moonlight": "Moonlight launched",
-  "files.list": "Directory listed",
-  "files.read": "File accessed",
+  "session.terminated": "Session ended",
+  "session.launch.vnc": "Screen Sharing opened",
+  "session.launch.rdp": "Remote Desktop opened",
+  "session.launch.moonlight": "Moonlight opened",
+  "remote.terminal.opened": "Terminal opened",
+  "remote.terminal.closed": "Terminal closed",
+  "remote.terminal.failed": "Terminal could not be opened",
+  "remote.terminal.denied": "Terminal not opened, wrong password",
+  "remote.vnc.opened": "Screen opened",
+  "remote.vnc.closed": "Screen closed",
+  "remote.vnc.failed": "Screen could not be opened",
+  "remote.vnc.denied": "Screen not opened, wrong password",
+  "tunnel.opened": "Port opened",
+  "tunnel.closed": "Port closed",
+  "files.list": "Folder opened",
+  "files.read": "File read",
   "files.upload": "File uploaded",
+  "file.downloaded": "File downloaded",
+  "file.uploaded": "File uploaded",
   "workflow.created": "Workflow created",
-  "workflow.updated": "Workflow updated",
+  "workflow.updated": "Workflow changed",
   "workflow.deleted": "Workflow deleted",
-  "workflow.run": "Workflow triggered",
-  "workflow.scheduled_run": "Scheduled workflow triggered",
-  "job.cancelled": "Job cancelled",
-  "api_token.created": "MCP / API token created",
-  "api_token.revoked": "MCP / API token revoked",
-  "authz.token_scope_denied": "API token scope denied",
-  "device.probe": "Network reachability probed",
-  "network.probe_all": "Fleet network probed",
+  "workflow.run": "Workflow started by hand",
+  "workflow.scheduled_run": "Workflow started by schedule",
+  "workflow.triggered_run": "Workflow started by an event",
+  "job.cancelled": "Run cancelled",
+  "ci.settings": "CI settings changed",
+  "ci.node": "CI on a device changed",
+  "ci.runner.started": "CI job started",
+  "ci.runner.cancelled": "CI job cancelled",
+  "system.backup.downloaded": "Backup downloaded",
+  "system.update.downloaded": "Update downloaded",
+  "system.update.uploaded": "Update uploaded",
+  "system.update.install": "Update of the server started",
+  "system.update.policy": "Automatic updates changed",
+  "system.update.source": "Source of updates changed",
+  "system.update.denied": "Wrong password when confirming",
 };
 
 /** Human label for an audit action; falls back to a readable form of the raw key. */
 export function auditLabel(action: string): string {
   if (LABELS[action]) return LABELS[action];
-  if (action.startsWith("device.action.")) {
-    const name = action.slice("device.action.".length).replace(/_/g, " ");
-    return `Action: ${name}`;
-  }
   const s = action.replace(/[._]/g, " ");
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
-export function auditIcon(a: AuditLog): LucideIcon {
-  if (a.outcome !== "success") return a.outcome === "denied" ? ShieldX : CircleAlert;
-  if (a.action.startsWith("auth.")) return LogIn;
-  if (a.action === "agent.connected" || a.action === "agent.enrolled") return Plug;
-  if (a.action.startsWith("agent.")) return Unplug;
-  if (a.action.startsWith("enrollment_token")) return KeyRound;
-  if (a.action.includes("wake")) return Power;
-  if (a.action.startsWith("device.action")) return Zap;
-  return Pencil;
-}
-
-export function outcomeTone(outcome: string): Tone {
-  return outcome === "success" ? "success" : outcome === "denied" ? "warning" : "danger";
-}
-
 export function actorLabel(a: AuditLog): string {
-  return a.actor_email || (a.actor_type === "agent" ? "Agent" : a.actor_type || "System");
+  return a.actor_email || (a.actor_type === "agent" ? "Device" : "Orbit");
 }

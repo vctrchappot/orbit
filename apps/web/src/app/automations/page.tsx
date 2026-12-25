@@ -235,7 +235,7 @@ export default function AutomationsPage() {
           (!runs.jobs ? (
             <Loading failed={runs.failed} />
           ) : all.length === 0 ? (
-            <EmptyState icon={<ListChecks />} title="Nothing has run yet" description="Workflows, CI jobs, wakes and device actions are listed here once they run." />
+            <EmptyState title="Nothing has run yet" description="Workflows, CI jobs, wakes and device actions are listed here once they run." />
           ) : (
             <div className="space-y-6">
               <SegmentedControl

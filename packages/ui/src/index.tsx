@@ -34,12 +34,12 @@ export function buttonVariants({
     variant === "destructive" &&
       "bg-destructive text-destructive-foreground hover:bg-destructive/90",
     variant === "danger-ghost" && "text-danger hover:bg-danger/10",
-    size === "xs" && "h-7 px-2.5 text-xs",
-    size === "sm" && "h-8 px-3 text-sm",
-    size === "md" && "h-8 px-3 text-sm",
+    size === "xs" && "h-7 px-2.5 text-xs max-sm:h-9",
+    size === "sm" && "h-8 px-3 text-sm max-sm:h-10",
+    size === "md" && "h-8 px-3 text-sm max-sm:h-10",
     size === "lg" && "h-10 px-4 text-sm",
-    size === "icon" && "h-8 w-8",
-    size === "icon-sm" && "h-8 w-8",
+    size === "icon" && "h-8 w-8 max-sm:h-10 max-sm:w-10",
+    size === "icon-sm" && "h-8 w-8 max-sm:h-10 max-sm:w-10",
     className
   );
 }
@@ -71,49 +71,6 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
 /* -------------------------------------------------------------------------- */
 /* Surfaces                                                                    */
 /* -------------------------------------------------------------------------- */
-
-export function Card({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
-  return (
-    <div
-      className={cn(
-        "rounded-xl border border-border bg-card text-card-foreground dark:border-transparent",
-        className
-      )}
-      {...props}
-    />
-  );
-}
-
-export function CardHeader({
-  title,
-  description,
-  action,
-  icon,
-  className,
-}: {
-  title: React.ReactNode;
-  description?: React.ReactNode;
-  action?: React.ReactNode;
-  icon?: React.ReactNode;
-  className?: string;
-}) {
-  return (
-    <div className={cn("flex min-h-12 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-border px-4 py-2.5 sm:px-5", className)}>
-      <div className="flex min-w-0 items-start gap-2.5">
-        {icon && <span className="mt-0.5 text-muted-foreground [&_svg]:h-4 [&_svg]:w-4">{icon}</span>}
-        <div className="min-w-0">
-          <h2 className="text-sm font-medium text-foreground">{title}</h2>
-          {description && <p className="mt-0.5 text-xs text-muted-foreground">{description}</p>}
-        </div>
-      </div>
-      {action && <div className="flex shrink-0 items-center gap-2">{action}</div>}
-    </div>
-  );
-}
-
-export function CardBody({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn("px-4 py-4 sm:px-5", className)} {...props} />;
-}
 
 /** A titled part of a page, set apart by space and a hairline instead of a box. */
 export function Section({
@@ -294,28 +251,6 @@ export function Meter({ percent, className, label }: { percent?: number | null; 
   );
 }
 
-export function MetricBar({
-  label,
-  valueText,
-  percent,
-  subtext,
-}: {
-  label: string;
-  valueText: string;
-  percent?: number | null;
-  subtext?: string;
-}) {
-  return (
-    <div className="space-y-1.5">
-      <div className="flex items-baseline justify-between gap-2 text-xs">
-        <span className="text-muted-foreground">{label}</span>
-        <span className="font-medium tabular-nums text-foreground">{valueText}</span>
-      </div>
-      <Meter percent={percent} label={label} />
-      {subtext && <p className="text-xs text-muted-foreground">{subtext}</p>}
-    </div>
-  );
-}
 
 export interface SparkPoint {
   t: string;
@@ -477,68 +412,6 @@ export function Sparkline({
   );
 }
 
-/**
- * Joins stat tiles into one bordered strip separated by hairlines.
- * Give it as many columns as it has tiles (per breakpoint) so no cell stays empty.
- */
-export function StatGrid({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
-  return (
-    <div
-      className={cn(
-        "grid gap-px overflow-hidden rounded-xl border border-border bg-border [&>*]:rounded-none [&>*]:border-0 [&>*]:shadow-none",
-        className
-      )}
-      {...props}
-    />
-  );
-}
-
-export function StatTile({
-  label,
-  value,
-  suffix,
-  hint,
-  icon,
-  tone,
-  className,
-  children,
-}: {
-  label: string;
-  value: React.ReactNode;
-  suffix?: React.ReactNode;
-  hint?: React.ReactNode;
-  icon?: React.ReactNode;
-  tone?: "success" | "warning" | "danger" | "neutral";
-  className?: string;
-  children?: React.ReactNode;
-}) {
-  return (
-    <Card className={cn("flex flex-col p-4", className)}>
-      <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-        <span className="truncate">{label}</span>
-        {icon && (
-          <span
-            className={cn(
-              "[&_svg]:h-3.5 [&_svg]:w-3.5",
-              tone === "success" && "text-success",
-              tone === "warning" && "text-warning",
-              tone === "danger" && "text-danger"
-            )}
-          >
-            {icon}
-          </span>
-        )}
-      </div>
-      <p className="mt-2 text-2xl font-semibold tracking-tight tabular-nums text-foreground">
-        {value}
-        {suffix && <span className="ml-1.5 text-base font-normal text-muted-foreground">{suffix}</span>}
-      </p>
-      {hint && <p className="mt-2 truncate text-xs text-muted-foreground">{hint}</p>}
-      {children}
-    </Card>
-  );
-}
-
 export function DataRow({
   label,
   children,
@@ -582,7 +455,7 @@ export function CopyButton({ value, label = "Copy", className }: { value: string
         }
       }}
       className={cn(
-        "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-subtle-foreground transition-colors hover:bg-muted hover:text-foreground",
+        "relative inline-flex h-6 w-6 shrink-0 items-center after:absolute after:-inset-1.5 after:content-[''] justify-center rounded-md text-subtle-foreground transition-colors hover:bg-muted hover:text-foreground",
         className
       )}
     >
@@ -624,36 +497,12 @@ export function Skeleton({ className }: { className?: string }) {
   );
 }
 
-export function EmptyState({
-  icon,
-  title,
-  description,
-  action,
-  className,
-  compact = false,
-}: {
-  icon?: React.ReactNode;
-  title: string;
-  description?: string;
-  action?: React.ReactNode;
-  className?: string;
-  compact?: boolean;
-}) {
+/** What to say, and what to do, where a list has nothing to list. */
+export function EmptyState({ title, description, action, className }: { title: string; description?: React.ReactNode; action?: React.ReactNode; className?: string }) {
   return (
-    <div
-      className={cn(
-        "flex flex-col items-center justify-center rounded-xl border border-dashed border-border text-center",
-        compact ? "px-4 py-8" : "px-6 py-14",
-        className
-      )}
-    >
-      {icon && (
-        <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl border border-border bg-card text-muted-foreground shadow-[var(--shadow-card)] [&_svg]:h-5 [&_svg]:w-5">
-          {icon}
-        </div>
-      )}
-      <h3 className="text-sm font-medium text-foreground">{title}</h3>
-      {description && <p className="mt-1 max-w-sm text-xs leading-relaxed text-muted-foreground">{description}</p>}
+    <div className={cn("max-w-md py-2", className)}>
+      <h2 className="text-base font-semibold text-foreground">{title}</h2>
+      {description && <p className="mt-1 text-sm text-muted-foreground">{description}</p>}
       {action && <div className="mt-4">{action}</div>}
     </div>
   );
@@ -802,7 +651,7 @@ export function SegmentedControl<T extends string>({
             onKeyDown={(e) => onKey(e, i)}
             className={cn(
               "inline-flex shrink-0 items-center gap-1.5 rounded-md font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              size === "sm" ? "h-7 px-2.5 text-xs" : "h-8 px-3 text-sm",
+              size === "sm" ? "h-7 px-2.5 text-xs max-sm:h-9" : "h-8 px-3 text-sm max-sm:h-10",
               selected
                 ? "bg-card text-foreground shadow-[0_1px_2px_rgb(0_0_0/0.08)] dark:bg-elevated dark:shadow-[0_0_0_1px_rgb(255_255_255/0.06)]"
                 : "text-muted-foreground hover:text-foreground"
@@ -900,55 +749,41 @@ export function Tabs<T extends string>({
   );
 }
 
-export function Callout({
-  tone = "neutral",
-  icon,
+/** One thing the reader should know or do, marked amber or red. */
+export function Notice({
+  tone = "warning",
   title,
   children,
   action,
   className,
+  ...props
 }: {
-  tone?: "neutral" | "warning" | "info" | "demo" | "danger" | "success";
-  icon?: React.ReactNode;
+  tone?: "neutral" | "warning" | "danger";
   title?: React.ReactNode;
   children?: React.ReactNode;
   action?: React.ReactNode;
-  className?: string;
-}) {
+} & Omit<React.HTMLAttributes<HTMLDivElement>, "title">) {
   return (
-    <div
-      className={cn(
-        "flex flex-col gap-3 rounded-xl border px-4 py-3 text-xs sm:flex-row sm:items-center",
-        tone === "neutral" && "border-border bg-muted/40 text-muted-foreground",
-        tone === "warning" && "border-warning/25 bg-warning/[0.06] text-foreground",
-        tone === "info" && "border-border bg-muted/40 text-foreground",
-        tone === "danger" && "border-danger/25 bg-danger/[0.06] text-foreground",
-        tone === "success" && "border-success/25 bg-success/[0.06] text-foreground",
-        tone === "demo" && "border-border bg-muted/40 text-foreground",
-        className
-      )}
-    >
-      <div className="flex min-w-0 flex-1 items-start gap-2.5">
-        {icon && (
-          <span
-            className={cn(
-              "mt-px shrink-0 [&_svg]:h-4 [&_svg]:w-4",
-              tone === "warning" && "text-warning",
-              tone === "info" && "text-info",
-              tone === "danger" && "text-danger",
-              tone === "success" && "text-success",
-              tone === "demo" && "text-muted-foreground"
-            )}
-          >
-            {icon}
-          </span>
-        )}
-        <div className="min-w-0 leading-relaxed">
-          {title && <p className="font-medium text-foreground">{title}</p>}
-          {children && <div className={cn(title ? "text-muted-foreground" : "text-foreground/85")}>{children}</div>}
-        </div>
+    <div className={cn("flex items-start gap-3", className)} {...props}>
+      <span
+        aria-hidden="true"
+        className={cn("mt-1.5 h-2 w-2 shrink-0 rounded-[2px]", tone === "warning" && "bg-warning", tone === "danger" && "bg-danger", tone === "neutral" && "bg-accent")}
+      />
+      <div className="min-w-0 flex-1 text-sm break-words text-muted-foreground">
+        {title && <span className="font-medium text-foreground">{title} </span>}
+        {children}
       </div>
-      {action && <div className="shrink-0 sm:pl-2">{action}</div>}
+      {action && <div className="-my-1.5 shrink-0">{action}</div>}
     </div>
+  );
+}
+
+/** Why a form could not be sent. */
+export function FormError({ children }: { children?: React.ReactNode }) {
+  if (!children) return null;
+  return (
+    <p role="alert" className="text-sm text-danger">
+      {children}
+    </p>
   );
 }

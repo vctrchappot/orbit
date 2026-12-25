@@ -1,9 +1,8 @@
 "use client";
 
 import React, { useState } from "react";
-import { Download } from "lucide-react";
 import { ApiError } from "@compute-hub/api-client";
-import { Button, Callout } from "@compute-hub/ui";
+import { Button, Notice } from "@compute-hub/ui";
 import { api } from "@/lib/api";
 import { useApp } from "@/components/app-provider";
 import { ConfirmModal } from "@/components/modal";
@@ -33,35 +32,35 @@ export function AgentUpdatesBanner() {
     }
     setBusy(false);
     setConfirming(false);
-    toast(failed.length ? failed.join("; ") : `Update sent to ${ready.length} ${ready.length === 1 ? "agent" : "agents"}`, failed.length ? "error" : "success");
+    toast(failed.length ? failed.join("; ") : `Update sent to ${ready.length} ${ready.length === 1 ? "device" : "devices"}`, failed.length ? "error" : "success");
     await refreshData();
   };
 
   return (
     <>
-      <Callout
-        tone="info"
-        icon={<Download />}
-        title={`Agent v${release.version} is available for ${outdated.length} ${outdated.length === 1 ? "device" : "devices"}`}
+      <Notice
+        tone="neutral"
+        title={`${outdated.length === 1 ? `${outdated[0].name} can` : `${outdated.length} devices can`} be updated to ${release.version}.`}
         action={
           isAdmin && ready.length > 0 ? (
-            <Button size="xs" onClick={() => setConfirming(true)}>
+            <Button variant="secondary" onClick={() => setConfirming(true)}>
               Update {ready.length === outdated.length ? "all" : ready.length}
             </Button>
           ) : undefined
         }
       >
         {ready.length === outdated.length
-          ? "Each agent verifies the signature, restarts, and rolls back if it cannot reconnect."
-          : `${outdated.length - ready.length} cannot update from here: offline, or self-update is not enabled on the device.`}
-      </Callout>
+          ? "Each one goes back to its old version if the new one does not connect."
+          : `${outdated.length - ready.length} cannot be updated from here now: offline, or updates are not allowed on the device.`}
+      </Notice>
       <ConfirmModal
         open={confirming}
         onClose={() => setConfirming(false)}
         onConfirm={updateAll}
         busy={busy}
-        title={`Update ${ready.length} ${ready.length === 1 ? "agent" : "agents"} to v${release.version}?`}
-        description={`${ready.map((d) => d.name).join(", ")}. Each agent restarts and is briefly offline.`}
+        title={`Update ${ready.length === 1 ? ready[0]?.name : `${ready.length} devices`} to ${release.version}?`}
+        description={`${ready.map((d) => d.name).join(", ")}. Orbit on each device restarts and is briefly offline.`}
+        destructive={false}
         confirmLabel="Update"
       />
     </>

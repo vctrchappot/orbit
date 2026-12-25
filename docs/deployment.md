@@ -24,7 +24,7 @@ Program versions live in `~/.local/share/orbit/versions`, `app` links to the run
 
 `~/.local/share/orbit/backup.sh` copies the database now (safe while running),
 `~/.local/share/orbit/restore.sh <file>` puts a copy back and keeps the previous database
-beside the backups. An admin can also download a copy under **Settings → Updates**.
+beside the backups. An admin can also download a copy under **Settings → Updates and backup**.
 A backup holds accounts and device token hashes: a restored server keeps its devices.
 Not included and worth keeping separately: `~/.config/orbit/orbit.env`, `data/update.pub`,
 and on your build machine the release signing key.

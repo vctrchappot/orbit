@@ -1,9 +1,9 @@
 "use client";
 
 import React, { useState } from "react";
-import { Eye, EyeOff, Lock, ShieldCheck } from "lucide-react";
+import { Eye, EyeOff } from "lucide-react";
 import { ApiError } from "@compute-hub/api-client";
-import { Button, Card, Field, Input } from "@compute-hub/ui";
+import { Button, Field, FormError, Input } from "@compute-hub/ui";
 import { api } from "@/lib/api";
 import { useApp } from "@/components/app-provider";
 import { SecretInput } from "@/components/secret-fields";
@@ -28,13 +28,13 @@ export function AuthScreen() {
     try {
       if (isSetup) {
         await api.setupAdmin({ setup_token: setupToken.trim(), email: email.trim(), name: name.trim() || "Owner", password });
-        toast("Admin account created. Welcome to Orbit", "success");
+        toast("Account created", "success");
       } else {
         await api.login(email.trim(), password);
       }
       await refreshAuth();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Unable to reach the Orbit control plane.");
+      setError(err instanceof ApiError ? err.message : "Orbit does not answer. Check that Tailscale is connected.");
     } finally {
       setBusy(false);
     }
@@ -43,125 +43,97 @@ export function AuthScreen() {
   const strength = password.length === 0 ? 0 : password.length < 12 ? 1 : password.length < 16 ? 2 : 3;
 
   return (
-    <div className="relative flex min-h-dvh flex-col items-center justify-center overflow-hidden bg-background px-4 py-12">
-      {/* Quiet backdrop grid */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 [background-image:linear-gradient(var(--border)_1px,transparent_1px),linear-gradient(90deg,var(--border)_1px,transparent_1px)] [background-size:48px_48px] [mask-image:radial-gradient(ellipse_at_top,black_0%,transparent_60%)]"
-      />
-      <div className="relative w-full max-w-sm space-y-6 motion-safe:animate-rise-in">
-        <div className="flex flex-col items-center text-center">
-          <Logo className="mb-5 h-10 w-10" />
-          <h1 className="text-2xl font-semibold tracking-[-0.03em] text-foreground">
-            {isSetup ? "Set up Orbit" : "Sign in to Orbit"}
-          </h1>
-          <p className="mt-1.5 max-w-xs text-sm leading-relaxed text-muted-foreground">
-            {isSetup
-              ? "Create the first admin account using the one-time token printed in the control plane's log."
-              : "Your self-hosted control plane for the devices you own."}
-          </p>
-        </div>
-
-        <Card className="p-5 sm:p-6">
-          <form onSubmit={submit} className="space-y-4" noValidate={false}>
-            {isSetup && (
-              <>
-                <Field
-                  label="Setup token"
-                  htmlFor="setup-token"
-                  hint={<>Look for <code className="rounded bg-muted px-1 py-0.5 text-xs">setup_token=</code> in the core service output.</>}
-                >
-                  <SecretInput
-                    id="setup-token"
-                    required
-                    value={setupToken}
-                    onChange={(e) => setSetupToken(e.target.value)}
-                    className="font-mono text-sm"
-                    autoFocus
-                  />
-                </Field>
-                <Field label="Your name" htmlFor="setup-name">
-                  <Input id="setup-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Owner" autoComplete="name" />
-                </Field>
-              </>
-            )}
-
-            <Field label="Email" htmlFor="auth-email">
-              <Input
-                id="auth-email"
-                type="email"
+    <main className="pt-safe mx-auto flex min-h-dvh w-full max-w-sm flex-col justify-center px-6 pt-10 pb-[12dvh]">
+      <Logo className="h-9 w-9" />
+      <h1 className="mt-6 text-2xl font-semibold tracking-[-0.02em] text-foreground">{isSetup ? "Set up Orbit" : "Sign in to Orbit"}</h1>
+      {isSetup && (
+        <p className="mt-2 text-sm text-muted-foreground">
+          Create the first account. The setup token is in the log of the server, on the line with{" "}
+          <code className="font-mono text-xs text-foreground">setup_token=</code>.
+        </p>
+      )}
+      <form onSubmit={submit} className="mt-6 space-y-4" noValidate={false}>
+        {isSetup && (
+          <>
+            <Field
+              label="Setup token"
+              htmlFor="setup-token"
+            >
+              <SecretInput
+                id="setup-token"
                 required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@example.com"
-                name="username"
-                autoComplete="username"
-                autoFocus={!isSetup}
-                inputMode="email"
-                autoCapitalize="none"
+                value={setupToken}
+                onChange={(e) => setSetupToken(e.target.value)}
+                className="font-mono text-sm"
+                autoFocus
               />
             </Field>
-
-            <Field label="Password" htmlFor="auth-password">
-              <div className="relative">
-                <Input
-                  id="auth-password"
-                  name="password"
-                  type={showPassword ? "text" : "password"}
-                  required
-                  minLength={isSetup ? 12 : 1}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder={isSetup ? "At least 12 characters" : ""}
-                  autoComplete={isSetup ? "new-password" : "current-password"}
-                  className="pr-10"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((v) => !v)}
-                  aria-label={showPassword ? "Hide password" : "Show password"}
-                  aria-pressed={showPassword}
-                  className="absolute top-1/2 right-1.5 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-subtle-foreground hover:text-foreground"
-                >
-                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                </button>
-              </div>
-              {isSetup && (
-                <div className="flex gap-1 pt-1" aria-hidden="true">
-                  {[1, 2, 3].map((i) => (
-                    <span
-                      key={i}
-                      className={`h-1 flex-1 rounded-full transition-colors ${
-                        strength >= i ? (strength === 1 ? "bg-danger" : strength === 2 ? "bg-warning" : "bg-success") : "bg-muted"
-                      }`}
-                    />
-                  ))}
-                </div>
-              )}
+            <Field label="Your name" htmlFor="setup-name">
+              <Input id="setup-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Owner" autoComplete="name" />
             </Field>
+          </>
+        )}
 
-            {error && (
-              <p role="alert" className="rounded-lg border border-danger/25 bg-danger/10 px-3 py-2 text-xs text-danger">
-                {error}
-              </p>
-            )}
+        <Field label="Email" htmlFor="auth-email">
+          <Input
+            id="auth-email"
+            type="email"
+            required
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder="you@example.com"
+            name="username"
+            autoComplete="username"
+            autoFocus={!isSetup}
+            inputMode="email"
+            autoCapitalize="none"
+          />
+        </Field>
 
-            <Button type="submit" size="lg" className="w-full" loading={busy}>
-              {isSetup ? "Create admin account" : "Sign in"}
-            </Button>
-          </form>
-        </Card>
+        <Field label="Password" htmlFor="auth-password">
+          <div className="relative">
+            <Input
+              id="auth-password"
+              name="password"
+              type={showPassword ? "text" : "password"}
+              required
+              minLength={isSetup ? 12 : 1}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder={isSetup ? "At least 12 characters" : ""}
+              autoComplete={isSetup ? "new-password" : "current-password"}
+              className="pr-10"
+            />
+            <button
+              type="button"
+              onClick={() => setShowPassword((v) => !v)}
+              aria-label={showPassword ? "Hide password" : "Show password"}
+              aria-pressed={showPassword}
+              className="absolute top-1/2 right-1.5 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-md text-subtle-foreground hover:text-foreground"
+            >
+              {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+            </button>
+          </div>
+          {isSetup && (
+            <div className="flex gap-1 pt-1" aria-hidden="true">
+              {[1, 2, 3].map((i) => (
+                <span
+                  key={i}
+                  className={`h-1 flex-1 rounded-full transition-colors ${
+                    strength >= i ? (strength === 1 ? "bg-danger" : strength === 2 ? "bg-warning" : "bg-success") : "bg-muted"
+                  }`}
+                />
+              ))}
+            </div>
+          )}
+        </Field>
 
-        <div className="flex items-center justify-center gap-4 text-xs text-subtle-foreground">
-          <span className="inline-flex items-center gap-1.5">
-            <Lock className="h-3 w-3" /> Self-hosted
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <ShieldCheck className="h-3 w-3" /> Tailscale-only access
-          </span>
-          {authStatus?.version && <span className="tabular-nums">v{authStatus.version}</span>}
-        </div>
-      </div>
-    </div>
+        <FormError>{error}</FormError>
+
+        <Button type="submit" size="lg" className="w-full" loading={busy}>
+          {isSetup ? "Create account" : "Sign in"}
+        </Button>
+      </form>
+    </main>
   );
 }

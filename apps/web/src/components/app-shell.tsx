@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { LogOut, Moon, RefreshCw, Search, Settings, Sun, WifiOff } from "lucide-react";
+import { LogOut, Moon, Search, Settings, Sun } from "lucide-react";
 import { Button, Kbd, cn } from "@compute-hub/ui";
 import { useApp } from "@/components/app-provider";
 import { AuthScreen } from "@/components/auth-screen";
@@ -26,7 +26,7 @@ function AccountMenu({ pathname }: { pathname: string }) {
       label="Account and settings"
       trigger={initials || "U"}
       triggerClassName={cn(
-        "flex h-8 w-8 items-center justify-center rounded-full bg-secondary text-xs font-medium text-foreground transition-colors hover:bg-border-strong/60 max-lg:h-9 max-lg:w-9",
+        "flex h-8 w-8 items-center justify-center rounded-full bg-secondary text-xs font-medium text-foreground transition-colors hover:bg-border-strong/60 max-lg:h-10 max-lg:w-10",
         isActive(pathname, SETTINGS_ITEM.href) && "ring-2 ring-accent"
       )}
     >
@@ -50,12 +50,61 @@ function AccountMenu({ pathname }: { pathname: string }) {
   );
 }
 
+/** A page without navigation: just the logo and what is going on. */
+function Plain({ children }: { children: React.ReactNode }) {
+  return (
+    <main className="pt-safe mx-auto flex min-h-dvh w-full max-w-sm flex-col justify-center gap-6 bg-background px-6 pb-[12dvh]">
+      <Logo className="h-9 w-9" />
+      {children}
+    </main>
+  );
+}
+
+const RETRY_MS = 5000;
+
+function Unreachable() {
+  const { refreshAuth } = useApp();
+  const [trying, setTrying] = useState(false);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => void refreshAuth(), RETRY_MS);
+    return () => window.clearInterval(timer);
+  }, [refreshAuth]);
+
+  const retry = async () => {
+    setTrying(true);
+    await refreshAuth();
+    setTrying(false);
+  };
+
+  return (
+    <Plain>
+      <div role="alert">
+        <h1 className="text-xl font-semibold text-foreground">Orbit does not answer</h1>
+        <p className="mt-2 text-sm text-muted-foreground">
+          Check that Tailscale is connected on this device and that the Orbit server is on. This page keeps trying on its own.
+        </p>
+      </div>
+      <Button className="self-start" loading={trying} onClick={() => void retry()}>
+        Try again
+      </Button>
+    </Plain>
+  );
+}
+
 const FRAME = "mx-auto w-full max-w-6xl px-4 sm:px-6 lg:px-10";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const { loading, user, authStatus, wsState } = useApp();
+  const { loading, dataLoaded, user, authStatus, wsState, devices } = useApp();
   const [paletteOpen, setPaletteOpen] = useState(false);
+
+  // Tabs and history entries say where they lead.
+  const page = [...NAV_SECTIONS, SETTINGS_ITEM].find((i) => isActive(pathname, i.href));
+  const place = devices.find((d) => pathname === `/devices/${d.id}`)?.name ?? (page?.href === "/" ? "" : page?.label);
+  useEffect(() => {
+    document.title = user && place ? `${place} – Orbit` : "Orbit";
+  }, [user, place]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -77,31 +126,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   if (loading) {
     return (
-      <div className="flex min-h-dvh flex-col items-center justify-center gap-4 bg-background">
-        <Logo className="h-9 w-9 motion-safe:animate-pulse" />
-        <p className="text-xs text-muted-foreground">Connecting to control plane…</p>
-      </div>
+      <Plain>
+        <p role="status" className="text-sm text-muted-foreground">
+          Connecting…
+        </p>
+      </Plain>
     );
   }
 
-  if (!authStatus) {
-    return (
-      <div className="flex min-h-dvh flex-col items-center justify-center bg-background px-6 text-center">
-        <div className="mb-4 flex h-11 w-11 items-center justify-center rounded-xl border border-border bg-card text-muted-foreground shadow-[var(--shadow-card)]">
-          <WifiOff className="h-5 w-5" />
-        </div>
-        <h1 className="text-base font-semibold text-foreground">Control plane unreachable</h1>
-        <p className="mt-1.5 max-w-sm text-sm leading-relaxed text-muted-foreground">
-          The dashboard couldn&apos;t reach <code className="rounded bg-muted px-1 py-0.5 text-xs">services/core</code>. Check that it is
-          running and that you&apos;re connected to your tailnet.
-        </p>
-        <Button className="mt-5" onClick={() => window.location.reload()}>
-          <RefreshCw className="h-3.5 w-3.5" />
-          Retry
-        </Button>
-      </div>
-    );
-  }
+  if (!authStatus || (user && !dataLoaded)) return <Unreachable />;
 
   if (!user) {
     return <AuthScreen />;
@@ -120,7 +153,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       <header className="pt-safe sticky top-0 z-30 bg-background">
         <div className={cn(FRAME, "flex h-14 items-center gap-3")}>
-          <Link href="/" aria-label="Orbit home" className="shrink-0 rounded-md">
+          <Link href="/" aria-label="Orbit home" className="-m-2 shrink-0 rounded-md p-2">
             <Logo className="h-6 w-6" />
           </Link>
           <nav aria-label="Main" className="ml-3 hidden items-center gap-1 lg:flex">
@@ -151,7 +184,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               type="button"
               onClick={() => setPaletteOpen(true)}
               aria-label="Search or run"
-              className="flex h-8 items-center gap-2 rounded-lg bg-card px-2.5 text-sm text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground max-lg:h-9"
+              className="flex h-8 items-center gap-2 rounded-lg bg-card px-2.5 text-sm text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground max-lg:h-10"
             >
               <Search className="h-4 w-4" />
               <span className="max-sm:hidden">Search or run</span>

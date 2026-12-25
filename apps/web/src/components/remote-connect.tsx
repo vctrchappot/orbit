@@ -3,7 +3,7 @@
 import { useState } from "react";
 import dynamic from "next/dynamic";
 import { ApiError, type Device } from "@compute-hub/api-client";
-import { Button } from "@compute-hub/ui";
+import { Button, FormError } from "@compute-hub/ui";
 import { api } from "@/lib/api";
 import { platformFor, screenSharingHelp } from "@/lib/agent-commands";
 import { Modal } from "./modal";
@@ -53,11 +53,7 @@ export function useRemoteConnect(device: Device | undefined) {
       >
         <form onSubmit={confirm} className="space-y-3">
           <SecretInput aria-label="Password" autoFocus value={password} onChange={(e) => setPassword(e.target.value)} />
-          {error && (
-            <p role="alert" className="text-sm text-danger">
-              {error}
-            </p>
-          )}
+          <FormError>{error}</FormError>
           <div className="flex justify-end gap-2">
             <Button variant="secondary" onClick={cancel}>
               Cancel

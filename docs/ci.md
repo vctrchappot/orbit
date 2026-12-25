@@ -133,7 +133,7 @@ GitHub.
 
 ## Automatisches Deployment
 
-**Settings → Updates → Automatic deployment** (standardmässig aus). Orbit installiert dann alle
+**Settings → Updates and backup → Install updates on their own** (standardmässig aus). Orbit installiert dann alle
 30 Minuten neuere, mit deinem Schlüssel signierte Releases samt Agent-Updates. Während
 CI-Jobs läuft nichts. Schlägt der Health-Check fehl, stellt der Updater die vorige Version und
 die Datenbank wieder her, und diese Version wird nicht erneut versucht. Unsignierte Entwürfe

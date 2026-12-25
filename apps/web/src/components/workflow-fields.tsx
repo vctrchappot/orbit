@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import type { Device, WorkflowConditions, WorkflowStep, WorkflowTrigger } from "@compute-hub/api-client";
-import { Button, Input, Label, Select } from "@compute-hub/ui";
+import { Button, Input, Label, Select, FormError, Field } from "@compute-hub/ui";
 import { Modal } from "@/components/modal";
 
 const appsOf = (d?: Device) => d?.services.find((s) => s.id === "app")?.apps ?? [];
@@ -208,8 +208,8 @@ export function AutomationFields({
               })}
             </div>
             <div className="grid grid-cols-2 gap-2">
-              <Input type="time" aria-label="From" value={conditions.from ?? ""} onChange={(e) => setCond({ from: e.target.value })} />
-              <Input type="time" aria-label="To" value={conditions.to ?? ""} onChange={(e) => setCond({ to: e.target.value })} />
+              <Field label="From" htmlFor="wf-from"><Input id="wf-from" type="time" value={conditions.from ?? ""} onChange={(e) => setCond({ from: e.target.value })} /></Field>
+              <Field label="To" htmlFor="wf-to"><Input id="wf-to" type="time" value={conditions.to ?? ""} onChange={(e) => setCond({ to: e.target.value })} /></Field>
             </div>
             <Select
               aria-label="Device that must be online"
@@ -363,7 +363,7 @@ export function SessionModal({
           )}
         </fieldset>
 
-        {error && <p className="rounded-lg border border-danger/25 bg-danger/10 px-3 py-2 text-xs text-danger">{error}</p>}
+        <FormError>{error}</FormError>
 
         <div className="flex justify-end gap-2">
           <Button variant="outline" onClick={onClose}>

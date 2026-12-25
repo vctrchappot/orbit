@@ -30,6 +30,8 @@ interface Toast {
 
 interface AppContextValue {
   loading: boolean;
+  /** False while the devices could not be loaded even once, so no view claims there are none. */
+  dataLoaded: boolean;
   authStatus: AuthStatus | null;
   user: User | null;
   theme: Theme;
@@ -83,6 +85,7 @@ function upsert<T extends { id: string }>(list: T[], item: T, max: number): T[] 
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
+  const [dataLoaded, setDataLoaded] = useState(false);
   const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
   const [user, setUser] = useState<User | null>(null);
   const [themePreference, setThemePreferenceState] = useState<ThemePreference>("system");
@@ -149,22 +152,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const refreshData = useCallback(async () => {
-    try {
-      const [devRes, capRes, audRes, wakeRes, actRes] = await Promise.all([
-        api.listDevices(),
-        api.getCapabilities(),
-        api.listAuditLogs({ limit: 60 }),
-        api.listWakeRequests(30),
-        api.listActions(30),
-      ]);
-      setDevices(devRes.devices);
-      setCapabilities(capRes);
-      setRecentAudit(audRes.audit_logs);
-      setRecentWakes(wakeRes.wake_requests);
-      setRecentActions(actRes.actions);
-    } catch {
-      // Errors handled gracefully by individual views / auth refresh.
+    // Each answer counts on its own: a failing log must not hide the devices.
+    const [devRes, capRes, audRes, wakeRes, actRes] = await Promise.allSettled([
+      api.listDevices(),
+      api.getCapabilities(),
+      api.listAuditLogs({ limit: 60 }),
+      api.listWakeRequests(30),
+      api.listActions(30),
+    ]);
+    if (devRes.status === "fulfilled") {
+      setDevices(devRes.value.devices);
+      setDataLoaded(true);
     }
+    if (capRes.status === "fulfilled") setCapabilities(capRes.value);
+    if (audRes.status === "fulfilled") setRecentAudit(audRes.value.audit_logs);
+    if (wakeRes.status === "fulfilled") setRecentWakes(wakeRes.value.wake_requests);
+    if (actRes.status === "fulfilled") setRecentActions(actRes.value.actions);
   }, []);
 
   const refreshAuth = useCallback(async () => {
@@ -175,6 +178,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (status.authenticated && status.user) {
         await refreshData();
       } else {
+        setDataLoaded(false);
         setDevices([]);
         setRecentAudit([]);
         setRecentWakes([]);
@@ -209,12 +213,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         toast(
           res.wake_request.status === "failed"
             ? res.message
-            : `Magic packet sent to ${device.name}. Waiting for its agent to reconnect…`,
+            : `Wake signal sent to ${device.name}. Waiting for it to connect…`,
           res.wake_request.status === "failed" ? "error" : "success"
         );
         return res.wake_request.status !== "failed";
       } catch (err) {
-        toast(err instanceof ApiError ? err.message : "Wake request failed", "error");
+        toast(err instanceof ApiError ? err.message : "Could not send the wake signal", "error");
         return false;
       } finally {
         setWakingIds((prev) => {
@@ -329,6 +333,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const value = useMemo<AppContextValue>(
     () => ({
       loading,
+      dataLoaded,
       authStatus,
       user,
       theme,
@@ -351,6 +356,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }),
     [
       loading,
+      dataLoaded,
       authStatus,
       user,
       theme,
@@ -400,7 +406,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 type="button"
                 onClick={() => dismissToast(t.id)}
                 aria-label="Dismiss notification"
-                className="-m-1 rounded-md p-1 text-subtle-foreground transition-colors hover:bg-muted hover:text-foreground"
+                className="-m-2.5 rounded-md p-2.5 text-subtle-foreground transition-colors hover:bg-muted hover:text-foreground"
               >
                 <X className="h-3.5 w-3.5" />
               </button>

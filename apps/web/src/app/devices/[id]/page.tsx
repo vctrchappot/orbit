@@ -43,7 +43,7 @@ import { RemotePanel } from "@/components/remote-panel";
 import { DeviceServices } from "@/components/service-ui";
 import { DeviceLoad } from "@/components/telemetry-ui";
 import { WakeReadiness } from "@/components/wake-readiness";
-import { actorLabel, auditLabel, outcomeTone } from "@/lib/audit";
+import { actorLabel, auditLabel } from "@/lib/audit";
 import { ACTION_ICONS, actionStatusLabel, actionTone, describeAction, wakeStatusLabel, wakeTone } from "@/lib/jobs";
 import { WOL_META, absoluteTime, lanAddress, osLabel, pendingWake, tailnetAddress, type DeviceSection } from "@/lib/device";
 import { doingNow, plannedDetail, clock } from "@/lib/now";
@@ -191,7 +191,6 @@ export default function DeviceDetailPage() {
           <ArrowLeft className="h-3.5 w-3.5" /> Devices
         </Link>
         <EmptyState
-          icon={<Info />}
           title={error || "Device not found"}
           description="It may have been deleted, or the control plane is unreachable."
           action={
@@ -297,7 +296,7 @@ export default function DeviceDetailPage() {
     <div className="space-y-6">
       <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
-          <Link href="/devices" className="mb-1 inline-flex items-center gap-1 rounded-md text-sm text-muted-foreground hover:text-foreground">
+          <Link href="/devices" className="-my-2 mb-1 inline-flex items-center gap-1 rounded-md py-2 text-sm text-muted-foreground hover:text-foreground">
             <ArrowLeft className="h-3.5 w-3.5" /> Devices
           </Link>
           <h1 className="text-2xl font-semibold tracking-[-0.02em] break-words text-foreground">{d.name}</h1>
@@ -362,8 +361,6 @@ export default function DeviceDetailPage() {
         {activeSection === "overview" &&
           (!d.agent_enrolled && !m ? (
             <EmptyState
-              compact
-              icon={<Plug />}
               title="Nothing to show yet"
               description={
                 d.is_demo
@@ -505,7 +502,7 @@ export default function DeviceDetailPage() {
                       , {actorLabel(a)}
                     </>
                   }
-                  action={a.outcome !== "success" && <Badge tone={outcomeTone(a.outcome)}>{a.outcome}</Badge>}
+                  action={a.outcome !== "success" && <Badge tone={a.outcome === "denied" ? "warning" : "danger"}>{a.outcome === "denied" ? "Denied" : "Failed"}</Badge>}
                 />
               ))}
             {tab === "actions" &&

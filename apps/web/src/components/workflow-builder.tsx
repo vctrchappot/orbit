@@ -3,7 +3,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { ArrowUp, Plus, X } from "lucide-react";
 import type { Workflow, WorkflowStep, WorkflowStepType, WorkflowTemplate } from "@compute-hub/api-client";
-import { Button, Field, Input, Label, Select } from "@compute-hub/ui";
+import { Button, Field, Input, Label, Select, FormError } from "@compute-hub/ui";
 import { api } from "@/lib/api";
 import { errorText } from "@/lib/use-automations";
 import { stepText } from "@/lib/workflows";
@@ -342,11 +342,7 @@ export function WorkflowBuilder({
         {armsSleep && (
           <p className="text-sm text-warning">Once saved, this puts the device to sleep on its own whenever it runs and the device is unused.</p>
         )}
-        {formErr && (
-          <p role="alert" className="text-sm text-danger">
-            {formErr}
-          </p>
-        )}
+        <FormError>{formErr}</FormError>
       </form>
     </Modal>
   );

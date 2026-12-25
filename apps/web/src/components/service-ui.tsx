@@ -393,9 +393,10 @@ export function ServiceItem({ device, service, actions }: { device: Device; serv
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3">
         <Icon aria-hidden="true" className="h-4 w-4 shrink-0 self-start text-muted-foreground mt-0.5 -mr-1" />
         <div className="min-w-0 flex-1 basis-40">
-          <h3 className="text-sm font-medium text-foreground">
+          <h3 className="flex flex-wrap items-center gap-x-2 text-sm font-medium text-foreground">
             {meta.label}
-            {service.version && <span className="ml-2 font-mono text-xs font-normal text-muted-foreground">{service.version}</span>}
+            {service.id !== "app" && <Badge tone={status.tone}>{status.label}</Badge>}
+            {service.version && <span className="font-mono text-xs font-normal text-muted-foreground">{service.version}</span>}
           </h3>
           <p className="text-sm break-words text-muted-foreground">
             {detail}
@@ -416,7 +417,6 @@ export function ServiceItem({ device, service, actions }: { device: Device; serv
             {controls.includes("stop") && running && lifecycleButton("stop", <CircleStop className="h-3.5 w-3.5" />)}
           </div>
         )}
-        {service.id !== "app" && <Badge tone={status.tone}>{status.label}</Badge>}
       </div>
 
       {service.id === "ollama" && running && (service.models?.length ?? 0) > 0 && (

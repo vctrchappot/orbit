@@ -16,6 +16,8 @@ import { doingNow } from "@/lib/now";
 
 type Filter = "all" | "online" | "offline" | "enrolled" | "demo";
 
+const FILTER_LABEL: Record<Filter, string> = { all: "All", online: "Online", offline: "Offline", enrolled: "With agent", demo: "Demo" };
+
 function Load({ label, percent }: { label: string; percent?: number | null }) {
   return (
     <div className="flex items-center gap-2 text-sm">
@@ -157,7 +159,7 @@ export default function DevicesPage() {
 
   const filterOptions = (["all", "online", "offline", "enrolled", "demo"] as Filter[])
     .filter((f) => f !== "demo" || counts.demo > 0)
-    .map((f) => ({ value: f, label: f.charAt(0).toUpperCase() + f.slice(1), count: counts[f] }));
+    .map((f) => ({ value: f, label: FILTER_LABEL[f], count: counts[f] }));
 
   return (
     <div className="space-y-6">
@@ -243,7 +245,6 @@ export default function DevicesPage() {
 
       {filtered.length === 0 ? (
         <EmptyState
-          icon={<Laptop />}
           title={devices.length === 0 ? "No devices yet" : "No matching devices"}
           description={
             devices.length === 0

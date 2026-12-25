@@ -3,7 +3,7 @@
 import React, { useMemo, useState } from "react";
 import { Boxes, Settings2, X } from "lucide-react";
 import { formatRelativeTime, type CINode, type CIOverview } from "@compute-hub/api-client";
-import { Button, CopyButton, EmptyState, Field, Input, Row, Section, cn } from "@compute-hub/ui";
+import { Button, CopyButton, EmptyState, Field, FormError, Input, Row, Section, cn } from "@compute-hub/ui";
 import { api } from "@/lib/api";
 import { errorText } from "@/lib/use-automations";
 import { useApp } from "@/components/app-provider";
@@ -134,7 +134,6 @@ export function CIPanel({
     </Section>
   ) : (
     <EmptyState
-      icon={<Boxes />}
       title="Run GitHub Actions on your devices"
       description="Connect your private repositories. Each job then gets its own throwaway container on one of your devices."
       action={isAdmin ? <Button onClick={edit}>Connect repositories</Button> : undefined}
@@ -278,7 +277,7 @@ export function CIPanel({
       >
         <form className="space-y-3" onSubmit={(e) => void save(e)}>
           {form.repos.length > 0 && (
-            <ul aria-label="Repositories" className="divide-y divide-border rounded-lg border border-border">
+            <ul aria-label="Repositories" className="divide-y divide-border border-y border-border">
               {form.repos.map((r) => (
                 <li key={r} className="flex items-center justify-between gap-2 py-1 pr-1 pl-3">
                   <span className="min-w-0 truncate text-sm">{r}</span>
@@ -323,7 +322,7 @@ export function CIPanel({
           <Field label="Your password" htmlFor="ci-confirm">
             <SecretInput id="ci-confirm" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
           </Field>
-          {formError && <p role="alert" className="text-sm text-danger">{formError}</p>}
+          <FormError>{formError}</FormError>
           <Button type="submit" className="w-full" loading={saving} disabled={!form.password}>
             Save
           </Button>

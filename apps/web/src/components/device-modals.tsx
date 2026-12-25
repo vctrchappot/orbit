@@ -1,9 +1,9 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { KeyRound, Laptop, Monitor, Terminal } from "lucide-react";
+import { Laptop, Monitor, Terminal } from "lucide-react";
 import { ApiError, type Device, type WolSupport } from "@compute-hub/api-client";
-import { Button, Field, Input, SegmentedControl, Select } from "@compute-hub/ui";
+import { Button, Field, Input, SegmentedControl, Select, FormError } from "@compute-hub/ui";
 import { api } from "@/lib/api";
 import { CodeBlock } from "@/components/code-block";
 import { EnrollProgress } from "@/components/enroll-progress";
@@ -59,15 +59,14 @@ export function EnrollDeviceModal({
     setError("");
     try {
       const res = await api.createEnrollmentToken({
-        label: label.trim() || "Agent enrollment",
+        label: label.trim() || "New device",
         device_id: targetDevice?.id,
         expires_in_minutes: minutes,
       });
       setIssuedToken(res.token);
       setIssued({ id: res.enrollment_token.id, expiresAt: res.enrollment_token.expires_at });
-      toast("Single-use enrollment token created", "success");
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to create enrollment token");
+      setError(err instanceof ApiError ? err.message : "Could not create the command");
     } finally {
       setBusy(false);
     }
@@ -92,11 +91,11 @@ export function EnrollDeviceModal({
     <Modal
       open={open}
       onClose={resetAndClose}
-      title={targetDevice ? `Enroll agent for ${targetDevice.name}` : "Enroll a device"}
+      title={targetDevice ? `Set up ${targetDevice.name}` : "Add a device"}
       description={
         issuedToken
           ? "Paste the command on the device. It works once and is shown only now."
-          : "Creates a single-use, time-limited token that the agent exchanges for its own revocable credential."
+          : "Orbit creates a command that you run once on the device."
       }
       footer={
         issuedToken ? (
@@ -109,8 +108,7 @@ export function EnrollDeviceModal({
               Cancel
             </Button>
             <Button onClick={() => generate()} loading={busy} className="w-full sm:w-auto">
-              <KeyRound className="h-3.5 w-3.5" />
-              Generate token
+              Create command
             </Button>
           </>
         )
@@ -119,11 +117,11 @@ export function EnrollDeviceModal({
       {!issuedToken ? (
         <form onSubmit={generate} className="space-y-4">
           <div className="space-y-1.5">
-            <p className="text-xs font-medium text-foreground/90">Platform</p>
+            <p className="text-xs font-medium text-foreground">Platform</p>
             {platformControl}
           </div>
           <div className="space-y-1.5">
-            <p className="text-xs font-medium text-foreground/90">Access</p>
+            <p className="text-xs font-medium text-foreground">Access</p>
             <SegmentedControl
               label="Access"
               value={fullAccess ? "full" : "monitor"}
@@ -142,9 +140,9 @@ export function EnrollDeviceModal({
             </p>
           </div>
           <Field
-            label={targetDevice ? "Token label" : "Device name"}
+            label="Device name"
             htmlFor="enr-label"
-            hint={targetDevice ? "The token is bound to this existing device record." : "Used as the token label and as the device's display name."}
+            hint={targetDevice ? "The command works only for this device." : undefined}
           >
             <Input
               id="enr-label"
@@ -155,7 +153,7 @@ export function EnrollDeviceModal({
               placeholder="Windows Desktop (7600X)"
             />
           </Field>
-          <Field label="Expires in" htmlFor="enr-ttl">
+          <Field label="Command works for" htmlFor="enr-ttl">
             <Select id="enr-ttl" value={minutes} onChange={(e) => setMinutes(Number(e.target.value))}>
               <option value={10}>10 minutes</option>
               <option value={15}>15 minutes</option>
@@ -164,11 +162,7 @@ export function EnrollDeviceModal({
               <option value={240}>4 hours</option>
             </Select>
           </Field>
-          {error && (
-            <p role="alert" className="rounded-lg border border-danger/25 bg-danger/10 px-3 py-2 text-xs text-danger">
-              {error}
-            </p>
-          )}
+          <FormError>{error}</FormError>
           <button type="submit" hidden />
         </form>
       ) : (
@@ -182,7 +176,7 @@ export function EnrollDeviceModal({
           <details>
             <summary className="cursor-pointer text-xs text-muted-foreground hover:text-foreground">Show the token alone</summary>
             <div className="pt-2">
-              <CodeBlock value={issuedToken} title="Enrollment token" />
+              <CodeBlock value={issuedToken} title="Token" />
             </div>
           </details>
         </div>
@@ -259,23 +253,23 @@ export function DeviceFormModal({
       const res = device ? await api.updateDevice(device.id, payload) : await api.createDevice(payload);
       await refreshData();
       onSaved?.(res.device);
-      toast(device ? "Device updated" : "Device registered", "success");
+      toast(device ? "Device updated" : "Device added", "success");
       onClose();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to save device");
+      setError(err instanceof ApiError ? err.message : "Could not save the device");
     } finally {
       setBusy(false);
     }
   };
 
-  const legend = "mb-2 text-xs font-medium tracking-wide text-subtle-foreground uppercase";
+  const legend = "mb-2 text-sm font-medium text-foreground";
 
   return (
     <Modal
       open={open}
       onClose={onClose}
-      title={device ? "Edit device" : "Register device"}
-      description="Hardware and Wake-on-LAN details. Live metrics appear automatically once an agent enrolls."
+      title={device ? "Edit device" : "Add device by hand"}
+      description={device ? undefined : "For a device without an agent, for example to wake it. Its load and programs appear only with an agent."}
       className="sm:max-w-xl"
       footer={
         <>
@@ -283,14 +277,14 @@ export function DeviceFormModal({
             Cancel
           </Button>
           <Button onClick={() => submit()} loading={busy} className="w-full sm:w-auto">
-            {device ? "Save changes" : "Register device"}
+            {device ? "Save changes" : "Add device"}
           </Button>
         </>
       }
     >
       <form onSubmit={submit} className="space-y-5">
         <fieldset>
-          <legend className={legend}>Identity</legend>
+          <legend className={legend}>Device</legend>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Field label="Name" htmlFor="dev-name" className="sm:col-span-2">
               <Input id="dev-name" data-autofocus required value={name} onChange={(e) => setName(e.target.value)} placeholder="MacBook Pro M4 Pro" />
@@ -320,27 +314,27 @@ export function DeviceFormModal({
         </fieldset>
 
         <fieldset>
-          <legend className={legend}>Wake-on-LAN</legend>
+          <legend className={legend}>Waking</legend>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Field label="Ethernet MAC address" htmlFor="dev-mac" hint="The wired adapter that receives magic packets.">
+            <Field label="Ethernet MAC address" htmlFor="dev-mac" hint="Of the wired network port.">
               <Input id="dev-mac" value={macAddress} onChange={(e) => setMacAddress(e.target.value)} placeholder="AA:BB:CC:DD:EE:FF" className="font-mono text-sm" autoCapitalize="characters" spellCheck={false} />
             </Field>
             <Field label="Broadcast address" htmlFor="dev-bcast" hint="Optional. Defaults to 255.255.255.255.">
               <Input id="dev-bcast" value={broadcastAddress} onChange={(e) => setBroadcastAddress(e.target.value)} placeholder="192.168.1.255" className="font-mono text-sm" inputMode="decimal" />
             </Field>
-            <Field label="Wake support" htmlFor="dev-wol" className="sm:col-span-2" hint="Mark as verified only after a real wake brought the agent back online.">
+            <Field label="Can it be woken?" htmlFor="dev-wol" className="sm:col-span-2" hint="Say yes only after a real wake worked.">
               <Select id="dev-wol" value={wolSupported} onChange={(e) => setWolSupported(e.target.value as WolSupport)}>
-                <option value="unknown">Unverified</option>
-                <option value="supported">Verified (wake tested)</option>
-                <option value="limited">Limited / dock-dependent</option>
-                <option value="unsupported">Unsupported</option>
+                <option value="unknown">Not tested</option>
+                <option value="supported">Yes, tested</option>
+                <option value="limited">Sometimes, for example only on a dock</option>
+                <option value="unsupported">No</option>
               </Select>
             </Field>
           </div>
         </fieldset>
 
         <fieldset>
-          <legend className={legend}>Network & notes</legend>
+          <legend className={legend}>Network and notes</legend>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Field label="Tailscale IP" htmlFor="dev-ts">
               <Input id="dev-ts" value={tailscaleIp} onChange={(e) => setTailscaleIp(e.target.value)} placeholder="100.x.y.z" className="font-mono text-sm" inputMode="decimal" />
@@ -354,11 +348,7 @@ export function DeviceFormModal({
           </div>
         </fieldset>
 
-        {error && (
-          <p role="alert" className="rounded-lg border border-danger/25 bg-danger/10 px-3 py-2 text-xs text-danger">
-            {error}
-          </p>
-        )}
+        <FormError>{error}</FormError>
         <button type="submit" hidden />
       </form>
     </Modal>

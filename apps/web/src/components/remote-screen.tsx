@@ -43,7 +43,7 @@ export function RemoteScreen({ deviceId, deviceName, help, ticket, onClose }: { 
   }, [deviceId, ticket, help]);
 
   return (
-    <RemoteWindow title={`Screen · ${deviceName}`} status={status} onClose={onClose}>
+    <RemoteWindow title={`Screen of ${deviceName}`} status={status} onClose={onClose}>
       {needs && (
         <form
           className="flex flex-wrap items-center gap-2 border-b border-white/10 p-3"

@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { Loader2, Power } from "lucide-react";
 import { type Device, type WakeRequest } from "@compute-hub/api-client";
-import { Button, cn } from "@compute-hub/ui";
+import { Button, cn, Notice } from "@compute-hub/ui";
 import { useApp } from "@/components/app-provider";
 import {
   WAKE_BLOCKER_TEXT,
@@ -80,7 +80,7 @@ export function WakeButton({
         title="Magic packet sent. Waiting for the agent to reconnect. Click to resend."
       >
         <Loader2 className="h-3.5 w-3.5 animate-spin text-warning" />
-        Waiting · {formatElapsed(pending.sent_at, now)}
+        Waiting {formatElapsed(pending.sent_at, now)}
       </Button>
     );
   }
@@ -107,19 +107,8 @@ export function WakeButton({
 export function WakeProgress({ device, wake }: { device: Device; wake: WakeRequest }) {
   const now = useTicker(true);
   return (
-    <div className="flex items-center gap-3 rounded-xl border border-warning/25 bg-warning/[0.06] px-4 py-3 text-xs">
-      <span className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-warning/15 text-warning">
-        <Power className="h-4 w-4" />
-        <span className="absolute inset-0 rounded-full border-2 border-warning/40 border-t-warning motion-safe:animate-spin" />
-      </span>
-      <div className="min-w-0 flex-1 leading-relaxed">
-        <p className="font-medium text-foreground">
-          Magic packet sent {formatElapsed(wake.sent_at, now)} ago. Waiting for {device.name} to reconnect
-        </p>
-        <p className="text-muted-foreground">
-          Marked awake only when its agent connects again. Windows agents start at sign-in, and FileVault/BitLocker may need a local unlock.
-        </p>
-      </div>
-    </div>
+    <Notice role="status" title={`Waiting for ${device.name}.`}>
+      Wake signal sent {formatElapsed(wake.sent_at, now)} ago. It counts as awake once its agent connects. Windows needs someone to sign in for that, and an encrypted disk may need its password first.
+    </Notice>
   );
 }

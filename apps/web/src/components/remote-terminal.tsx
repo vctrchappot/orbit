@@ -130,7 +130,7 @@ export function RemoteTerminal({ deviceId, deviceName, ticket, onClose }: { devi
   }, [deviceId, ticket]);
 
   return (
-    <RemoteWindow title={`Terminal · ${deviceName}`} status={status} onClose={onClose}>
+    <RemoteWindow title={`Terminal on ${deviceName}`} status={status} onClose={onClose}>
       <div ref={host} className="min-h-0 flex-1 overflow-hidden p-2" />
       <div className="flex shrink-0 gap-1 overflow-x-auto border-t border-white/10 p-1.5 sm:hidden">
         {KEYS.map(([label, seq]) => (

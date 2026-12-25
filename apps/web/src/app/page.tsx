@@ -88,9 +88,8 @@ export default function HomePage() {
       <>
         <h1 className="sr-only">Home</h1>
         <EmptyState
-          icon={<Laptop />}
           title="Add your first device"
-          description="Create a token, run one command on the device, and it shows up here on its own."
+          description="Run one command on the device, and it shows up here on its own."
           action={isAdmin ? <Button onClick={() => setEnrollOpen(true)}>Add device</Button> : undefined}
         />
         <EnrollDeviceModal open={enrollOpen} onClose={() => setEnrollOpen(false)} />

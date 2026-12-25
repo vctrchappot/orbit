@@ -32,21 +32,21 @@ export function EnrollProgress({ tokenId, expiresAt, onOpenDevice }: { tokenId: 
 
   if (deviceId) {
     return (
-      <div role="status" className="flex items-center gap-2.5 rounded-lg border border-success/30 bg-success/10 px-3 py-2.5 text-sm text-foreground">
+      <div role="status" className="flex items-center gap-2.5 border-t border-border pt-4 text-sm text-foreground">
         <CircleCheck className="h-4 w-4 shrink-0 text-success" />
-        <span className="flex-1">Device enrolled.</span>
-        <Link href={`/devices/${deviceId}`} onClick={onOpenDevice} className="text-xs font-medium text-accent hover:underline">
+        <span className="flex-1">The device is connected.</span>
+        <Link href={`/devices/${deviceId}`} onClick={onOpenDevice} className="font-medium text-accent hover:underline">
           Open device
         </Link>
       </div>
     );
   }
   return (
-    <div role="status" className="flex items-center gap-2.5 rounded-lg border border-border bg-muted/40 px-3 py-2.5 text-sm text-muted-foreground">
+    <div role="status" className="flex items-center gap-2.5 border-t border-border pt-4 text-sm text-muted-foreground">
       {expired ? <Clock className="h-4 w-4 shrink-0 text-warning" /> : <Loader2 className="h-4 w-4 shrink-0 motion-safe:animate-spin" />}
-      <span className="flex-1">{expired ? "The token has expired. Close this and create a new one." : "Waiting for the device…"}</span>
+      <span className="flex-1">{expired ? "The command has expired. Close this and create a new one." : "Waiting for the device…"}</span>
       {!expired && (
-        <span className="font-mono text-xs tabular-nums" aria-hidden="true">
+        <span className="tabular-nums" aria-hidden="true">
           {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}
         </span>
       )}

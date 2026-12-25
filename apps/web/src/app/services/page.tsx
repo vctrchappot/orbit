@@ -2,44 +2,51 @@
 
 import React, { useMemo, useState } from "react";
 import Link from "next/link";
-import { AppWindow, Boxes, Info, Server, Terminal } from "lucide-react";
 import { formatRelativeTime, type Device, type ServiceId } from "@compute-hub/api-client";
-import { Badge, Callout, Card, EmptyState, SectionHeader, SegmentedControl, StatGrid, StatTile, StatusBadge } from "@compute-hub/ui";
+import { EmptyState, SectionHeader, SegmentedControl, buttonVariants } from "@compute-hub/ui";
 import { useApp } from "@/components/app-provider";
-import { DeviceGlyph } from "@/components/device-ui";
 import { ServiceItem, useServiceActions } from "@/components/service-ui";
-import { platformLine, sortDevices } from "@/lib/device";
+import { deviceHref, sortDevices } from "@/lib/device";
 import { SERVICE_META, installedServices } from "@/lib/services";
 
 type Filter = "all" | ServiceId;
 
-function DeviceSection({ device, filter }: { device: Device; filter: Filter }) {
-  const actions = useServiceActions(device);
-  const services = installedServices(device).filter((s) => filter === "all" || s.id === filter);
-  if (services.length === 0) return null;
+const LINK = "text-foreground underline decoration-border-strong underline-offset-4 hover:decoration-foreground";
+
+/** Programs count one by one, everything else as one service. */
+function tally(devices: Device[]) {
+  let running = 0;
+  let total = 0;
+  for (const d of devices) {
+    for (const s of installedServices(d)) {
+      const states = s.id === "app" ? (s.apps ?? []).filter((a) => a.state !== "not_installed").map((a) => a.state) : [s.status];
+      total += states.length;
+      if (d.status === "online") running += states.filter((x) => x === "running").length;
+    }
+  }
+  return { running, total };
+}
+
+function DeviceServicesSection({ device: d, filter }: { device: Device; filter: Filter }) {
+  const actions = useServiceActions(d);
+  const online = d.status === "online";
+  const services = installedServices(d).filter((s) => filter === "all" || s.id === filter);
+  const note = !online
+    ? `Offline. This is what it reported ${d.services_updated_at ? formatRelativeTime(d.services_updated_at) : "last"}.`
+    : d.capabilities.service_control_enabled
+      ? ""
+      : "This device only reports them. Starting and stopping is not allowed on it.";
   return (
-    <section aria-label={device.name} className="space-y-3">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-        <DeviceGlyph device={device} size="sm" />
-        <Link href={`/devices/${device.id}`} className="text-sm font-semibold text-foreground hover:underline">
-          {device.name}
+    <section aria-label={d.name}>
+      <h2 className="text-base font-semibold break-words text-foreground">
+        <Link href={deviceHref(d.id, "services")} className="rounded-md hover:underline">
+          {d.name}
         </Link>
-        <StatusBadge status={device.status} />
-        <span className="text-xs text-subtle-foreground">{platformLine(device)}</span>
-        <span className="ml-auto">
-          <Badge tone={device.capabilities.service_control_enabled ? "warning" : "neutral"}>
-            {device.capabilities.service_control_enabled ? "Control enabled" : "Read-only"}
-          </Badge>
-        </span>
-      </div>
-      {device.status !== "online" && device.services_updated_at && (
-        <p className="text-xs text-muted-foreground">
-          Offline. Showing the last report from {formatRelativeTime(device.services_updated_at)}; controls are unavailable until the agent reconnects.
-        </p>
-      )}
-      <ul className="border-t border-border">
+      </h2>
+      {note && <p className="text-sm text-muted-foreground">{note}</p>}
+      <ul className="mt-2 border-t border-border">
         {services.map((s) => (
-          <ServiceItem key={s.id} device={device} service={s} actions={actions} />
+          <ServiceItem key={s.id} device={d} service={s} actions={actions} />
         ))}
       </ul>
       {actions.modal}
@@ -51,96 +58,63 @@ export default function ServicesPage() {
   const { devices } = useApp();
   const [filter, setFilter] = useState<Filter>("all");
 
-  const reporting = useMemo(() => sortDevices(devices.filter((d) => !d.is_demo && d.services.length > 0)), [devices]);
-  const silent = useMemo(() => devices.filter((d) => !d.is_demo && d.agent_enrolled && d.services.length === 0), [devices]);
-
-  const all = reporting.flatMap((d) => d.services);
-  const count = (id: ServiceId) => all.filter((s) => s.id === id && s.status !== "not_installed").length;
-  const installed = all.filter((s) => s.id !== "app" && s.status !== "not_installed");
-  const apps = all.flatMap((s) => s.apps ?? []).filter((a) => a.state !== "not_installed");
-  const containersRunning = all
-    .filter((s) => s.id === "docker")
-    .reduce((n, s) => n + (s.containers?.filter((c) => c.state === "running").length ?? 0), 0);
-  const sshUp = all.filter((s) => s.id === "sshd" && s.status === "running").length;
-  const anyControl = reporting.some((d) => d.capabilities.service_control_enabled);
-
-  const visible = reporting.filter((d) =>
-    d.services.some((s) => s.status !== "not_installed" && (filter === "all" || s.id === filter))
-  );
+  const real = useMemo(() => sortDevices(devices.filter((d) => !d.is_demo)), [devices]);
+  const reporting = real.filter((d) => installedServices(d).length > 0);
+  const silent = real.filter((d) => d.agent_enrolled && installedServices(d).length === 0);
+  const kinds = (Object.keys(SERVICE_META) as ServiceId[]).filter((id) => reporting.some((d) => installedServices(d).some((s) => s.id === id)));
+  // The chosen kind can disappear while the page is open.
+  const active = filter === "all" || kinds.includes(filter) ? filter : "all";
+  const visible = reporting.filter((d) => active === "all" || installedServices(d).some((s) => s.id === active));
+  const { running, total } = tally(reporting);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
       <SectionHeader
         title="Services"
-        description="Apps, containers and servers across your devices, as each agent reports them."
+        description={total > 0 ? `${running} of ${total} running on ${reporting.length === 1 ? "one device" : `${reporting.length} devices`}` : undefined}
       />
-
-      <StatGrid className="grid-cols-2 lg:grid-cols-4">
-        <StatTile label="Services running" value={installed.filter((s) => s.status === "running").length} suffix={`/ ${installed.length}`} icon={<Server />} />
-        <StatTile label="Apps running" value={apps.filter((a) => a.state === "running").length} suffix={`/ ${apps.length}`} icon={<AppWindow />} />
-        <StatTile label="Containers up" value={containersRunning} icon={<Boxes />} hint={`${count("docker")} Docker host${count("docker") === 1 ? "" : "s"}`} />
-        <StatTile label="SSH reachable" value={sshUp} suffix={`/ ${count("sshd")}`} icon={<Terminal />} />
-      </StatGrid>
-
-      {!anyControl && reporting.length > 0 && (
-        <Callout tone="info" icon={<Info />} title="Read-only everywhere">
-          No agent allows service control yet. On a device you want to manage, run{" "}
-          <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground">compute-hub-agent configure --allow-service-control=true</code>{" "}
-          and restart the agent. SSH, Sunshine and self-hosted servers always stay read-only.
-        </Callout>
-      )}
-
-      {reporting.length > 0 && (
-        <SegmentedControl
-          label="Filter by service"
-          value={filter}
-          onChange={setFilter}
-          options={[
-            { value: "all", label: "All" },
-            ...(Object.keys(SERVICE_META) as ServiceId[])
-              .filter((id) => count(id) > 0 || id === filter)
-              .map((id) => ({ value: id, label: SERVICE_META[id].label, count: count(id) })),
-          ]}
-        />
-      )}
 
       {reporting.length === 0 ? (
         <EmptyState
-          icon={<Server />}
-          title="No services reported yet"
-          description="Agents report apps, Docker, SSH, media servers, databases and more automatically. Enroll or update an agent to see them here."
+          title="No programs reported yet"
+          description="Every device with an agent lists its apps, containers and servers here on its own."
           action={
-            <Link href="/devices" className="text-xs font-medium text-accent hover:underline">
+            <Link href="/devices" className={buttonVariants({ variant: "secondary" })}>
               Go to devices
             </Link>
           }
         />
-      ) : visible.length === 0 ? (
-        <EmptyState compact icon={<Server />} title="Not installed anywhere" description="No reporting device has this service installed." />
       ) : (
-        <div className="space-y-8">
-          {visible.map((d) => (
-            <DeviceSection key={d.id} device={d} filter={filter} />
-          ))}
-        </div>
+        <>
+          {kinds.length > 1 && (
+            <SegmentedControl
+              label="Filter by kind"
+              value={active}
+              onChange={setFilter}
+              options={[{ value: "all" as Filter, label: "All" }, ...kinds.map((id) => ({ value: id as Filter, label: SERVICE_META[id].label }))]}
+            />
+          )}
+          <div className="space-y-10">
+            {visible.map((d) => (
+              <DeviceServicesSection key={d.id} device={d} filter={active} />
+            ))}
+          </div>
+        </>
       )}
 
       {silent.length > 0 && (
-        <Card className="p-4">
-          <p className="text-xs text-muted-foreground">
-            <span className="font-medium text-foreground">Not reporting services:</span>{" "}
-            {silent.map((d, i) => (
-              <React.Fragment key={d.id}>
-                {i > 0 && ", "}
-                <Link href={`/devices/${d.id}`} className="hover:underline">
-                  {d.name}
-                </Link>
-                {d.agent_version ? ` (v${d.agent_version})` : ""}
-              </React.Fragment>
-            ))}
-            . Update these agents to v0.3.
-          </p>
-        </Card>
+        <p className="text-sm text-muted-foreground">
+          Nothing reported by{" "}
+          {silent.map((d, i) => (
+            <React.Fragment key={d.id}>
+              {i > 0 && (i === silent.length - 1 ? " and " : ", ")}
+              <Link href={deviceHref(d.id)} className={LINK}>
+                {d.name}
+              </Link>
+            </React.Fragment>
+          ))}
+          .
+        </p>
       )}
     </div>
   );
