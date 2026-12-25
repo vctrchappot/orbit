@@ -69,7 +69,12 @@ class Device:
         self.id = None
 
     def security(self):
-        status, body = self.api.call(f"/devices/{self.id}/security/scan", {})
+        # The device also looks on its own, for example right after a change.
+        for _ in range(60):
+            status, body = self.api.call(f"/devices/{self.id}/security/scan", {})
+            if status != 409:
+                break
+            time.sleep(1)
         check(status == 200, f"device looked at itself ({status} {body if status != 200 else ''})")
         return body
 

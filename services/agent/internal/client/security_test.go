@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -17,10 +18,9 @@ import (
 	"github.com/vctr/compute-hub/services/agent/internal/posture"
 )
 
-const (
-	keysPath = "/home/ann/.ssh/authorized_keys"
-	key1     = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
-)
+var keysPath = filepath.Join("/home/ann", ".ssh", "authorized_keys")
+
+const key1 = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
 
 func testSecurity(allow bool) (*security, *host.Fake) {
 	f := &host.Fake{System: "linux", Files: map[string]string{keysPath: key1 + " mine\n"}}

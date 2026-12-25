@@ -87,7 +87,9 @@ func installFiles(cfg helper.Config) error {
 }
 
 func powershell(script string) error {
-	_, err := host.Real{}.Run(context.Background(), "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop'; "+script)
+	// Without the exit, a last command that quietly found nothing counts as a failure.
+	// A real error has ended the script before.
+	_, err := host.Real{}.Run(context.Background(), "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop'; "+script+"; exit 0")
 	return err
 }
 

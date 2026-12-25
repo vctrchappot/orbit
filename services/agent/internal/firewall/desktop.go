@@ -95,7 +95,9 @@ func (windows) Features() []string {
 }
 
 func (w windows) powershell(ctx context.Context, script string) (string, error) {
-	return w.sys.Run(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop'; "+script)
+	// Without the exit, a last command that quietly found nothing counts as a failure.
+	// A real error has ended the script before.
+	return w.sys.Run(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop'; "+script+"; exit 0")
 }
 
 const winRead = `$p=@(Get-NetFirewallProfile | Select-Object @{n='on';e={[string]$_.Enabled}},@{n='inbound';e={[string]$_.DefaultInboundAction}});` +
