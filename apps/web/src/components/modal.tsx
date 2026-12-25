@@ -4,6 +4,7 @@ import React, { useEffect, useId, useRef } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { Button, cn } from "@compute-hub/ui";
+import { lockScroll } from "@/lib/scroll-lock";
 
 const FOCUSABLE =
   'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
@@ -16,8 +17,7 @@ export function useDialogBehavior(open: boolean, onClose: () => void, ref: React
   useEffect(() => {
     if (!open) return;
     const previouslyFocused = document.activeElement as HTMLElement | null;
-    const { overflow } = document.body.style;
-    document.body.style.overflow = "hidden";
+    const unlock = lockScroll();
 
     const node = ref.current;
     const first = node?.querySelector<HTMLElement>("[data-autofocus]") ?? node?.querySelector<HTMLElement>(FOCUSABLE);
@@ -45,7 +45,7 @@ export function useDialogBehavior(open: boolean, onClose: () => void, ref: React
     window.addEventListener("keydown", onKey);
     return () => {
       window.removeEventListener("keydown", onKey);
-      document.body.style.overflow = overflow;
+      unlock();
       previouslyFocused?.focus?.();
     };
   }, [open, ref]);

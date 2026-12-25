@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import dynamic from "next/dynamic";
 import { Download, ExternalLink } from "lucide-react";
 import {
   ApiError,
@@ -15,7 +16,6 @@ import { api } from "@/lib/api";
 import { lanAddress, tailnetAddress } from "@/lib/device";
 import { useApp } from "./app-provider";
 import { SecretInput } from "./secret-fields";
-import { SshTerminal } from "./ssh-terminal";
 
 /** Programs on the viewer's own computer that can reach this device. */
 export function NativeApps({ device, onLaunched }: { device: Device; onLaunched: () => void }) {
@@ -77,6 +77,8 @@ export function NativeApps({ device, onLaunched }: { device: Device; onLaunched:
     </Section>
   );
 }
+
+const SshTerminal = dynamic(() => import("./ssh-terminal").then((m) => m.SshTerminal), { ssr: false });
 
 /** SSH through the server with the user's own key, plus the sessions opened so far. */
 export function SshConnect({ device, refreshKey }: { device: Device; refreshKey: number }) {
@@ -161,17 +163,14 @@ export function SshConnect({ device, refreshKey }: { device: Device; refreshKey:
           }
         >
           {active && (
-            <div className="pt-4">
               <SshTerminal
                 session={active.session}
                 wsPath={active.wsPath}
-                deviceName={device.name}
                 onEnded={() => {
                   setActive(null);
                   void load();
                 }}
               />
-            </div>
           )}
           {shown && (
             <form onSubmit={open} className="max-w-2xl space-y-4 pt-4">
