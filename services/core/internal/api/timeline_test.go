@@ -26,7 +26,11 @@ func TestTimeline(t *testing.T) {
 	var got struct {
 		From, To time.Time
 		Online   map[string][]struct{ From, To time.Time }
-		Planned  []any
+		Uptime   map[string]struct {
+			OnlineSeconds int64 `json:"online_seconds"`
+			TotalSeconds  int64 `json:"total_seconds"`
+		}
+		Planned []any
 	}
 	decodeBody(t, resp, http.StatusOK, &got)
 	if len(got.Online[busy.deviceID]) != 1 {
@@ -34,6 +38,24 @@ func TestTimeline(t *testing.T) {
 	}
 	if s, ok := got.Online[quiet.deviceID]; !ok || s == nil || len(s) != 0 {
 		t.Errorf("a silent device needs an empty list: %+v", got.Online)
+	}
+	if up, ok := got.Uptime[quiet.deviceID]; ok && up.OnlineSeconds != 0 {
+		t.Errorf("a silent device was never online: %+v", up)
+	}
+	resp, err = client.Get(ts.URL + "/api/v1/devices/" + busy.deviceID + "/metrics?range=7d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var history struct {
+		Online []struct{ From, To time.Time }
+		Uptime *struct {
+			TotalSeconds int64 `json:"total_seconds"`
+		}
+	}
+	decodeBody(t, resp, http.StatusOK, &history)
+	// The device was added a moment ago, so its uptime must not cover seven days.
+	if len(history.Online) != 1 || (history.Uptime != nil && history.Uptime.TotalSeconds > 60) {
+		t.Errorf("unexpected uptime: %+v", history)
 	}
 	if got.Planned == nil || got.To.Sub(got.From) != timelinePast {
 		t.Errorf("unexpected frame: %+v", got)

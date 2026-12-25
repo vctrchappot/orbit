@@ -35,6 +35,7 @@ func (s *Server) handleTimeline(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	online := map[string][]store.Span{}
+	uptime := map[string]*store.Uptime{}
 	for _, d := range devices {
 		if d.IsDemo {
 			continue
@@ -43,9 +44,12 @@ func (s *Server) handleTimeline(w http.ResponseWriter, r *http.Request) {
 		if online[d.ID] == nil {
 			online[d.ID] = []store.Span{}
 		}
+		if up := store.CountUptime(spans[d.ID], since, now, d.AgentEnrolledAt, d.Status == model.StatusOnline, s.cfg.HeartbeatTimeout); up != nil {
+			uptime[d.ID] = up
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"from": since.UTC(), "to": now.UTC(), "online": online,
+		"from": since.UTC(), "to": now.UTC(), "online": online, "uptime": uptime,
 		"planned": workflows.Upcoming(list, now, now.Add(timelineFuture)),
 	})
 }

@@ -7,6 +7,7 @@ import { api } from "@/lib/api";
 import { ROW_COLUMNS, diskPercent, memPercent } from "@/lib/device";
 import { KIND_LABEL, formatWatts, whyUnknown } from "@/lib/energy";
 import { primaryGpu } from "@/lib/services";
+import { formatShare, uptimeText } from "@/lib/uptime";
 
 const RANGES: { value: HistoryRange; label: string }[] = [
   { value: "1h", label: "1h" },
@@ -51,6 +52,27 @@ function LoadRow({
         <p className="text-base font-semibold text-foreground">{value}</p>
         {peak && <p className="text-sm text-muted-foreground">{peak}</p>}
       </div>
+    </div>
+  );
+}
+
+/** When the device was online in the chosen range. */
+function OnlineBar({ data, live, range }: { data: MetricHistoryResponse; live: boolean; range: HistoryRange }) {
+  const from = Date.parse(data.from);
+  const span = Date.parse(data.to) - from;
+  const x = (iso: string) => Math.max(0, Math.min(100, ((Date.parse(iso) - from) / span) * 100));
+  const at = timeFormatter(range);
+  return (
+    <div className="relative h-6" aria-hidden="true">
+      <span className="absolute top-1/2 h-0.5 w-full -translate-y-1/2 bg-border" />
+      {data.online.map((s) => (
+        <span
+          key={s.from}
+          title={`${at(new Date(s.from))} to ${at(new Date(s.to))}`}
+          className={cn("absolute top-1/2 h-3.5 min-w-0.5 -translate-y-1/2 rounded-[3px]", live ? "bg-accent" : "bg-track-past")}
+          style={{ left: `${x(s.from)}%`, width: `${x(s.to) - x(s.from)}%` }}
+        />
+      ))}
     </div>
   );
 }
@@ -152,6 +174,11 @@ export function DeviceLoad({ device, refreshKey }: { device: Device; refreshKey?
       }
       action={<SegmentedControl label="Time range" value={range} onChange={setRange} options={RANGES} />}
     >
+      {data?.uptime && (
+        <LoadRow label="Uptime" sub={uptimeText(data.uptime, Date.parse(data.from))} value={formatShare(data.uptime)}>
+          <OnlineBar data={data} live={live} range={range} />
+        </LoadRow>
+      )}
       {empty ? (
         <p className="py-3 text-sm text-muted-foreground">Nothing measured in this range.</p>
       ) : (

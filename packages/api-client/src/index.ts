@@ -238,10 +238,25 @@ export interface Issue {
 }
 
 /** When devices were online, from their heartbeats, and what is scheduled next. */
+export interface OnlineSpan {
+  from: string;
+  to: string;
+}
+
+/** How much of a period a device was online, as far as its heartbeats tell. */
+export interface Uptime {
+  /** Counting starts here: later than the period if the device was added within it. */
+  from: string;
+  online_seconds: number;
+  total_seconds: number;
+}
+
 export interface Timeline {
   from: string;
   to: string;
-  online: Record<string, { from: string; to: string }[]>;
+  online: Record<string, OnlineSpan[]>;
+  /** Missing for devices without an agent. */
+  uptime: Record<string, Uptime>;
   planned: PlannedRun[];
 }
 
@@ -324,6 +339,8 @@ export interface MetricHistoryResponse {
   to: string;
   retention_hours: number;
   points: MetricBucket[];
+  online: OnlineSpan[];
+  uptime: Uptime | null;
 }
 
 export interface DeviceMetrics {

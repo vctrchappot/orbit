@@ -6,6 +6,7 @@ import { Button, Field, FormError, Input, Row, Section, cn } from "@compute-hub/
 import { api } from "@/lib/api";
 import { useApp } from "./app-provider";
 import { Modal } from "./modal";
+import { ReleaseNotes } from "./release-notes";
 import { PasswordInput, SecretInput } from "./secret-fields";
 
 const BUSY_STATES = ["requested", "verifying", "installing", "restarting"];
@@ -189,7 +190,8 @@ export function UpdatesPanel() {
             <Row
               key={r.version}
               title={`Orbit ${r.version}`}
-              description={r.notes ? <span className="line-clamp-4 whitespace-pre-line">{r.notes}</span> : undefined}
+              className="items-start"
+              description={r.notes ? <ReleaseNotes text={r.notes} /> : undefined}
               action={
                 <Button
                   variant="secondary"

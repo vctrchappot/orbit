@@ -5,6 +5,7 @@ import type { Device, PlannedRun, Timeline } from "@compute-hub/api-client";
 import { cn } from "@compute-hub/ui";
 import { api } from "@/lib/api";
 import { clock } from "@/lib/now";
+import { formatShare, uptimeText } from "@/lib/uptime";
 
 const HOUR = 3_600_000;
 const PAST = 18 * HOUR;
@@ -49,6 +50,9 @@ function at(time: number, now: number): number {
 }
 const NOW = at(0, 0);
 
+/** The track, and the uptime in percent on its right. */
+const TRACK_COLUMNS = "grid grid-cols-[minmax(0,1fr)_3rem] items-center gap-x-3";
+
 /** Every sixth hour of the local day, except where "Now" is written. */
 export function DayAxis({ now, className }: { now: number; className?: string }) {
   const ticks = useMemo(() => {
@@ -62,15 +66,18 @@ export function DayAxis({ now, className }: { now: number; className?: string })
     return out;
   }, [now]);
   return (
-    <div aria-hidden="true" className={cn("relative h-5 text-xs text-muted-foreground tabular-nums", className)}>
-      {ticks.map((t) => (
-        <span key={t.x} className="absolute -translate-x-1/2" style={{ left: `${t.x}%` }}>
-          {t.label}
+    <div aria-hidden="true" className={cn(TRACK_COLUMNS, "h-5 text-xs text-muted-foreground tabular-nums", className)}>
+      <div className="relative h-5">
+        {ticks.map((t) => (
+          <span key={t.x} className="absolute -translate-x-1/2" style={{ left: `${t.x}%` }}>
+            {t.label}
+          </span>
+        ))}
+        <span className="absolute -translate-x-1/2 font-medium text-foreground" style={{ left: `${NOW}%` }}>
+          Now
         </span>
-      ))}
-      <span className="absolute -translate-x-1/2 font-medium text-foreground" style={{ left: `${NOW}%` }}>
-        Now
-      </span>
+      </div>
+      <span className="self-start text-right">Uptime</span>
     </div>
   );
 }
@@ -94,39 +101,47 @@ export function DayTrack({
   const planned = (data?.planned ?? []).filter(
     (p: PlannedRun) => p.devices.some((d) => d.id === device.id) && Date.parse(p.at) <= now + FUTURE
   );
-  const hours = spans.reduce((sum, s) => sum + s.to - s.from, 0) / HOUR;
+  const uptime = data?.uptime?.[device.id];
   const label = data
-    ? `Online for ${hours < 1 ? `${Math.round(hours * 60)} minutes` : `${hours.toFixed(1)} hours`} of the last 18 hours${
+    ? `${uptime ? `Uptime ${formatShare(uptime)} in the last 18 hours: ${uptimeText(uptime, Date.parse(data.from))}` : "No uptime for the last 18 hours"}${
         planned.length ? `. Planned: ${planned.map((p) => `${p.workflow_name} at ${clock(p.at)}`).join(", ")}` : ""
       }`
     : "Loading the last 18 hours";
 
   return (
-    <div role="img" aria-label={label} className={cn("relative h-6", className)}>
-      <span className="absolute top-1/2 left-0 h-0.5 -translate-y-1/2 bg-border" style={{ width: `${NOW}%` }} />
-      {spans.map((s, i) => {
-        const x = at(s.from, now);
-        return (
+    <div role="img" aria-label={label} className={cn(TRACK_COLUMNS, className)}>
+      <div className="relative h-6">
+        <span className="absolute top-1/2 left-0 h-0.5 -translate-y-1/2 bg-border" style={{ width: `${NOW}%` }} />
+        {spans.map((s, i) => {
+          const x = at(s.from, now);
+          return (
+            <span
+              key={s.from}
+              title={`${clock(new Date(s.from).toISOString())} to ${online && i === spans.length - 1 ? "now" : clock(new Date(s.to).toISOString())}`}
+              className={cn(
+                "absolute top-1/2 z-10 h-3.5 min-w-1 origin-left -translate-y-1/2 rounded-[3px] transition-[width] duration-500 motion-safe:animate-grow-in",
+                online ? "bg-accent" : "bg-track-past"
+              )}
+              style={{ left: `${x}%`, width: `${at(s.to, now) - x}%` }}
+            />
+          );
+        })}
+        <span className="absolute -top-2 -bottom-2 w-px bg-border-strong" style={{ left: `${NOW}%` }} />
+        {planned.map((p) => (
           <span
-            key={s.from}
-            title={`${clock(new Date(s.from).toISOString())} to ${online && i === spans.length - 1 ? "now" : clock(new Date(s.to).toISOString())}`}
-            className={cn(
-              "absolute top-1/2 z-10 h-3.5 min-w-1 origin-left -translate-y-1/2 rounded-[3px] transition-[width] duration-500 motion-safe:animate-grow-in",
-              online ? "bg-accent" : "bg-track-past"
-            )}
-            style={{ left: `${x}%`, width: `${at(s.to, now) - x}%` }}
+            key={p.workflow_id}
+            title={`${p.workflow_name}, ${clock(p.at)}`}
+            className="absolute top-1/2 z-10 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-muted-foreground bg-background"
+            style={{ left: `${at(Date.parse(p.at), now)}%` }}
           />
-        );
-      })}
-      <span className="absolute -top-2 -bottom-2 w-px bg-border-strong" style={{ left: `${NOW}%` }} />
-      {planned.map((p) => (
-        <span
-          key={p.workflow_id}
-          title={`${p.workflow_name}, ${clock(p.at)}`}
-          className="absolute top-1/2 z-10 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-muted-foreground bg-background"
-          style={{ left: `${at(Date.parse(p.at), now)}%` }}
-        />
-      ))}
+        ))}
+      </div>
+      <span
+        title={uptime && data ? `Last 18 hours: ${uptimeText(uptime, Date.parse(data.from))}` : undefined}
+        className={cn("relative z-20 text-right text-sm tabular-nums", online ? "text-foreground" : "text-muted-foreground")}
+      >
+        {uptime ? formatShare(uptime) : data ? "—" : ""}
+      </span>
     </div>
   );
 }

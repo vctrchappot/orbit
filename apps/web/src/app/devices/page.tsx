@@ -3,16 +3,18 @@
 import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { Activity, ChevronDown, KeyRound, Laptop, Plus, Search, X } from "lucide-react";
-import { ApiError, type Device, type DeviceProbe } from "@compute-hub/api-client";
+import { ApiError, type Device, type DeviceProbe, type Uptime } from "@compute-hub/api-client";
 import { Button, CopyButton, EmptyState, Input, Meter, SectionHeader, SegmentedControl, buttonVariants, cn } from "@compute-hub/ui";
 import { api } from "@/lib/api";
 import { useApp } from "@/components/app-provider";
 import { DeviceFormModal, EnrollDeviceModal } from "@/components/device-modals";
 import { AgentUpdatesBanner } from "@/components/agent-updates";
 import { MENU_ITEM, Menu } from "@/components/menu";
+import { useTimeline } from "@/components/day-track";
 import { WakeButton } from "@/components/device-ui";
 import { deviceHref, lanAddress, memPercent, osLabel, sortDevices, tailnetAddress } from "@/lib/device";
 import { doingNow } from "@/lib/now";
+import { formatShare } from "@/lib/uptime";
 
 type Filter = "all" | "online" | "offline" | "enrolled" | "demo";
 
@@ -41,7 +43,7 @@ function Reach({ probe }: { probe: DeviceProbe }) {
   );
 }
 
-function DeviceRow({ device: d, probe }: { device: Device; probe?: DeviceProbe }) {
+function DeviceRow({ device: d, probe, uptime }: { device: Device; probe?: DeviceProbe; uptime?: Uptime }) {
   const online = d.status === "online";
   const addresses = [tailnetAddress(d), lanAddress(d)].filter(Boolean);
   return (
@@ -62,6 +64,7 @@ function DeviceRow({ device: d, probe }: { device: Device; probe?: DeviceProbe }
           <span className="sr-only">{online ? "Online" : "Offline"}.</span>
           <span className="truncate">{d.is_demo ? "Demo record" : doingNow(d)}</span>
         </p>
+        {uptime && <p className="text-sm text-muted-foreground">{formatShare(uptime)} uptime in 18 hours</p>}
         <p className="truncate text-sm text-muted-foreground">{[osLabel(d.os), d.cpu_model].filter(Boolean).join(", ")}</p>
       </div>
       <div className={cn("space-y-1 max-md:order-last max-md:col-span-2", !online && "max-md:hidden")}>
@@ -97,6 +100,7 @@ function DeviceRow({ device: d, probe }: { device: Device; probe?: DeviceProbe }
 
 export default function DevicesPage() {
   const { devices, user, toast } = useApp();
+  const { data: timeline } = useTimeline(devices);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const [enrollOpen, setEnrollOpen] = useState(false);
@@ -272,7 +276,7 @@ export default function DevicesPage() {
       ) : (
         <ul className="border-t border-border">
           {filtered.map((d) => (
-            <DeviceRow key={d.id} device={d} probe={probes[d.id]} />
+            <DeviceRow key={d.id} device={d} probe={probes[d.id]} uptime={timeline?.uptime?.[d.id]} />
           ))}
         </ul>
       )}

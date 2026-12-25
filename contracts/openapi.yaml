@@ -67,9 +67,9 @@ paths:
   /timeline:
     get:
       summary: 'When each device was online in the last 18 hours, and the workflow starts scheduled for the next 24'
-      description: 'Signed in (session or token). Online spans come from heartbeats; a pause longer than the heartbeat timeout ends a span. Demo devices are left out.'
+      description: 'Signed in (session or token). Online spans come from heartbeats; a pause longer than the heartbeat timeout ends a span. Demo devices are left out. uptime counts from when the device got its agent if that is later than from.'
       responses:
-        "200": { description: '{from, to, online: {device_id: [{from, to}]}, planned: [{at, workflow_id, workflow_name, devices: [{id, effect}], conditional}]}' }
+        "200": { description: '{from, to, online: {device_id: [{from, to}]}, uptime: {device_id: {from, online_seconds, total_seconds}}, planned: [{at, workflow_id, workflow_name, devices: [{id, effect}], conditional}]}' }
   /devices/{id}/wake-diagnostics:
     get:
       summary: 'Why waking this device would or would not work'
@@ -491,6 +491,21 @@ paths:
                         disk_used: { type: integer, format: int64 }
                         disk_total: { type: integer, format: int64 }
                         battery_avg: { type: number }
+                  online:
+                    type: array
+                    description: When the device was online, from its heartbeats
+                    items:
+                      type: object
+                      properties:
+                        from: { type: string, format: date-time }
+                        to: { type: string, format: date-time }
+                  uptime:
+                    type: [object, "null"]
+                    description: How much of the range the device was online; null when there is nothing to count
+                    properties:
+                      from: { type: string, format: date-time, description: Later than the range when the device was added within it or older samples are pruned }
+                      online_seconds: { type: integer, format: int64 }
+                      total_seconds: { type: integer, format: int64 }
         "400": { description: Invalid range }
         "404": { description: Device not found }
   /devices/{id}/actions:

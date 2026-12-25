@@ -75,7 +75,8 @@ func (s *Server) handleDeviceMetricHistory(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusBadRequest, "invalid_range", "range must be one of 1h, 6h, 24h, 7d")
 		return
 	}
-	if _, err := s.store.GetDevice(r.Context(), id); errors.Is(err, store.ErrNotFound) {
+	dev, err := s.store.GetDevice(r.Context(), id)
+	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "not_found", "Device not found")
 		return
 	} else if err != nil {
@@ -91,6 +92,22 @@ func (s *Server) handleDeviceMetricHistory(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to load metric history")
 		return
 	}
+	// Heartbeats older than the retention are gone, which is not the same as offline.
+	since := now.Add(-spec.Span)
+	if keep := s.cfg.MetricsRetention; keep > 0 && keep < spec.Span {
+		since = now.Add(-keep)
+	}
+	online := []store.Span{}
+	var uptime *store.Uptime
+	if !dev.IsDemo {
+		spans, err := s.store.DeviceOnlineSpans(r.Context(), id, since, s.cfg.HeartbeatTimeout)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "internal_error", "Failed to load the uptime")
+			return
+		}
+		online = append(online, spans...)
+		uptime = store.CountUptime(spans, since, now, dev.AgentEnrolledAt, dev.Status == model.StatusOnline, s.cfg.HeartbeatTimeout)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"range":           rng,
 		"bucket_seconds":  int(spec.Bucket.Seconds()),
@@ -98,5 +115,7 @@ func (s *Server) handleDeviceMetricHistory(w http.ResponseWriter, r *http.Reques
 		"to":              now,
 		"retention_hours": int(s.cfg.MetricsRetention.Hours()),
 		"points":          points,
+		"online":          online,
+		"uptime":          uptime,
 	})
 }

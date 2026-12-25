@@ -31,6 +31,7 @@ import { api } from "@/lib/api";
 import { updateFor, useAgentRelease } from "@/lib/updates";
 import { useApp } from "@/components/app-provider";
 import { DayAxis, DayTrack, useTimeline } from "@/components/day-track";
+import { formatShare } from "@/lib/uptime";
 import { DeviceInsights } from "@/components/device-insights";
 import { DeviceLabels } from "@/components/device-labels";
 import { DeviceFormModal, EnrollDeviceModal } from "@/components/device-modals";
@@ -309,6 +310,9 @@ export default function DeviceDetailPage() {
           <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-foreground">
             <StatusBadge status={d.status} className="text-sm" />
             {doingNow(d) !== "Online" && <span>{doingNow(d)}</span>}
+            {timeline.data?.uptime?.[d.id] && (
+              <span className="text-muted-foreground">{formatShare(timeline.data.uptime[d.id])} uptime in 18 hours</span>
+            )}
             {d.is_demo && <Badge tone="demo">Demo record</Badge>}
           </p>
           <p className="mt-0.5 text-sm text-muted-foreground">{facts.filter(Boolean).join(", ")}</p>
