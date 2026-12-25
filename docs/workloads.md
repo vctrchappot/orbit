@@ -97,8 +97,8 @@ default, no home network.
   without it, because a program that breaks out of its container is then that account and reaches the data and
   secrets of all applications. Without root it would be a user id that at most shares folders with applications
   that have the same user number. Core's files, sudo
-  and the account's limits stay out of reach. The page says so before, and the app shows it afterwards. Not
-  tried on a device yet.
+  and the account's limits stay out of reach. The page says so before, and the app shows it
+  afterwards.
 - **`/run`** is an empty folder in memory that every user may write to, because many programs leave a file there.
 - **Folders** belong to the container's user. Some images that expect root work once the folder that their log
   names is kept: nginx needs `/var/cache/nginx`.
@@ -198,6 +198,18 @@ Compose file through the page.
 | Account restarted | All four back in 5 s |
 | Image that runs as root | Refused before anything is installed, with the reason |
 | Remove | Account, data, images and ports gone |
+
+Root inside the container, on the same machine: FreshRSS and Heimdall from linuxserver.io, Vaultwarden, nginx and
+PostgreSQL, unchanged and without choosing a user.
+
+| Check | Result |
+| --- | --- |
+| Start | All five work, web pages answer over HTTPS |
+| Rights | Exactly the six capabilities, `NoNewPrivs` on, own user namespace; root is the workload account outside |
+| Refused inside | `mount`, `mknod`, `chroot`, `unshare`, changing the host name |
+| Reach | Internet only; home network, tailnet, Orbit and another application's database blocked |
+| Stop and start | Stopped within 8 s, data still there |
+| Root taken away | Refused with the reason without a user; Vaultwarden runs on as user 1000 with the same folder, and back |
 
 Not tried: Jellyfin, `/dev/dri`, several workloads under load, players on the server,
 anything other than this machine.
