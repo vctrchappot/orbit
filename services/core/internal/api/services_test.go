@@ -14,6 +14,7 @@ import (
 )
 
 type testAgent struct {
+	token    string
 	deviceID string
 	conn     *websocket.Conn
 }
@@ -51,7 +52,7 @@ func enrollAndConnect(t *testing.T, ts *httptest.Server, client *http.Client, na
 	if _, _, err := conn.Read(ctx); err != nil { // welcome
 		t.Fatal(err)
 	}
-	return testAgent{deviceID: enr.DeviceID, conn: conn}
+	return testAgent{deviceID: enr.DeviceID, conn: conn, token: enr.AgentToken}
 }
 
 func (a testAgent) send(t *testing.T, typ, id string, payload any) {

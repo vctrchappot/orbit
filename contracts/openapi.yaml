@@ -9,10 +9,12 @@ info:
     a browser session cookie (ch_session, state-changing requests need a matching
     Origin header) and scoped API tokens (Authorization: Bearer chm_...).
     Tokens reach only reading, wake, allowlisted actions, running workflows and
-    cancelling jobs. Remote access, files, processes, logs, updates, backups and
-    account management accept a browser session only.
+    cancelling jobs. Remote access, files, processes, logs, updates, backups,
+    security and account management accept a browser session only.
     The one interactive shell is the browser terminal: opt-in per device, admin,
     password re-entry, audited, never reachable with a token.
+    Access rules can narrow any of this per device, role or user; a request they
+    stop is answered with 403 and the code access_rule.
 servers:
   - url: /api/v1
     description: Relative API base path
@@ -32,6 +34,18 @@ paths:
       description: 'Browser session, admin.'
       responses:
         "200": { description: 'OK' }
+    post:
+      summary: 'Create a user'
+      description: 'Browser session, admin, password again.'
+      requestBody:
+        description: '{email, name?, role, password, current_password}'
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "201": { description: '{user}' }
+        "403": { description: 'Wrong password' }
+        "409": { description: 'The address is taken' }
   /actions:
     get:
       summary: 'Recent device actions'
@@ -818,3 +832,282 @@ paths:
             schema: { type: object }
       responses:
         "200": { description: 'OK' }
+  /users/{id}:
+    patch:
+      summary: 'Change role or password of a user, or disable the account'
+      description: 'Browser session, admin; not for the own account. Every change signs the user out and ends open connections they no longer may have. Disabling needs no password, everything else does.'
+      requestBody:
+        description: '{role?, disabled?, password?, current_password}'
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200": { description: '{user}' }
+        "403": { description: 'Wrong password' }
+        "409": { description: 'Own account, or the last active administrator' }
+    delete:
+      summary: 'Delete a user'
+      description: 'Browser session, admin. Requires ?confirm=true.'
+      responses:
+        "204": { description: 'Deleted' }
+        "409": { description: 'Own account, or the last active administrator' }
+  /auth/password:
+    post:
+      summary: 'Change the own password'
+      description: 'Browser session, any role. Signs out every other browser.'
+      requestBody:
+        description: '{current_password, password}'
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "204": { description: 'Changed' }
+        "403": { description: 'Wrong password' }
+  /security:
+    get:
+      summary: 'Security state of every device'
+      description: 'Browser session, any role. Devices are left out when a rule takes the permission security. Grade is empty without a report. key_id identifies the key that helpers trust.'
+      responses:
+        "200": { description: '{devices: [{device_id, supported, checked_at?, score, grade: good|fair|at_risk, counts: {severity: n}, unchecked, policy_id?, drift, helper: none|off|on|error, ssh_keys, change_id?, change_status?, top[]}], key_id, helper_available, helper_version}' }
+  /devices/{id}/security:
+    get:
+      summary: 'Report, rating, profile and changes of one device'
+      description: 'Browser session, operator+. unknown in the report says what could not be read and why.'
+      responses:
+        "200": { description: '{supported, ssh_keys, key_id, report|null, rating?: {score, grade, findings[], unchecked[]}, policy?, drift?[], drift_fix?, modes?: {ssh, firewall: {mode: helper|manual|none, reason?}}, changes[]}' }
+  /devices/{id}/security/scan:
+    post:
+      summary: 'Check a device now'
+      description: 'Browser session, operator+. Orbit does this on its own about every 15 minutes.'
+      responses:
+        "200": { description: 'Like GET' }
+        "409": { description: 'Offline, or already being checked' }
+  /devices/{id}/security/plan:
+    post:
+      summary: 'Show what a change would do, without doing it'
+      description: 'Browser session, admin. With the helper the device itself checks the change; otherwise Orbit compares it with the last report.'
+      requestBody:
+        description: '{change: {ssh?: {password_auth, root_login: no|prohibit-password|yes, pubkey_auth, ports[], allow_users[], max_auth_tries, x11_forwarding}, firewall?: {enabled, default_inbound: deny|allow, stealth, rules[]}}}; everything is optional, there is no field for commands'
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200": { description: '{mode, steps: [{setting, from, to, weakens}], warnings[], refusal: {code, message}|null, checked_on_device}' }
+        "400": { description: 'Invalid change' }
+  /devices/{id}/security/changes:
+    post:
+      summary: 'Change the SSH server or the firewall'
+      description: 'Browser session, admin, password again. With the helper Orbit first tests a second way in, then applies the change, tests again and waits for keep. A failed test undoes it at once, silence after five minutes. Without the helper the change waits until somebody runs compute-hub-agent security apply <id> on the device.'
+      requestBody:
+        description: '{change | backup_id, mode?: manual, password, confirm: true}'
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "202": { description: '{change}' }
+        "403": { description: 'Wrong password' }
+        "409": { description: 'Offline, another change is open, or not possible on this device' }
+  /devices/{id}/security/helper/off:
+    post:
+      summary: 'Turn the helper off'
+      description: 'Browser session, admin. Only the device itself can turn it on again.'
+      requestBody:
+        description: '{confirm: true}'
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "204": { description: 'Off' }
+        "502": { description: 'The helper did not do it' }
+  /security/changes:
+    get:
+      summary: 'The latest security changes'
+      description: 'Browser session, operator+.'
+      responses:
+        "200": { description: '{changes: [{id, device_id, kind: change|restore, mode: helper|manual, status: waiting|checking|applying|verifying|confirm|kept|undone|refused|failed, change, steps[], checks: [{name, result: ok|failed|skipped, detail}], message, requested_by, deadline?, created_at, updated_at}]}' }
+  /security/changes/{id}/keep:
+    post:
+      summary: 'Keep a change that passed its checks'
+      description: 'Browser session, admin.'
+      responses:
+        "200": { description: '{change}; undone when the confirmation came too late' }
+        "409": { description: 'Not waiting for a confirmation' }
+        "502": { description: 'The device did not take the confirmation' }
+  /security/changes/{id}/undo:
+    post:
+      summary: 'Undo a change, or withdraw one that waits for the device'
+      description: 'Browser session, admin.'
+      responses:
+        "200": { description: '{change}' }
+        "409": { description: 'Not waiting for a decision' }
+        "502": { description: 'The device did not answer; the helper undoes it on its own' }
+  /security/policies:
+    get:
+      summary: 'Security profiles'
+      description: 'Browser session, any role.'
+      responses:
+        "200": { description: '{policies: [{id, name, description, built_in, settings, device_ids[]}]}' }
+    post:
+      summary: 'Create a profile'
+      description: 'Browser session, admin.'
+      requestBody:
+        description: '{name, description, settings}; settings like change'
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "201": { description: '{id}' }
+  /security/policies/{id}:
+    put:
+      summary: 'Change a profile'
+      description: 'Browser session, admin. Devices are not touched; they show the difference.'
+      requestBody:
+        description: '{name, description, settings}'
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200": { description: '{id}' }
+        "409": { description: 'Built-in profile' }
+    delete:
+      summary: 'Delete a profile'
+      description: 'Browser session, admin.'
+      responses:
+        "204": { description: 'Deleted' }
+        "409": { description: 'Built-in profile' }
+  /security/policies/{id}/devices:
+    put:
+      summary: 'Choose the devices a profile is for'
+      description: 'Browser session, admin. A device has at most one profile. This changes nothing on the devices.'
+      requestBody:
+        description: '{device_ids[]}, the complete list'
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "204": { description: 'Saved' }
+  /security/keys:
+    get:
+      summary: 'SSH public keys that Orbit distributes'
+      description: 'Browser session, operator+. Private keys never reach the server.'
+      responses:
+        "200": { description: '{keys: [{id, label, public_key, fingerprint, type, from[], expires_at?, revoked_at?, replaced_by?, created_by, created_at, devices: [{device_id, state: pending|active|removing|removed, message?, synced_at?}]}], default_from[]}' }
+    post:
+      summary: 'Add a public key and put it on devices'
+      description: 'Browser session, admin, password again. Without from the key works only from Tailscale addresses; an empty list means from everywhere.'
+      requestBody:
+        description: '{label, public_key, from?[], expires_at?, device_ids[], password}'
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "201": { description: '{key}' }
+        "400": { description: 'Not a public key, or no longer safe' }
+        "409": { description: 'Already known' }
+  /security/keys/{id}:
+    patch:
+      summary: 'Change name, networks, end date or devices of a key'
+      description: 'Browser session, admin. Needs the password unless it only takes the key away or renames it.'
+      requestBody:
+        description: '{label?, from?[], expires_at?|null, device_ids?[], password?, accept_lockout?}'
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200": { description: '{key}' }
+        "409": { description: 'Revoked, or last_key: nobody could sign in with SSH any more' }
+    delete:
+      summary: 'Forget a key that is on no device any more'
+      description: 'Browser session, admin.'
+      responses:
+        "204": { description: 'Deleted' }
+        "409": { description: 'It may still be on a device' }
+  /security/keys/{id}/rotate:
+    post:
+      summary: 'Replace a key'
+      description: 'Browser session, admin, password again. Each device drops the old key only after it confirmed the new one.'
+      requestBody:
+        description: '{public_key, expires_at?, password}'
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "201": { description: '{key}, the new one' }
+  /security/keys/{id}/revoke:
+    post:
+      summary: 'Take a key off every device'
+      description: 'Browser session, admin. Devices that are offline follow when they connect.'
+      requestBody:
+        description: '{confirm: true, accept_lockout?}'
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200": { description: '{key}' }
+        "409": { description: 'Already revoked, or last_key: nobody could sign in with SSH any more' }
+  /security/permissions:
+    get:
+      summary: 'What access rules take from the signed-in person'
+      description: 'Browser session, any role.'
+      responses:
+        "200": { description: '{denied[], denied_on: {device_id: permissions[]}}' }
+  /security/access:
+    get:
+      summary: 'Access rules'
+      description: 'Browser session, admin.'
+      responses:
+        "200": { description: '{rules: [{id, device_id, user_id, role, denied[], created_by, created_at}], permissions[]}' }
+    post:
+      summary: 'Take permissions from a role or a user'
+      description: 'Browser session, admin. A rule only restricts; it never allows more than the role. It also applies to API tokens and workflows and ends open connections. An administrator cannot lose security.'
+      requestBody:
+        description: '{device_id?, user_id | role, denied[]}'
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "201": { description: '{rule}' }
+  /security/access/{id}:
+    delete:
+      summary: 'Delete a rule'
+      description: 'Browser session, admin.'
+      responses:
+        "204": { description: 'Deleted' }
+  /agent/security:
+    get:
+      summary: 'Public key the helper must trust'
+      description: 'Agent token.'
+      responses:
+        "200": { description: '{server_key}' }
+  /agent/security/changes/{id}/claim:
+    post:
+      summary: 'Fetch the signed change to apply by hand'
+      description: 'Agent token of the device the change is for. Works once.'
+      responses:
+        "200": { description: '{envelope: {payload, signature}}' }
+        "409": { description: 'Already applied or withdrawn' }
+  /agent/security/changes/{id}/result:
+    post:
+      summary: 'Report what happened to a change made by hand'
+      description: 'Agent token. applied makes Orbit test the ways in.'
+      requestBody:
+        description: '{state: applied|kept|undone|refused|failed, message}'
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200": { description: '{verified, message}' }
+  /agent/helper/manifest:
+    get:
+      summary: 'Signed manifest of the optional helper'
+      description: 'Agent token.'
+      responses:
+        "200": { description: '{manifest, signature}' }
+        "404": { description: 'No helper in this release' }
+  /agent/helper/files/{platform}/{name}:
+    get:
+      summary: 'Program of the optional helper'
+      description: 'Agent token.'
+      responses:
+        "200": { description: 'File' }
+        "404": { description: 'Unknown file' }
