@@ -22,7 +22,7 @@ import (
 )
 
 // Version of the helper program, stamped at build time like the agent's.
-var Version = "0.11.0"
+var Version = "0.12.0"
 
 // The commands a control plane can sign. There is no way to run anything else.
 const (
