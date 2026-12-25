@@ -228,6 +228,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_response(200); self.end_headers()
         if self.path == "/quit":
             os._exit(0)
+        self.wfile.write(str(os.getpid()).encode())
     def log_message(self, *args):
         pass
 http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()
@@ -250,6 +251,11 @@ def listening(port):
     with socket.socket() as s:
         s.settimeout(1)
         return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+def app_pid(port):
+    with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5) as answer:
+        return answer.read()
 
 
 def quit_app(port):
@@ -280,9 +286,10 @@ def fleet_care(api, device, port):
     check(api.call(base + "/watches", {**params, "enabled": True}, method="PUT")[0] == 204, "app is kept running")
     _, procs = api.call(base + "/processes")
     check(procs.get("processes"), "process list from the device")
+    # Orbit can be back faster than this script looks, so a new process is the proof.
+    before = app_pid(port)
     quit_app(port)
-    wait("app gone", lambda: not listening(port), 10)
-    wait("app restarted on its own", lambda: listening(port), 90)
+    wait("app restarted on its own", lambda: app_pid(port) not in (b"", before), 90)
     check(True, "stopped app was restored automatically")
     wait("app reported running again", lambda: state() == "running", 60)
     status, body = api.call(base + "/actions", {"action_type": "service_stop", "params": params, "confirm": True})
