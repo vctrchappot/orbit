@@ -176,16 +176,19 @@ type Runner struct {
 	browser *files.Browser
 	upd     selfUpdate
 	ci      *ci.Manager // outlives a connection: jobs keep running across one
+
+	security *security
 }
 
 func NewRunner(cfg config.Config, logger *slog.Logger) *Runner {
 	prober := services.NewProber(cfg.AllowServiceControl)
 	prober.SetApps(cfg.Apps)
 	return &Runner{
-		cfg:     cfg,
-		logger:  logger,
-		prober:  prober,
-		browser: files.NewBrowser(cfg.FileRoots, cfg.AllowFileWrite),
+		security: newSecurity(cfg, logger),
+		cfg:      cfg,
+		logger:   logger,
+		prober:   prober,
+		browser:  files.NewBrowser(cfg.FileRoots, cfg.AllowFileWrite),
 		ci: ci.New(ci.Options{Enabled: cfg.AllowCI, CPUs: cfg.CICPUs, MemoryMB: cfg.CIMemoryMB,
 			MaxJobs: cfg.CIMaxJobs, Image: cfg.CIImage, AllowSudo: cfg.CIAllowSudo}, logger),
 	}
@@ -289,6 +292,7 @@ func (r *Runner) runOnce(ctx context.Context) error {
 
 	caps := r.capabilities()
 	caps.Terminal, caps.Tunnels = r.cfg.AllowTerminal, r.cfg.AllowTunnels
+	caps.Security, caps.SSHKeys = true, r.cfg.AllowSSHKeys
 	screen := &screenProbe{address: vncAddress}
 	sendHeartbeatForce := func(hbCtx context.Context, force bool) error {
 		now := caps
@@ -411,15 +415,16 @@ func (r *Runner) runOnce(ctx context.Context) error {
 
 		case "info_request":
 			var req struct {
-				Kind string `json:"kind"`
+				Kind   string          `json:"kind"`
+				Params json.RawMessage `json:"params"`
 			}
 			if json.Unmarshal(env.Payload, &req) != nil {
 				continue
 			}
-			go func(id, kind string) {
-				raw, _ := json.Marshal(collectInfo(connCtx, kind))
-				_ = sendJSON(connCtx, envelope{Type: "info_response", ID: id, Timestamp: time.Now().UTC(), Payload: raw})
-			}(env.ID, req.Kind)
+			go func() {
+				raw, _ := json.Marshal(r.collectInfo(connCtx, req.Kind, req.Params))
+				_ = sendJSON(connCtx, envelope{Type: "info_response", ID: env.ID, Timestamp: time.Now().UTC(), Payload: raw})
+			}()
 
 		case "file_request":
 			var req files.Request
@@ -506,9 +511,11 @@ func (r *Runner) runOnce(ctx context.Context) error {
 	}
 }
 
-// collectInfo answers the fixed set of read-only questions the dashboard asks.
-func collectInfo(ctx context.Context, kind string) map[string]any {
+// collectInfo answers the fixed set of questions the dashboard asks.
+func (r *Runner) collectInfo(ctx context.Context, kind string, params json.RawMessage) map[string]any {
 	switch kind {
+	case "security", "reach", "helper", "ssh_keys":
+		return r.security.answer(ctx, kind, params)
 	case "processes":
 		procs, err := services.TopProcesses(ctx, 40)
 		if err != nil {

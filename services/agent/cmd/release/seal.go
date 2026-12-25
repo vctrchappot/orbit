@@ -11,9 +11,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -73,6 +75,7 @@ func seal(keyPath, bundle, out, goos, goarch string) error {
 	public := base64.StdEncoding.EncodeToString(ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey))
 
 	agents := update.Manifest{CreatedAt: time.Now().UTC()}
+	helpers := update.Manifest{CreatedAt: agents.CreatedAt}
 	err = eachEntry(bundle, func(h *tar.Header, r io.Reader) error {
 		name := strings.TrimPrefix(h.Name, "./")
 		if name == root+"VERSION" {
@@ -84,6 +87,10 @@ func seal(keyPath, bundle, out, goos, goarch string) error {
 		if !ok || h.Typeflag != tar.TypeReg {
 			return nil
 		}
+		list := &agents
+		if inner, ok := strings.CutPrefix(rel, "helper/"); ok {
+			rel, list = inner, &helpers
+		}
 		platform, file := path.Split(rel)
 		targetOS, targetArch, ok := strings.Cut(strings.TrimSuffix(platform, "/"), "-")
 		if !ok {
@@ -91,7 +98,7 @@ func seal(keyPath, bundle, out, goos, goarch string) error {
 		}
 		sum := sha256.New()
 		n, err := io.Copy(sum, r)
-		agents.Artifacts = append(agents.Artifacts, update.Artifact{OS: targetOS, Arch: targetArch, Name: file, SHA256: hex.EncodeToString(sum.Sum(nil)), Size: n})
+		list.Artifacts = append(list.Artifacts, update.Artifact{OS: targetOS, Arch: targetArch, Name: file, SHA256: hex.EncodeToString(sum.Sum(nil)), Size: n})
 		return err
 	})
 	if err != nil {
@@ -100,17 +107,24 @@ func seal(keyPath, bundle, out, goos, goarch string) error {
 	if agents.Version == "" || len(agents.Artifacts) == 0 {
 		return errors.New("the bundle has no VERSION file or no agent binaries under releases/")
 	}
-	raw, err := json.MarshalIndent(agents, "", "  ")
+	helpers.Version = agents.Version
+	pub := ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
+	raw, sig, err := signManifest(agents, string(key), pub, update.Verify)
 	if err != nil {
 		return err
 	}
-	sig, err := update.Sign(raw, string(key))
-	if err != nil {
-		return err
+	added := map[string][]byte{
+		root + "releases/manifest.json": raw,
+		root + "releases/manifest.sig":  []byte(sig + "\n"),
+		root + "update.pub":             []byte(public + "\n"),
 	}
-	// Refuse to sign something agents would reject.
-	if _, err := update.Verify(ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey), raw, sig); err != nil {
-		return err
+	if len(helpers.Artifacts) > 0 {
+		raw, sig, err := signManifest(helpers, string(key), pub, update.VerifyHelper)
+		if err != nil {
+			return err
+		}
+		added[root+"releases/helper/manifest.json"] = raw
+		added[root+"releases/helper/manifest.sig"] = []byte(sig + "\n")
 	}
 
 	if err := os.MkdirAll(out, 0o755); err != nil {
@@ -127,11 +141,6 @@ func seal(keyPath, bundle, out, goos, goarch string) error {
 	count := &counter{w: io.MultiWriter(tmp, sum)}
 	gz := gzip.NewWriter(count)
 	tw := tar.NewWriter(gz)
-	added := map[string][]byte{
-		root + "releases/manifest.json": raw,
-		root + "releases/manifest.sig":  []byte(sig + "\n"),
-		root + "update.pub":             []byte(public + "\n"),
-	}
 	err = eachEntry(bundle, func(h *tar.Header, r io.Reader) error {
 		if _, replaced := added[strings.TrimPrefix(h.Name, "./")]; replaced {
 			return nil
@@ -142,7 +151,7 @@ func seal(keyPath, bundle, out, goos, goarch string) error {
 		_, err := io.Copy(tw, r)
 		return err
 	})
-	for _, entry := range []string{root + "releases/manifest.json", root + "releases/manifest.sig", root + "update.pub"} {
+	for _, entry := range slices.Sorted(maps.Keys(added)) {
 		if err != nil {
 			break
 		}
@@ -177,6 +186,19 @@ func seal(keyPath, bundle, out, goos, goarch string) error {
 	}
 	fmt.Printf("Signed Orbit %s: %s and %s.release.json\n", agents.Version, sealed, name)
 	return nil
+}
+
+// signManifest refuses to sign something devices would reject.
+func signManifest(m update.Manifest, key string, pub ed25519.PublicKey, verify func(ed25519.PublicKey, []byte, string) (update.Manifest, error)) ([]byte, string, error) {
+	raw, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return nil, "", err
+	}
+	sig, err := update.Sign(raw, key)
+	if err == nil {
+		_, err = verify(pub, raw, sig)
+	}
+	return raw, sig, err
 }
 
 type counter struct {

@@ -24,6 +24,8 @@ type Config struct {
 	AllowTerminal bool `json:"allow_terminal"`
 	// AllowTunnels permits forwarding TCP ports of this machine, including VNC and RDP.
 	AllowTunnels bool `json:"allow_tunnels"`
+	// AllowSSHKeys permits keeping a marked block of keys in this user's authorized_keys.
+	AllowSSHKeys bool `json:"allow_ssh_keys"`
 	// AllowSelfUpdate permits installing releases signed with UpdatePublicKey.
 	AllowSelfUpdate bool   `json:"allow_self_update"`
 	UpdatePublicKey string `json:"update_public_key,omitempty"`

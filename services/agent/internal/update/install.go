@@ -138,6 +138,25 @@ func (in Installer) Install(ctx context.Context, actionID string) (Pending, erro
 	return p, nil
 }
 
+// FetchHelper downloads the verified helper for this platform into dir.
+func FetchHelper(ctx context.Context, src Source, pub ed25519.PublicKey, goos, goarch, dir string) (path, version string, err error) {
+	raw, sig, err := src.Manifest(ctx)
+	if err != nil {
+		return "", "", fmt.Errorf("fetch the helper: %w", err)
+	}
+	m, err := VerifyHelper(pub, raw, sig)
+	if err != nil {
+		return "", "", err
+	}
+	for _, a := range m.Artifacts {
+		if a.OS == goos && a.Arch == goarch {
+			path = filepath.Join(dir, a.Name)
+			return path, m.Version, Installer{Source: src}.fetch(ctx, a, path)
+		}
+	}
+	return "", "", fmt.Errorf("this Orbit release has no helper for %s/%s", goos, goarch)
+}
+
 func (in Installer) fetch(ctx context.Context, a Artifact, dest string) error {
 	f, err := os.OpenFile(dest, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o700)
 	if err != nil {

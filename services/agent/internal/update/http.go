@@ -15,6 +15,14 @@ import (
 type HTTPSource struct {
 	ServerURL string
 	Token     string
+	Helper    bool // the helper's release instead of the agent's
+}
+
+func (s HTTPSource) base() string {
+	if s.Helper {
+		return "/api/v1/agent/helper/"
+	}
+	return "/api/v1/agent/releases/"
 }
 
 func (s HTTPSource) get(ctx context.Context, path string) (*http.Response, error) {
@@ -40,7 +48,7 @@ func (s HTTPSource) get(ctx context.Context, path string) (*http.Response, error
 }
 
 func (s HTTPSource) Manifest(ctx context.Context) ([]byte, string, error) {
-	resp, err := s.get(ctx, "/api/v1/agent/releases/manifest")
+	resp, err := s.get(ctx, s.base()+"manifest")
 	if err != nil {
 		return nil, "", err
 	}
@@ -60,7 +68,7 @@ func (s HTTPSource) Manifest(ctx context.Context) ([]byte, string, error) {
 }
 
 func (s HTTPSource) Download(ctx context.Context, a Artifact, w io.Writer) error {
-	resp, err := s.get(ctx, "/api/v1/agent/releases/files/"+a.OS+"-"+a.Arch+"/"+a.Name)
+	resp, err := s.get(ctx, s.base()+"files/"+a.OS+"-"+a.Arch+"/"+a.Name)
 	if err != nil {
 		return err
 	}

@@ -2,6 +2,7 @@
 
 VERSION := $(shell cat VERSION)
 AGENT_LDFLAGS := -s -w -X github.com/vctr/compute-hub/services/agent/internal/client.AgentVersion=$(VERSION)
+HELPER_LDFLAGS := -s -w -X github.com/vctr/compute-hub/services/agent/internal/helper.Version=$(VERSION)
 CORE_LDFLAGS := -s -w -X github.com/vctr/compute-hub/services/core/internal/config.Version=$(VERSION)
 AGENT_SRC := services/agent
 
@@ -16,7 +17,7 @@ test-go:
 # Platform code is behind build tags; vet and compile tests for every target OS.
 vet-agent-cross:
 	cd $(AGENT_SRC) && for os in darwin linux windows; do \
-		GOOS=$$os GOARCH=amd64 go vet ./... && GOOS=$$os GOARCH=amd64 go test -c -o /dev/null ./internal/metrics ./internal/actions ./internal/config ./internal/gpu ./internal/services ./internal/files ./internal/update ./internal/ci || exit 1; \
+		GOOS=$$os GOARCH=amd64 go vet ./... && GOOS=$$os GOARCH=amd64 go test -c -o /dev/null ./internal/metrics ./internal/actions ./internal/config ./internal/gpu ./internal/services ./internal/files ./internal/update ./internal/ci ./internal/helper ./internal/firewall ./internal/posture ./internal/sshconf ./internal/authkeys ./internal/client || exit 1; \
 	done
 
 # Real control plane and agent on this machine.
@@ -64,6 +65,15 @@ build-agent-all:
 	GOOS=linux   GOARCH=arm64 go build -trimpath -ldflags '$(AGENT_LDFLAGS)' -o ../../bin/linux-arm64/compute-hub-agent ./cmd/agent && \
 	GOOS=windows GOARCH=amd64 go build -trimpath -ldflags '$(AGENT_LDFLAGS)' -o ../../bin/windows-amd64/compute-hub-agent.exe ./cmd/agent && \
 	GOOS=windows GOARCH=amd64 go build -trimpath -ldflags '$(AGENT_LDFLAGS) -H=windowsgui' -o ../../bin/windows-amd64/compute-hub-agentw.exe ./cmd/agent
+	$(MAKE) build-helper-all
+
+# The optional privileged helper. It is never part of an agent bundle.
+build-helper-all:
+	cd $(AGENT_SRC) && export CGO_ENABLED=0 && \
+	GOOS=darwin  GOARCH=arm64 go build -trimpath -ldflags '$(HELPER_LDFLAGS)' -o ../../bin/darwin-arm64/orbit-helper ./cmd/helper && \
+	GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags '$(HELPER_LDFLAGS)' -o ../../bin/linux-amd64/orbit-helper ./cmd/helper && \
+	GOOS=linux   GOARCH=arm64 go build -trimpath -ldflags '$(HELPER_LDFLAGS)' -o ../../bin/linux-arm64/orbit-helper ./cmd/helper && \
+	GOOS=windows GOARCH=amd64 go build -trimpath -ldflags '$(HELPER_LDFLAGS)' -o ../../bin/windows-amd64/orbit-helper.exe ./cmd/helper
 
 # Signed self-updates. Run on your build machine: the private key stays there.
 RELEASE_DIR ?= $(CURDIR)/data/releases
@@ -85,7 +95,7 @@ dist-server-unsigned: build-agent-all
 	pnpm install --frozen-lockfile
 	env -u NEXT_PUBLIC_CORE_WS_URL -u COMPUTE_HUB_CORE_URL pnpm build
 	set -e; stage="$$(mktemp -d)"; out="$$stage/orbit-server"; \
-	for p in darwin-arm64 linux-amd64 linux-arm64 windows-amd64; do mkdir -p "$$out/releases/$$p"; cp bin/$$p/compute-hub-agent* "$$out/releases/$$p/"; done; \
+	for p in darwin-arm64 linux-amd64 linux-arm64 windows-amd64; do mkdir -p "$$out/releases/$$p"; cp bin/$$p/compute-hub-agent* "$$out/releases/$$p/"; mkdir -p "$$out/releases/helper/$$p"; cp bin/$$p/orbit-helper* "$$out/releases/helper/$$p/"; done; \
 	(cd services/core && GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags '$(CORE_LDFLAGS)' -o "$$out/compute-hub-core" ./cmd/core); \
 	cp -R apps/web/.next/standalone "$$out/web"; \
 	cp -R apps/web/.next/static "$$out/web/apps/web/.next/static"; \

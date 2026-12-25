@@ -92,10 +92,23 @@ func sign(keyPath, bin, out string) error {
 	if err != nil {
 		return fmt.Errorf("read signing key (create one with `release keygen`): %w", err)
 	}
+	if err := signFiles(string(key), bin, out, update.BinaryNames); err != nil {
+		return err
+	}
+	// The optional helper has a manifest of its own.
+	if err := signFiles(string(key), bin, filepath.Join(out, "helper"), update.HelperNames); err != nil && !errors.Is(err, errNoBinaries) {
+		return err
+	}
+	return nil
+}
+
+var errNoBinaries = errors.New("no binaries found")
+
+func signFiles(key, bin, out string, names []string) error {
 	m := update.Manifest{Version: client.AgentVersion, CreatedAt: time.Now().UTC()}
 	for _, p := range platforms {
 		dir := p.os + "-" + p.arch
-		for _, name := range update.BinaryNames {
+		for _, name := range names {
 			if strings.HasSuffix(name, ".exe") != (p.os == "windows") {
 				continue
 			}
@@ -117,13 +130,13 @@ func sign(keyPath, bin, out string) error {
 		}
 	}
 	if len(m.Artifacts) == 0 {
-		return fmt.Errorf("no agent binaries found under %s", bin)
+		return fmt.Errorf("%w under %s", errNoBinaries, bin)
 	}
 	raw, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
 		return err
 	}
-	sig, err := update.Sign(raw, string(key))
+	sig, err := update.Sign(raw, key)
 	if err != nil {
 		return err
 	}

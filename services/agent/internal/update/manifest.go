@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -39,6 +40,10 @@ type Manifest struct {
 
 // BinaryNames lists the only file names an update may ever write.
 var BinaryNames = []string{"compute-hub-agent", "compute-hub-agent.exe", "compute-hub-agentw.exe"}
+
+// HelperNames are the files of the optional privileged helper. It has a manifest
+// of its own: agents would refuse one that lists files they do not know.
+var HelperNames = []string{"orbit-helper", "orbit-helper.exe"}
 
 var (
 	versionRE = regexp.MustCompile(`^\d{1,5}\.\d{1,5}\.\d{1,5}$`)
@@ -74,6 +79,15 @@ func Sign(manifest []byte, private string) (string, error) {
 
 // Verify checks the signature before parsing, then validates every field.
 func Verify(pub ed25519.PublicKey, manifest []byte, signature string) (Manifest, error) {
+	return verify(pub, manifest, signature, BinaryNames)
+}
+
+// VerifyHelper does the same for a manifest of the helper.
+func VerifyHelper(pub ed25519.PublicKey, manifest []byte, signature string) (Manifest, error) {
+	return verify(pub, manifest, signature, HelperNames)
+}
+
+func verify(pub ed25519.PublicKey, manifest []byte, signature string, names []string) (Manifest, error) {
 	sig, err := base64.StdEncoding.DecodeString(strings.TrimSpace(signature))
 	if err != nil || !ed25519.Verify(pub, manifest, sig) {
 		return Manifest{}, errors.New("release signature is not valid for the configured update key")
@@ -86,20 +100,11 @@ func Verify(pub ed25519.PublicKey, manifest []byte, signature string) (Manifest,
 		return Manifest{}, fmt.Errorf("invalid release version %q", m.Version)
 	}
 	for _, a := range m.Artifacts {
-		if !platforms[a.OS] || !platforms[a.Arch] || !allowedName(a.Name) || !sha256RE.MatchString(a.SHA256) || a.Size <= 0 || a.Size > maxArtifactBytes {
+		if !platforms[a.OS] || !platforms[a.Arch] || !slices.Contains(names, a.Name) || !sha256RE.MatchString(a.SHA256) || a.Size <= 0 || a.Size > maxArtifactBytes {
 			return Manifest{}, fmt.Errorf("invalid artifact %q in manifest", a.Name)
 		}
 	}
 	return m, nil
-}
-
-func allowedName(name string) bool {
-	for _, n := range BinaryNames {
-		if n == name {
-			return true
-		}
-	}
-	return false
 }
 
 // Newer reports whether version a is strictly newer than b (x.y.z).

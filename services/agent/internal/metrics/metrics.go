@@ -31,6 +31,10 @@ type Capabilities struct {
 	WakeRelay bool `json:"wake_relay"`
 	// CI is set when this device may run GitHub Actions jobs.
 	CI *CICapability `json:"ci,omitempty"`
+	// Security means the agent reports the security state of its device.
+	Security bool `json:"security,omitempty"`
+	// SSHKeys means Orbit may keep a block of keys in this user's authorized_keys.
+	SSHKeys bool `json:"ssh_keys,omitempty"`
 }
 
 // CICapability is what this device grants to CI right now.

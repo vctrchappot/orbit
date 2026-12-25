@@ -153,6 +153,18 @@ func cmdInstall(args []string) error {
 		return err
 	}
 	cfg := helper.Config{DeviceID: *device, ServerKey: *key, User: account, UID: uid, Allow: parseAreas(*allow), AllowWeaken: *weaken}
+	// Installing again, for example to update, keeps the policy unless asked otherwise.
+	given := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	if old, err := helper.LoadConfig(host.Real{}, helper.DefaultDirs().Config); err == nil && old.DeviceID == cfg.DeviceID && old.ServerKey == cfg.ServerKey {
+		if !given["allow"] {
+			cfg.Allow = old.Allow
+		}
+		if !given["allow-weaken"] {
+			cfg.AllowWeaken = old.AllowWeaken
+		}
+		cfg.Disabled = old.Disabled
+	}
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
