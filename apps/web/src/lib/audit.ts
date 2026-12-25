@@ -62,6 +62,8 @@ const LABELS: Record<string, string> = {
   "files.upload": "File uploaded",
   "file.downloaded": "File downloaded",
   "file.uploaded": "File uploaded",
+  "push.subscribed": "Push messages turned on",
+  "push.unsubscribed": "Push messages turned off",
   "workflow.created": "Workflow created",
   "workflow.updated": "Workflow changed",
   "workflow.deleted": "Workflow deleted",

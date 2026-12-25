@@ -29,31 +29,15 @@ function Loading({ failed }: { failed: boolean }) {
   );
 }
 
-/** Where "Notify me" steps show up, and the switch for alerts on this device. */
+/** Where "Notify me" steps show up. */
 function AlertsNote({ webhook }: { webhook: boolean }) {
-  const { toast } = useApp();
-  const [permission, setPermission] = useState<NotificationPermission | null>(null);
-  useEffect(() => {
-    if ("Notification" in window) setPermission(Notification.permission);
-  }, []);
-  const allow = async () => {
-    const p = await Notification.requestPermission();
-    setPermission(p);
-    if (p === "granted") toast("Alerts are on for this device", "success");
-  };
   return (
     <p className="text-sm text-muted-foreground">
-      Notifications appear in Orbit{permission === "granted" ? ", as alerts on this device while Orbit is open" : ""}
-      {webhook ? " and at your webhook" : ""}.{" "}
-      {permission === "default" && (
-        <button
-          type="button"
-          onClick={() => void allow()}
-          className="text-foreground underline decoration-border-strong underline-offset-4 hover:decoration-foreground"
-        >
-          Allow alerts on this device
-        </button>
-      )}
+      Messages appear in Orbit{webhook ? ", at your webhook" : ""} and on every device you{" "}
+      <Link href="/settings#notifications" className="text-foreground underline decoration-border-strong underline-offset-4 hover:decoration-foreground">
+        turn them on for
+      </Link>
+      .
     </p>
   );
 }
@@ -144,7 +128,7 @@ export default function AutomationsPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between gap-4">
+      <div className="flex h-8.5 items-center justify-between gap-4">
         <h1 className="text-2xl font-semibold tracking-[-0.02em] text-foreground">Automations</h1>
         {canOperate &&
           real.length > 0 && (

@@ -29,3 +29,38 @@ self.addEventListener("fetch", (event) => {
     );
   }
 });
+
+// Push messages. The browser requires that every one is shown.
+self.addEventListener("push", (event) => {
+  let msg = {};
+  try {
+    msg = event.data ? event.data.json() : {};
+  } catch {
+    // Shown without its text.
+  }
+  const options = { body: msg.body || "", icon: "/icon-192.png", badge: "/icon-192.png", timestamp: msg.at, data: { url: msg.url || "/" } };
+  // A newer message about the same thing replaces the older one.
+  if (msg.tag) Object.assign(options, { tag: msg.tag, renotify: true });
+  event.waitUntil(self.registration.showNotification(msg.title || "Orbit", options));
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const url = new URL((event.notification.data && event.notification.data.url) || "/", self.location.origin);
+  if (url.origin !== self.location.origin) return;
+  event.waitUntil(
+    (async () => {
+      const open = await self.clients.matchAll({ type: "window" });
+      if (open.length > 0) {
+        const client = await open[0].focus();
+        try {
+          await client.navigate(url.href);
+          return;
+        } catch {
+          // Not controlled by this worker yet: open a window instead.
+        }
+      }
+      await self.clients.openWindow(url.href);
+    })()
+  );
+});

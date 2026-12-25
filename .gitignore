@@ -31,3 +31,6 @@ agent.json
 .vscode/
 .idea/
 __pycache__/
+
+# The signing key for push messages
+push.key

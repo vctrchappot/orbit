@@ -35,8 +35,12 @@ type Config struct {
 	SessionIdleTTL time.Duration
 	SessionMaxTTL  time.Duration
 	// NotifyWebhookURL is an optional self-hosted webhook endpoint (e.g., ntfy/Gotify/HA)
-	// notified by workflow "notify" steps. Empty = in-app / PWA notifications only.
+	// that receives every message. Empty = none.
 	NotifyWebhookURL string
+	// PushKeyPath holds the server's own key for push messages; empty puts it
+	// beside the database. PushContact is the address push services ask for.
+	PushKeyPath string
+	PushContact string
 	// ReleaseDir holds the signed agent release offered to self-updating agents.
 	ReleaseDir string
 	// TunnelHost is the address temporary port tunnels listen on; empty picks
@@ -94,6 +98,8 @@ func Load() Config {
 		SessionIdleTTL:    getDuration("COMPUTE_HUB_SESSION_IDLE_TTL", 15*time.Minute),
 		SessionMaxTTL:     getDuration("COMPUTE_HUB_SESSION_MAX_TTL", 60*time.Minute),
 		NotifyWebhookURL:  strings.TrimSpace(os.Getenv("COMPUTE_HUB_NOTIFY_WEBHOOK_URL")),
+		PushKeyPath:       strings.TrimSpace(os.Getenv("COMPUTE_HUB_PUSH_KEY")),
+		PushContact:       getEnv("COMPUTE_HUB_PUSH_CONTACT", "mailto:orbit@example.com"),
 		TunnelHost:        strings.TrimSpace(os.Getenv("COMPUTE_HUB_TUNNEL_HOST")),
 		UpdaterUnit:       strings.TrimSpace(os.Getenv("COMPUTE_HUB_UPDATER_UNIT")),
 		CIDir:             getEnv("COMPUTE_HUB_CI_DIR", filepath.Join(filepath.Dir(getEnv("COMPUTE_HUB_DB_PATH", "./data/compute-hub.db")), "ci")),

@@ -1,13 +1,11 @@
 package workflows
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,6 +17,7 @@ import (
 	"github.com/vctr/compute-hub/services/core/internal/config"
 	"github.com/vctr/compute-hub/services/core/internal/hub"
 	"github.com/vctr/compute-hub/services/core/internal/model"
+	"github.com/vctr/compute-hub/services/core/internal/notify"
 	"github.com/vctr/compute-hub/services/core/internal/store"
 	"github.com/vctr/compute-hub/services/core/internal/wake"
 	"github.com/vctr/compute-hub/services/core/internal/wol"
@@ -194,6 +193,8 @@ type Runner struct {
 
 	// RemoteUse counts open terminals, screen views and tunnel connections.
 	RemoteUse func(deviceID string) int
+	// Notify sends a message to everyone who wants it.
+	Notify func(context.Context, notify.Message) error
 	// Timings, shortened by tests.
 	IdleUnit     time.Duration
 	SampleEvery  time.Duration
@@ -425,6 +426,7 @@ func (r *Runner) execute(ctx context.Context, job model.Job, steps []model.Workf
 			updated, _ := r.store.UpdateJob(context.Background(), job)
 			r.log(context.Background(), job.ID, i, "error", "Failed: "+err.Error())
 			r.hub.Broadcast("job.updated", updated)
+			r.reportFailure(updated)
 			return
 		}
 
@@ -442,6 +444,19 @@ func (r *Runner) execute(ctx context.Context, job model.Job, steps []model.Workf
 	updated, _ := r.store.UpdateJob(context.Background(), job)
 	r.log(context.Background(), job.ID, -1, "info", "Workflow completed successfully")
 	r.hub.Broadcast("job.updated", updated)
+}
+
+// reportFailure tells about a failed run nobody was watching.
+func (r *Runner) reportFailure(job model.Job) {
+	if r.Notify == nil || job.TriggeredBy != "schedule" || job.WorkflowID == nil {
+		return
+	}
+	if err := r.Notify(context.Background(), notify.Message{
+		Kind: model.NotifyWorkflow, Title: job.WorkflowName + " failed", Body: job.ErrorMessage,
+		URL: "/automations#runs", Topic: "workflow:" + *job.WorkflowID,
+	}); err != nil {
+		r.logger.Warn("notification webhook failed", "error", err)
+	}
 }
 
 func (r *Runner) finishCancelled(job *model.Job, fromIdx int) {
@@ -480,21 +495,18 @@ func (r *Runner) runStep(ctx context.Context, jobID string, stepIdx int, step mo
 		}
 
 	case "notify":
-		payload := map[string]any{
-			"title":     "Orbit Workflow",
-			"message":   step.Message,
-			"job_id":    jobID,
-			"timestamp": time.Now().UTC(),
+		if r.Notify == nil {
+			return "", errors.New("notifications are not available")
 		}
-		r.hub.Broadcast("notification.created", payload)
-		if r.cfg.NotifyWebhookURL != "" {
-			if err := r.postWebhook(ctx, payload); err != nil {
-				r.log(ctx, jobID, stepIdx, "warn", "Webhook delivery failed (in-app notification still sent): "+err.Error())
-				return "In-app notification sent (webhook failed)", nil
-			}
-			return "Notification sent (in-app + webhook)", nil
+		title := "Orbit"
+		if job, err := r.store.GetJob(ctx, jobID); err == nil && job.WorkflowName != "" {
+			title = job.WorkflowName
 		}
-		return "Notification sent", nil
+		if err := r.Notify(ctx, notify.Message{Kind: model.NotifyMessage, Title: title, Body: step.Message, URL: "/automations#runs"}); err != nil {
+			r.log(ctx, jobID, stepIdx, "warn", "The webhook did not accept the message: "+err.Error())
+			return "Message sent, but not to the webhook", nil
+		}
+		return "Message sent", nil
 
 	case "wake_device":
 		dev, err := r.store.GetDevice(ctx, step.DeviceID)
@@ -664,29 +676,6 @@ func (r *Runner) runAgentAction(ctx context.Context, step model.WorkflowStep, us
 			}
 		}
 	}
-}
-
-func (r *Runner) postWebhook(ctx context.Context, payload map[string]any) error {
-	b, err := json.Marshal(payload)
-	if err != nil {
-		return err
-	}
-	reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, r.cfg.NotifyWebhookURL, bytes.NewReader(b))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 400 {
-		return fmt.Errorf("webhook returned HTTP %d", resp.StatusCode)
-	}
-	return nil
 }
 
 func (r *Runner) log(ctx context.Context, jobID string, stepIdx int, level, message string) {

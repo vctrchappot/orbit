@@ -12,6 +12,7 @@ import (
 	"github.com/vctr/compute-hub/services/core/internal/db"
 	"github.com/vctr/compute-hub/services/core/internal/hub"
 	"github.com/vctr/compute-hub/services/core/internal/model"
+	"github.com/vctr/compute-hub/services/core/internal/notify"
 	"github.com/vctr/compute-hub/services/core/internal/store"
 )
 
@@ -75,6 +76,11 @@ func TestRunnerExecuteAndCancel(t *testing.T) {
 	aud := audit.NewRecorder(st, logger, nil)
 	fw := &fakeWol{}
 	runner := NewRunner(config.Config{WolBroadcast: "255.255.255.255", WolPort: 9}, st, h, aud, fw, logger)
+	var messages []notify.Message
+	runner.Notify = func(_ context.Context, m notify.Message) error {
+		messages = append(messages, m)
+		return nil
+	}
 
 	dev, err := st.CreateDevice(context.Background(), store.CreateDeviceInput{
 		Name:       "MacBook Pro M4 Pro",
@@ -114,6 +120,9 @@ func TestRunnerExecuteAndCancel(t *testing.T) {
 	if final.Status != "succeeded" || fw.calls != 1 {
 		t.Fatalf("expected succeeded job with 1 wol call, got status=%s calls=%d err=%s", final.Status, fw.calls, final.ErrorMessage)
 	}
+	if len(messages) != 1 || messages[0].Title != "Wake & Notify" || messages[0].Body != "Wake packet sent" || messages[0].Kind != model.NotifyMessage {
+		t.Fatalf("messages: %+v", messages)
+	}
 	logs, _ := st.ListJobLogs(context.Background(), job.ID, 50)
 	if len(logs) < 3 {
 		t.Fatalf("expected >=3 job logs, got %d", len(logs))
@@ -142,5 +151,13 @@ func TestRunnerExecuteAndCancel(t *testing.T) {
 	}
 	if cancelled.Status != "cancelled" {
 		t.Fatalf("expected cancelled, got %s", cancelled.Status)
+	}
+
+	// 3. Only a failed run that nobody started by hand is worth a message.
+	runner.reportFailure(model.Job{WorkflowID: &wf.ID, WorkflowName: wf.Name, TriggeredBy: "manual"})
+	runner.reportFailure(model.Job{WorkflowName: "Made by Orbit", TriggeredBy: "schedule"})
+	runner.reportFailure(model.Job{WorkflowID: &wf.ID, WorkflowName: wf.Name, TriggeredBy: "schedule", ErrorMessage: "no answer"})
+	if len(messages) != 2 || messages[1].Title != "Wake & Notify failed" || messages[1].Body != "no answer" {
+		t.Fatalf("messages: %+v", messages)
 	}
 }

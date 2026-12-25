@@ -235,19 +235,7 @@ func (s *Server) deviceIssues(ctx context.Context, d model.Device, release strin
 	}
 	watches, _ := s.store.Watches(ctx, d.ID)
 	for _, w := range watches {
-		name := w.Service
-		if svc, ok := store.FindService(d, w.Service); ok {
-			for _, a := range svc.Apps {
-				if a.ID == w.Target {
-					name = a.Name
-				}
-			}
-			for _, c := range svc.Containers {
-				if c.ID == w.Target {
-					name = c.Name
-				}
-			}
-		}
+		name := serviceName(d, w.Service, w.Target)
 		if running, known := store.ServiceState(d, w.Service, w.Target); online && known && !running {
 			detail := "It is being restarted."
 			if w.Attempts >= restoreAttempts {

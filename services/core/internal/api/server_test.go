@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -67,6 +68,7 @@ func newTestServer(t *testing.T) (*httptest.Server, *http.Client, *fakeWolSender
 		Version:           "0.1.0-test",
 		ReleaseDir:        t.TempDir(),
 		CIDir:             t.TempDir(),
+		PushKeyPath:       filepath.Join(t.TempDir(), "push.key"),
 	}
 	testReleaseDir = cfg.ReleaseDir
 	srv := NewServer(cfg, st, h, aud, wolFake, auth.NewSetupTokenGate("setup-token-123"), logger)

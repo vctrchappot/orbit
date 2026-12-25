@@ -63,3 +63,21 @@ Limits, on purpose:
   reconnects then.
 - A daily run that was missed because the server was off is not made up for.
 - No automation can open a terminal or reach files.
+
+## Messages
+
+Orbit sends push messages to phones and browsers, also while it is closed. Turn them on per device under **Settings → Notifications**. An iPhone offers this only to an app on the home screen: open Orbit in Safari, tap Share, then *Add to Home Screen*, and turn messages on from there. Orbit must be opened over HTTPS.
+
+Without any setup, Orbit reports:
+
+| What | When |
+| --- | --- |
+| Disk | 90 percent full for five minutes |
+| Program set to *Keep running* | still stopped after three restarts |
+| CI | a job failed, one message per run |
+| Workflow | a run that Orbit started on its own failed |
+| Server | it was off for more than ten minutes (told once it is back), its daily backup is missing, or an update failed |
+
+A lasting problem is reported once, and disks, programs and backups once more when they are fine again. Messages during quiet hours wait and arrive as one summary. While the server is off it cannot send anything.
+
+Push messages travel through the service of the browser's maker (Apple, Google, Mozilla or Microsoft). It is free and needs no account. The content is encrypted for the receiving device, so that service sees when a message is sent but not what it says. The server signs with a key it makes on the first start (`push.key` beside the database, mode `0600`). If that file is lost, each device subscribes again when Orbit is next opened there.

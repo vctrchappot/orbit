@@ -244,6 +244,51 @@ paths:
       description: 'Browser session, admin.'
       responses:
         "204": { description: 'Removed' }
+  /notifications:
+    get:
+      summary: 'Settings for push messages, subscribed browsers and the latest messages'
+      description: 'Browser session, any role; settings and browsers are those of the signed-in user. public_key is empty when push is not available. Quiet hours use the clock of the server.'
+      responses:
+        "200": { description: '{public_key, preferences: {muted[], quiet_from, quiet_to}, subscriptions: [{id, label, created_at, delivered_at, last_error}], recent: [{id, kind, title, message, url, created_at}], kinds[], server_timezone}' }
+  /notifications/preferences:
+    put:
+      summary: 'Choose which kinds to mute, and quiet hours'
+      description: 'Browser session, any role. Messages in quiet hours are sent together afterwards.'
+      requestBody:
+        description: '{muted[], quiet_from, quiet_to}; both times empty turn quiet hours off'
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200": { description: '{preferences}' }
+        "400": { description: 'Only one time, or the same time twice' }
+  /notifications/subscriptions:
+    post:
+      summary: 'Send push messages to this browser'
+      description: 'Browser session, any role. Only addresses of the known push services (Apple, Google, Mozilla, Microsoft) are accepted.'
+      requestBody:
+        description: 'PushSubscription.toJSON() of the browser plus label'
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "201": { description: '{id}, the first 32 hex digits of the SHA-256 of the endpoint' }
+        "400": { description: 'Unknown push service or broken keys' }
+        "409": { description: 'Too many browsers' }
+  /notifications/subscriptions/{id}:
+    delete:
+      summary: 'Stop sending to a browser'
+      description: 'Browser session, own subscriptions only.'
+      responses:
+        "204": { description: 'Removed' }
+  /notifications/subscriptions/{id}/test:
+    post:
+      summary: 'Send a test message now'
+      description: 'Browser session, own subscriptions only. Ignores quiet hours.'
+      responses:
+        "204": { description: 'Accepted by the push service' }
+        "410": { description: 'The browser no longer accepts messages' }
+        "502": { description: 'The push service did not accept it' }
   /system/backup:
     post:
       summary: 'Download a copy of the database'

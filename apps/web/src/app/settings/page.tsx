@@ -7,6 +7,7 @@ import { useApp, type ThemePreference } from "@/components/app-provider";
 import { ApiTokens } from "@/components/api-tokens";
 import { Backup } from "@/components/backup";
 import { EnrollmentTokens } from "@/components/enrollment-tokens";
+import { NotificationSettingsPanel } from "@/components/notification-settings";
 import { UpdatesPanel } from "@/components/updates-panel";
 
 const ROLE_TEXT: Record<string, string> = {
@@ -15,10 +16,10 @@ const ROLE_TEXT: Record<string, string> = {
   viewer: "Viewer, can look but not change anything",
 };
 
-type Tab = "general" | "updates" | "access";
+type Tab = "general" | "notifications" | "updates" | "access";
 
 /** Older links used one address per kind of token. */
-const HASHES: Record<string, Tab> = { updates: "updates", access: "access", enrollment: "access", api: "access" };
+const HASHES: Record<string, Tab> = { notifications: "notifications", updates: "updates", access: "access", enrollment: "access", api: "access" };
 
 function General() {
   const { user, capabilities, themePreference, setThemePreference, logout } = useApp();
@@ -85,26 +86,20 @@ export default function SettingsPage() {
     setTab(next);
     window.history.replaceState(null, "", next === "general" ? window.location.pathname : `#${next}`);
   };
-  const active = isAdmin ? tab : "general";
+  const options: { value: Tab; label: string }[] = [
+    { value: "general", label: "General" },
+    { value: "notifications", label: "Notifications" },
+  ];
+  if (isAdmin) options.push({ value: "updates", label: "Updates and backup" }, { value: "access", label: "Access" });
+  const active = options.some((o) => o.value === tab) ? tab : "general";
 
   return (
     <div className="space-y-6">
       <SectionHeader title="Settings" />
-      {isAdmin && (
-        <Tabs
-          label="Settings"
-          idPrefix="settings"
-          value={active}
-          onChange={show}
-          options={[
-            { value: "general", label: "General" },
-            { value: "updates", label: "Updates and backup" },
-            { value: "access", label: "Access" },
-          ]}
-        />
-      )}
-      <div id="settings-panel" {...(isAdmin && { role: "tabpanel", "aria-labelledby": `settings-tab-${active}` })} className="space-y-10 pt-2">
+      <Tabs label="Settings" idPrefix="settings" value={active} onChange={show} options={options} />
+      <div id="settings-panel" role="tabpanel" aria-labelledby={`settings-tab-${active}`} className="space-y-10 pt-2">
         {active === "general" && <General />}
+        {active === "notifications" && <NotificationSettingsPanel />}
         {active === "updates" && (
           <>
             <UpdatesPanel />

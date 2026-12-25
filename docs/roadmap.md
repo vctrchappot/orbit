@@ -81,6 +81,13 @@
 - [x] Up to 20 private repositories share the devices and one token
 - [ ] Verified with a second real repository
 
+## Next — Messages and phone
+- [x] Push messages (Web Push, also while Orbit is closed) with alerts for disks, programs, CI, workflows, backups and server outages
+- [x] Quiet hours, kinds of messages per person, one message per problem and one when it is over
+- [x] Key bar and one-finger scrolling in the terminal on touch devices
+- [ ] Verified on a real iPhone
+- [ ] Another device notices that the server itself is down
+
 ## Open
 - [ ] Terminal, wake and sleep verified on real Windows and Linux hardware
 - [ ] Code-signed Windows binaries

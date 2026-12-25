@@ -22,6 +22,7 @@ import (
 	"github.com/vctr/compute-hub/services/core/internal/extensions"
 	"github.com/vctr/compute-hub/services/core/internal/hub"
 	"github.com/vctr/compute-hub/services/core/internal/model"
+	"github.com/vctr/compute-hub/services/core/internal/notify"
 	"github.com/vctr/compute-hub/services/core/internal/releases"
 	"github.com/vctr/compute-hub/services/core/internal/sessions"
 	"github.com/vctr/compute-hub/services/core/internal/store"
@@ -41,6 +42,7 @@ type Server struct {
 	sessions   *sessions.Broker
 	workflows  *workflows.Runner
 	ci         *ci.Manager
+	notify     *notify.Service
 	ticketMu   sync.Mutex
 	sshTickets map[string]pendingSSHTicket
 	logger     *slog.Logger
@@ -92,6 +94,8 @@ func NewServer(cfg config.Config, st *store.Store, h *hub.Hub, aud *audit.Record
 		}
 		return n
 	}
+	s.notify = s.newNotify()
+	s.workflows.Notify = s.notify.Send
 	s.ci = s.newCI()
 	s.routes()
 	return s
@@ -102,6 +106,7 @@ func (s *Server) StartBackground(ctx context.Context) {
 	go s.workflows.RunScheduler(ctx)
 	go s.ci.Run(ctx)
 	go s.runDeployments(ctx)
+	go s.runAlerts(ctx)
 }
 
 func (s *Server) Handler() http.Handler {
@@ -114,6 +119,7 @@ func (s *Server) routes() {
 	s.registerCIRoutes()
 	s.registerFleetRoutes()
 	s.registerTimelineRoutes()
+	s.registerNotificationRoutes()
 
 	// Health
 	s.mux.HandleFunc("GET /healthz", s.handleHealthz)

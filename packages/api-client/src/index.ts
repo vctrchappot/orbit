@@ -166,6 +166,45 @@ export interface ProcessInfo {
   cpu_percent?: number;
 }
 
+export type NotificationKind = "message" | "device" | "service" | "workflow" | "ci" | "server";
+
+/** One message Orbit sent. */
+export interface OrbitNotification {
+  id: number;
+  kind: NotificationKind;
+  title: string;
+  message: string;
+  /** Path within Orbit. */
+  url: string;
+  created_at: string;
+}
+
+export interface NotificationPreferences {
+  muted: NotificationKind[];
+  /** HH:MM on the clock of the server; both empty for no quiet hours. */
+  quiet_from: string;
+  quiet_to: string;
+}
+
+/** A browser that receives push messages. */
+export interface PushDevice {
+  id: string;
+  label: string;
+  created_at: string;
+  delivered_at?: string;
+  last_error?: string;
+}
+
+export interface NotificationSettings {
+  /** Empty when the server cannot send push messages. */
+  public_key: string;
+  preferences: NotificationPreferences;
+  subscriptions: PushDevice[];
+  recent: OrbitNotification[];
+  kinds: NotificationKind[];
+  server_timezone: string;
+}
+
 export interface Issue {
   severity: "error" | "warning" | "info";
   device_id?: string;
@@ -945,6 +984,33 @@ export class ComputeHubClient {
 
   getDiagnostics() {
     return this.request<{ issues: Issue[] }>("/api/v1/diagnostics");
+  }
+
+  // Notifications (browser session only)
+  getNotifications() {
+    return this.request<NotificationSettings>("/api/v1/notifications");
+  }
+
+  setNotificationPreferences(preferences: NotificationPreferences) {
+    return this.request<{ preferences: NotificationPreferences }>("/api/v1/notifications/preferences", {
+      method: "PUT",
+      body: JSON.stringify(preferences),
+    });
+  }
+
+  subscribePush(subscription: PushSubscriptionJSON, label: string) {
+    return this.request<{ id: string }>("/api/v1/notifications/subscriptions", {
+      method: "POST",
+      body: JSON.stringify({ ...subscription, label }),
+    });
+  }
+
+  unsubscribePush(id: string) {
+    return this.request<void>(`/api/v1/notifications/subscriptions/${encodeURIComponent(id)}`, { method: "DELETE" });
+  }
+
+  testPush(id: string) {
+    return this.request<void>(`/api/v1/notifications/subscriptions/${encodeURIComponent(id)}/test`, { method: "POST" });
   }
 
   // Fleet updates (admin, browser session only)

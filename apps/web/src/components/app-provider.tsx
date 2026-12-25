@@ -11,11 +11,13 @@ import {
   type Device,
   type DeviceAction,
   type LiveEvent,
+  type OrbitNotification,
   type User,
   type WakeRequest,
 } from "@compute-hub/api-client";
 import { cn } from "@compute-hub/ui";
 import { api } from "@/lib/api";
+import { disablePush, refreshPush } from "@/lib/push";
 
 type Theme = "light" | "dark";
 export type ThemePreference = Theme | "system";
@@ -197,6 +199,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [refreshAuth]);
 
   const logout = useCallback(async () => {
+    // Whoever signs out here should not go on receiving messages here.
+    await disablePush().catch(() => undefined);
     try {
       await api.logout();
     } finally {
@@ -230,6 +234,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     },
     [toast]
   );
+
+  useEffect(() => {
+    if (user) void refreshPush().catch(() => undefined);
+  }, [user]);
 
   // Live WebSocket subscription with exponential backoff + fallback polling.
   useEffect(() => {
@@ -280,21 +288,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           } else if (ev.type === "action.updated") {
             setRecentActions((prev) => upsert(prev, ev.payload as DeviceAction, 30));
           } else if (ev.type === "notification.created") {
-            const n = ev.payload as { title?: string; message?: string };
-            if (n.message) {
-              toast(n.message, "info");
-              if (
-                typeof window !== "undefined" &&
-                "Notification" in window &&
-                Notification.permission === "granted"
-              ) {
-                try {
-                  new Notification(n.title || "Orbit", { body: n.message, icon: "/icon.svg" });
-                } catch {
-                  // ignore browser notification restrictions
-                }
-              }
-            }
+            const n = ev.payload as OrbitNotification;
+            toast([n.title, n.message].filter(Boolean).join(": "), "info");
           }
         } catch {
           // ignore malformed frames
