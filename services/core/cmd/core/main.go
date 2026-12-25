@@ -14,6 +14,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	_ "time/tzdata" // days and months follow the time zone of the browser
 
 	"github.com/vctr/compute-hub/services/core/internal/api"
 	"github.com/vctr/compute-hub/services/core/internal/audit"
@@ -275,6 +276,9 @@ func runServer() error {
 			logger.Warn("metric retention prune failed", "error", err)
 		} else if n > 0 {
 			logger.Info("pruned old metric samples", "rows", n, "retention", cfg.MetricsRetention.String())
+		}
+		if _, err := st.PruneEnergy(ctx, cutoff); err != nil {
+			logger.Warn("energy retention prune failed", "error", err)
 		}
 	}
 	pruneMetrics()

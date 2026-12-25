@@ -588,6 +588,7 @@ func (s *Store) RecordHeartbeat(ctx context.Context, deviceID string, hb model.H
 		MACAddresses:     hb.MACAddresses,
 		Interfaces:       SanitizeInterfaces(hb.Interfaces),
 		GPUs:             SanitizeGPUs(hb.GPUs),
+		Power:            hb.Draw,
 		UserIdleSeconds:  hb.UserIdleSeconds,
 	}
 	if len(metrics.GPUs) == 0 {

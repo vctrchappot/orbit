@@ -629,6 +629,67 @@ paths:
       summary: WebSocket stream of live control-plane events for authenticated dashboard users
       responses:
         "101": { description: Switching Protocols }
+  /energy:
+    get:
+      tags: [Energy]
+      summary: Energy and cost of all devices per hour, day, week or month
+      description: >
+        Sums cover whole devices only. Values come from a meter at the socket (`wall`), a sensor
+        in the device (`system`) or the owner's estimate (`estimate`, also given separately).
+        Devices that only report processor and graphics (`parts`) are listed with `parts_wh` and
+        are not part of the sum. Time without samples is missing, never filled in.
+      parameters:
+        - { name: per, in: query, schema: { type: string, enum: [hour, day, week, month], default: day }, description: "Last 24 hours, 30 days, 12 weeks or 12 months" }
+        - { name: tz, in: query, schema: { type: string, example: Europe/Zurich }, description: Time zone that decides where days begin }
+      responses:
+        "200": { description: "`report`, `devices[]` and the draw `now`" }
+        "400": { description: Unknown period or time zone }
+  /energy/tariffs:
+    put:
+      tags: [Energy]
+      summary: Replace the electricity prices (admin)
+      description: "`tariffs[]` with `from` (YYYY-MM-DD) and `chf_per_kwh` (0 to 10). A price applies from its day on; the first one also before."
+      responses:
+        "200": { description: Saved }
+        "400": { description: Invalid price or date }
+  /devices/{id}/energy:
+    get:
+      tags: [Energy]
+      summary: Energy, cost, draw and states of one device
+      description: >
+        `report` as in `/energy` plus `kinds` and `states` (idle, load, job, off, unknown) with
+        energy, time, average, lowest and highest draw. `basis` says whether the states are for
+        the whole device (`total`) or its parts. Admins in a browser also get `settings`.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: per, in: query, schema: { type: string, enum: [hour, day, week, month], default: day } }
+        - { name: tz, in: query, schema: { type: string } }
+      responses:
+        "200": { description: Report }
+        "404": { description: Device not found }
+    put:
+      tags: [Energy]
+      summary: Set the estimate and the meter of a device (admin)
+      description: >
+        `idle_watts` and `max_watts` together, or neither. `meter` is null or `kind`
+        (shelly, tasmota, mystrom, homeassistant), `address` in the own network or tailnet, `entity`
+        (channel, or the Home Assistant sensor) and `token` (Home Assistant). Without a token
+        the stored one is kept if kind and address stay the same. It is never returned.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Saved settings }
+        "400": { description: Invalid values }
+        "409": { description: Another device already uses this meter }
+  /devices/{id}/energy/test:
+    post:
+      tags: [Energy]
+      summary: Read a meter once without saving it (admin)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: "`watts`" }
+        "502": { description: The meter gave no value }
   /audit-logs:
     get:
       tags: [Audit]

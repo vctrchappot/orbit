@@ -68,6 +68,7 @@ func newTestServer(t *testing.T) (*httptest.Server, *http.Client, *fakeWolSender
 		Version:           "0.1.0-test",
 		ReleaseDir:        t.TempDir(),
 		CIDir:             t.TempDir(),
+		EnergyDir:         t.TempDir(),
 		PushKeyPath:       filepath.Join(t.TempDir(), "push.key"),
 		HelperKeyPath:     filepath.Join(t.TempDir(), "helper.key"),
 	}

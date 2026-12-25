@@ -56,7 +56,7 @@ func requiredScopeForAPIToken(method, path string) (scope string, allowed bool) 
 		switch {
 		case path == "/api/v1/capabilities" || path == "/api/v1/auth/me" || path == "/api/v1/diagnostics":
 			return "read:devices", true
-		case path == "/api/v1/devices" || strings.HasPrefix(path, "/api/v1/devices/"):
+		case path == "/api/v1/devices" || path == "/api/v1/energy" || strings.HasPrefix(path, "/api/v1/devices/"):
 			if strings.Contains(path, "/files") || strings.Contains(path, "/security") {
 				return "", false
 			}

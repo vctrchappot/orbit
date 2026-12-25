@@ -19,6 +19,7 @@ import (
 	"github.com/vctr/compute-hub/services/core/internal/auth"
 	"github.com/vctr/compute-hub/services/core/internal/ci"
 	"github.com/vctr/compute-hub/services/core/internal/config"
+	"github.com/vctr/compute-hub/services/core/internal/energy"
 	"github.com/vctr/compute-hub/services/core/internal/extensions"
 	"github.com/vctr/compute-hub/services/core/internal/hub"
 	"github.com/vctr/compute-hub/services/core/internal/model"
@@ -47,6 +48,7 @@ type Server struct {
 	liveMu     sync.Mutex
 	live       map[*liveUse]bool // guarded by liveMu
 	security   *securityState
+	energy     *energy.Tracker
 	sshTickets map[string]pendingSSHTicket
 	logger     *slog.Logger
 	mux        *http.ServeMux
@@ -103,6 +105,10 @@ func NewServer(cfg config.Config, st *store.Store, h *hub.Hub, aud *audit.Record
 	s.notify = s.newNotify()
 	s.workflows.Notify = s.notify.Send
 	s.ci = s.newCI()
+	s.energy = energy.New(st, cfg.EnergyDir, cfg.HeartbeatTimeout, logger)
+	if err := s.energy.Load(context.Background()); err != nil {
+		logger.Error("energy settings could not be loaded", "error", err)
+	}
 	s.routes()
 	return s
 }
@@ -114,6 +120,7 @@ func (s *Server) StartBackground(ctx context.Context) {
 	go s.runDeployments(ctx)
 	go s.runAlerts(ctx)
 	go s.runSecurity(ctx)
+	go s.energy.Run(ctx)
 }
 
 func (s *Server) Handler() http.Handler {
@@ -129,6 +136,7 @@ func (s *Server) routes() {
 	s.registerNotificationRoutes()
 	s.registerAccessRoutes()
 	s.registerSecurityRoutes()
+	s.registerEnergyRoutes()
 
 	// Health
 	s.mux.HandleFunc("GET /healthz", s.handleHealthz)
@@ -824,6 +832,7 @@ func (s *Server) handleDeleteDevice(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to delete device")
 		return
 	}
+	s.energy.Forget(id)
 	s.hub.Broadcast("device.deleted", map[string]string{"id": id})
 	s.audit.Record(r.Context(), audit.Entry{
 		ActorUserID:  &u.ID,
@@ -1439,6 +1448,7 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 				s.logger.Warn("invalid heartbeat payload", "device_id", dev.ID, "error", err)
 				continue
 			}
+			hb.Draw = s.energy.Heartbeat(r.Context(), dev.ID, hb)
 			updated, err := s.store.RecordHeartbeat(r.Context(), dev.ID, hb)
 			if err != nil {
 				s.logger.Error("failed to record heartbeat", "device_id", dev.ID, "error", err)

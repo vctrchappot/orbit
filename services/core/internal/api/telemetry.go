@@ -84,6 +84,9 @@ func (s *Server) handleDeviceMetricHistory(w http.ResponseWriter, r *http.Reques
 	}
 	now := time.Now().UTC()
 	points, err := s.store.MetricHistory(r.Context(), id, now.Add(-spec.Span), spec.Bucket)
+	if err == nil {
+		points, err = s.store.AddPowerHistory(r.Context(), id, now.Add(-spec.Span), spec.Bucket, points)
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to load metric history")
 		return

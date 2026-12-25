@@ -102,6 +102,7 @@ type GPU struct {
 	MemoryShared       bool     `json:"memory_shared,omitempty"`
 	TemperatureC       *float64 `json:"temperature_c,omitempty"`
 	PowerWatts         *float64 `json:"power_watts,omitempty"`
+	PowerIncludesCPU   bool     `json:"power_includes_cpu,omitempty"`
 	CoreCount          *int     `json:"core_count,omitempty"`
 	Source             string   `json:"source"`
 }
@@ -172,6 +173,7 @@ type DeviceMetrics struct {
 	MACAddresses     []string       `json:"mac_addresses,omitempty"`
 	Interfaces       []NetInterface `json:"interfaces,omitempty"`
 	GPUs             []GPU          `json:"gpus,omitempty"`
+	Power            *DevicePower   `json:"power,omitempty"`
 	UserIdleSeconds  *int64         `json:"user_idle_seconds,omitempty"`
 }
 
@@ -250,6 +252,11 @@ type MetricBucket struct {
 	DiskUsed          *int64    `json:"disk_used,omitempty"`
 	DiskTotal         *int64    `json:"disk_total,omitempty"`
 	BatteryAvg        *float64  `json:"battery_avg,omitempty"`
+	// PowerKind says what the watts stand for, see the kinds in energy.go.
+	PowerAvg  *float64 `json:"power_avg,omitempty"`
+	PowerMin  *float64 `json:"power_min,omitempty"`
+	PowerMax  *float64 `json:"power_max,omitempty"`
+	PowerKind string   `json:"power_kind,omitempty"`
 }
 
 type EnrollmentToken struct {
@@ -351,6 +358,10 @@ type HeartbeatPayload struct {
 	UserIdleSeconds  *int64             `json:"user_idle_seconds,omitempty"`
 	Capabilities     DeviceCapabilities `json:"capabilities"`
 	GPUs             []GPU              `json:"gpus,omitempty"`
+	// Power is nil for agents before v0.13.
+	Power *PowerReading `json:"power,omitempty"`
+	// Draw is what the server made of all sources; agents cannot send it.
+	Draw *DevicePower `json:"-"`
 	// Services is nil when the agent predates v0.3 (state is then left untouched).
 	Services []Service `json:"services,omitempty"`
 }

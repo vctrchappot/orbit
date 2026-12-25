@@ -38,6 +38,8 @@ var routePermissions = map[string]string{
 	"DELETE /api/v1/devices/{id}":                   model.PermManage,
 	"PUT /api/v1/devices/{id}/labels":               model.PermManage,
 	"POST /api/v1/devices/{id}/revoke-agent":        model.PermManage,
+	"PUT /api/v1/devices/{id}/energy":               model.PermManage,
+	"POST /api/v1/devices/{id}/energy/test":         model.PermManage,
 	"GET /api/v1/devices/{id}/agent-logs":           model.PermManage,
 	"PUT /api/v1/ci/nodes/{id}":                     model.PermManage,
 	"DELETE /api/v1/system/updates/agents/{id}":     model.PermManage,
