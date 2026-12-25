@@ -8,7 +8,7 @@ import { api } from "@/lib/api";
 import { platformFor, screenSharingHelp } from "@/lib/agent-commands";
 import { Modal } from "./modal";
 import { RemoteScreen } from "./remote-screen";
-import { SecretInput } from "./secret-fields";
+import { PasswordInput } from "./secret-fields";
 
 const RemoteTerminal = dynamic(() => import("./remote-terminal").then((m) => m.RemoteTerminal), { ssr: false });
 
@@ -52,7 +52,7 @@ export function useRemoteConnect(device: Device | undefined) {
         description={`Enter your Orbit password to open ${asking === "vnc" ? "the screen" : "a shell"} on ${device.name}.`}
       >
         <form onSubmit={confirm} className="space-y-3">
-          <SecretInput aria-label="Password" autoFocus value={password} onChange={(e) => setPassword(e.target.value)} />
+          <PasswordInput aria-label="Password" data-autofocus value={password} onChange={(e) => setPassword(e.target.value)} />
           <FormError>{error}</FormError>
           <div className="flex justify-end gap-2">
             <Button variant="secondary" onClick={cancel}>

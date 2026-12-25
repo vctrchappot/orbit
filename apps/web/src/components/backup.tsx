@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Button, Field, FormError, Section } from "@compute-hub/ui";
 import { api } from "@/lib/api";
 import { useApp } from "./app-provider";
-import { SecretInput } from "./secret-fields";
+import { PasswordInput } from "./secret-fields";
 
 export function Backup() {
   const { user, toast } = useApp();
@@ -45,8 +45,8 @@ export function Backup() {
       }
     >
       <form onSubmit={download} className="flex flex-col gap-2 py-4 sm:flex-row sm:items-end">
-        <Field label="Your password" htmlFor="backup-confirm" className="sm:w-64">
-          <SecretInput id="backup-confirm" required value={password} onChange={(e) => setPassword(e.target.value)} />
+        <Field label="Your password" htmlFor="backup-password" className="sm:w-64">
+          <PasswordInput id="backup-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
         </Field>
         <Button type="submit" variant="secondary" loading={busy}>
           Download backup
