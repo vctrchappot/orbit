@@ -52,6 +52,8 @@ var routePermissions = map[string]string{
 	"POST /api/v1/devices/{id}/workloads/setup":           model.PermManage,
 	"POST /api/v1/devices/{id}/workloads/revoke":          model.PermManage,
 	"POST /api/v1/devices/{id}/workloads":                 model.PermManage,
+	"POST /api/v1/devices/{id}/workloads/image":           model.PermManage,
+	"POST /api/v1/devices/{id}/workloads/own":             model.PermManage,
 	"DELETE /api/v1/devices/{id}/workloads/{workload}":    model.PermManage,
 	"PUT /api/v1/devices/{id}/workloads/{workload}/state": model.PermServices,
 	"GET /api/v1/devices/{id}/workloads/{workload}/logs":  model.PermServices,

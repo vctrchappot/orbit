@@ -21,12 +21,7 @@ type Template struct {
 	License     *License    `json:"license,omitempty"`
 	Options     []Option    `json:"options"`
 	Containers  []Container `json:"containers"`
-	Access      []struct {
-		Name          string `json:"name"`
-		Container     string `json:"container"`
-		ContainerPort int    `json:"container_port"`
-		Port          int    `json:"port"`
-	} `json:"access"`
+	Access      []Way       `json:"access"`
 }
 
 // License has to be accepted by the person who installs the template.
@@ -121,7 +116,22 @@ func (t Template) Build(answers map[string]string, usedHosts, usedPorts map[int]
 			first.Env[o.Env] = v
 		}
 	}
-	// Free loopback ports first, then the ways in that lead to them.
+	access, err := Connect(containers, t.Access, usedHosts, usedPorts)
+	return containers, access, err
+}
+
+// Way leads people to a port of a container.
+type Way struct {
+	Name          string `json:"name"`
+	Container     string `json:"container"`
+	ContainerPort int    `json:"container_port"`
+	// Port is what people use. When it is taken, the next free one is.
+	Port int `json:"port"`
+}
+
+// Connect gives every container port a free loopback port and finds the ways in
+// that lead to them.
+func Connect(containers []Container, ways []Way, usedHosts, usedPorts map[int]bool) ([]Access, error) {
 	next := PortMin
 	for i := range containers {
 		for j := range containers[i].Ports {
@@ -129,7 +139,7 @@ func (t Template) Build(answers map[string]string, usedHosts, usedPorts map[int]
 				next++
 			}
 			if next > PortMax {
-				return nil, nil, errors.New("this device has no free port left for workloads")
+				return nil, errors.New("this device has no free port left for workloads")
 			}
 			containers[i].Ports[j].Host = next
 			next++
@@ -140,10 +150,16 @@ func (t Template) Build(answers map[string]string, usedHosts, usedPorts map[int]
 	if taken == nil {
 		taken = map[int]bool{}
 	}
-	for _, a := range t.Access {
+	for _, a := range ways {
 		way := Access{Name: a.Name, Port: a.Port}
+		if strings.TrimSpace(a.Name) == "" || !plain(a.Name, 60) || !between(a.Port, 1024, 65535) {
+			return nil, fmt.Errorf("the way in %q needs a name and a port from 1024 to 65535", a.Name)
+		}
 		for taken[way.Port] {
 			way.Port++
+		}
+		if way.Port > 65535 {
+			return nil, errors.New("this device has no free port left for " + a.Name)
 		}
 		taken[way.Port] = true
 		for _, c := range containers {
@@ -153,9 +169,12 @@ func (t Template) Build(answers map[string]string, usedHosts, usedPorts map[int]
 				}
 			}
 		}
+		if way.Host == 0 {
+			return nil, fmt.Errorf("the way in %q leads to no port of a container", a.Name)
+		}
 		access = append(access, way)
 	}
-	return containers, access, nil
+	return access, nil
 }
 
 func (o Option) answer(v string) (string, error) {

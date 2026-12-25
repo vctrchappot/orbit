@@ -58,6 +58,8 @@ func (s *Server) registerWorkloadRoutes() {
 	handle("POST /api/v1/devices/{id}/workloads/setup", model.RoleAdmin, s.handleWorkloadSetup)
 	handle("POST /api/v1/devices/{id}/workloads/revoke", model.RoleAdmin, s.handleWorkloadRevoke)
 	handle("POST /api/v1/devices/{id}/workloads", model.RoleAdmin, s.handleInstallWorkload)
+	handle("POST /api/v1/devices/{id}/workloads/image", model.RoleAdmin, s.handleWorkloadImage)
+	handle("POST /api/v1/devices/{id}/workloads/own", model.RoleAdmin, s.handleInstallOwn)
 	handle("PUT /api/v1/devices/{id}/workloads/{workload}/state", model.RoleOperator, s.handleWorkloadWanted)
 	handle("GET /api/v1/devices/{id}/workloads/{workload}/logs", model.RoleOperator, s.handleWorkloadLogs)
 	handle("DELETE /api/v1/devices/{id}/workloads/{workload}", model.RoleAdmin, s.handleRemoveWorkload)
@@ -100,6 +102,7 @@ type workloadAccountView struct {
 	Runtime      string `json:"runtime,omitempty"`
 	MemoryMB     int    `json:"memory_mb,omitempty"`
 	CPUs         int    `json:"cpus,omitempty"`
+	OwnImages    bool   `json:"own_images"`
 	Problem      string `json:"problem,omitempty"`
 }
 
@@ -110,6 +113,7 @@ func (s *Server) workloadAccount(ctx context.Context, dev model.Device) (workloa
 	defer s.workloads.mu.Unlock()
 	if rep, ok := s.workloads.reports[dev.ID]; ok && s.hub.IsAgentConnected(hub.WorkloadSlot(dev.ID)) {
 		v.Online = true
+		v.OwnImages = rep.OwnImages
 		v.AgentVersion, v.Runtime, v.MemoryMB, v.CPUs, v.Problem = rep.AgentVersion, rep.Runtime, rep.MemoryMB, rep.CPUs, rep.Problem
 	}
 	return v, err
@@ -348,26 +352,54 @@ func (s *Server) handleInstallWorkload(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "license_required", "You have to accept the "+tpl.License.Name+" first: "+tpl.License.URL)
 		return
 	}
-	account, err := s.workloadAccount(r.Context(), dev)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to load the workload account")
-		return
+	details := map[string]any{"template": tpl.ID}
+	if tpl.License != nil {
+		details["accepted_license"] = tpl.License.Name
 	}
+	if strings.TrimSpace(req.Name) == "" {
+		req.Name = tpl.Name
+	}
+	s.install(w, r, dev, installation{name: req.Name, template: tpl.ID, details: details,
+		build: func(hosts, ports map[int]bool) ([]workloads.Container, []workloads.Access, error) {
+			return tpl.Build(req.Options, hosts, ports)
+		}})
+}
+
+// readyAccount answers for the caller when nothing can be installed.
+func (s *Server) readyAccount(w http.ResponseWriter, r *http.Request, dev model.Device, own bool) (workloadAccountView, bool) {
+	account, err := s.workloadAccount(r.Context(), dev)
 	switch {
+	case err != nil:
+		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to load the workload account")
 	case !account.SetUp:
 		writeError(w, http.StatusConflict, "not_set_up", "This device is not set up for workloads yet")
-		return
 	case !account.Allowed:
 		writeError(w, http.StatusConflict, "not_allowed", "Workloads are turned off on this device. Allow them there with: compute-hub-agent configure --allow-workloads, then restart the agent")
-		return
 	case !account.Online:
 		writeError(w, http.StatusConflict, "device_offline", "The workload agent of this device is offline")
-		return
 	case account.Problem != "":
 		writeError(w, http.StatusConflict, "not_ready", account.Problem)
+	case own && !account.OwnImages:
+		writeError(w, http.StatusConflict, "own_images_off", "This device only runs the applications that come with Orbit. Allow others there with: compute-hub-agent workloads setup --allow-own-images")
+	default:
+		return account, true
+	}
+	return account, false
+}
+
+// installation is a new workload, from a template or put together by a person.
+type installation struct {
+	name, template string
+	secrets        map[string]string
+	details        map[string]any // for the audit log
+	build          func(usedHosts, usedPorts map[int]bool) ([]workloads.Container, []workloads.Access, error)
+}
+
+func (s *Server) install(w http.ResponseWriter, r *http.Request, dev model.Device, in installation) {
+	account, ok := s.readyAccount(w, r, dev, in.template == "")
+	if !ok {
 		return
 	}
-
 	s.workloads.change.Lock()
 	defer s.workloads.change.Unlock()
 	list, err := s.store.ListWorkloads(r.Context(), dev.ID)
@@ -386,17 +418,14 @@ func (s *Server) handleInstallWorkload(w http.ResponseWriter, r *http.Request) {
 			ports[a.Port] = true
 		}
 	}
-	containers, access, err := tpl.Build(req.Options, hosts, ports)
+	containers, access, err := in.build(hosts, ports)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_options", err.Error())
 		return
 	}
 	row := store.WorkloadRow{
-		Workload: workloads.Workload{ID: auth.GenerateID("wl"), Name: strings.TrimSpace(req.Name), Revision: 1, Wanted: workloads.Running, Containers: containers},
-		DeviceID: dev.ID, Template: tpl.ID, Access: access, CreatedBy: userFromCtx(r).Email, CreatedAt: time.Now().UTC(),
-	}
-	if row.Name == "" {
-		row.Name = tpl.Name
+		Workload: workloads.Workload{ID: auth.GenerateID("wl"), Name: strings.TrimSpace(in.name), Revision: 1, Wanted: workloads.Running, Containers: containers},
+		DeviceID: dev.ID, Template: in.template, Access: access, CreatedBy: userFromCtx(r).Email, CreatedAt: time.Now().UTC(),
 	}
 	if err := row.Validate(); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_workload", err.Error())
@@ -406,15 +435,24 @@ func (s *Server) handleInstallWorkload(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "no_room", msg)
 		return
 	}
+	// The values go straight to the device. Orbit keeps no copy of them.
+	if len(in.secrets) > 0 {
+		var res struct {
+			Error string `json:"error"`
+		}
+		raw, err := s.hub.Request(r.Context(), hub.WorkloadSlot(dev.ID), auth.GenerateID("inf"), "workload_secrets",
+			map[string]any{"id": row.ID, "secrets": in.secrets}, 30*time.Second)
+		if err != nil || json.Unmarshal(raw, &res) != nil || res.Error != "" {
+			writeError(w, http.StatusBadGateway, "secrets_failed", "The device could not store the secrets. Nothing was installed. "+res.Error)
+			return
+		}
+	}
 	if err := s.store.CreateWorkload(r.Context(), row); err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to save the workload")
 		return
 	}
-	details := map[string]any{"name": row.Name, "template": tpl.ID, "memory_mb": row.MemoryMB()}
-	if tpl.License != nil {
-		details["accepted_license"] = tpl.License.Name
-	}
-	s.auditSecurity(r, dev.ID, "workload.installed", "workload", row.ID, details)
+	in.details["name"], in.details["memory_mb"] = row.Name, row.MemoryMB()
+	s.auditSecurity(r, dev.ID, "workload.installed", "workload", row.ID, in.details)
 	s.pushWorkloads(r.Context(), dev.ID)
 	writeJSON(w, http.StatusAccepted, map[string]any{"workload": s.viewWorkload(row)})
 }

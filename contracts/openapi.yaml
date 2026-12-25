@@ -630,6 +630,70 @@ paths:
         "202": { description: Saved and sent to the device }
         "400": { description: Unknown template, invalid answer or license not accepted }
         "409": { description: "Not set up, turned off, offline, or not enough memory left" }
+  /devices/{id}/workloads/image:
+    post:
+      tags: [Workloads]
+      summary: Look up an image by its name (admin, browser session)
+      description: >-
+        The device asks the registry, from inside the workload account's limits, and downloads nothing. Needs the
+        owner's permission on the device (own_images).
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [image], properties: { image: { type: string, example: "grafana/grafana:12" } } }
+      responses:
+        "200":
+          description: The image with the digest that its version has right now
+          content:
+            application/json:
+              schema: { type: object, properties: { image: { $ref: "#/components/schemas/WorkloadImage" } } }
+        "400": { description: "Unknown, private, or not made for this device" }
+        "409": { description: "Not set up, turned off, offline, or images of one's own are not allowed" }
+        "504": { description: The device did not answer }
+  /devices/{id}/workloads/own:
+    post:
+      tags: [Workloads]
+      summary: Install an application from images of one's own choice (admin, browser session, password)
+      description: >-
+        Containers start in the order of the list and reach each other by name. Secrets go straight to the device;
+        Orbit does not keep them and cannot show them again.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password, name, containers]
+              properties:
+                password: { type: string, format: password, description: Password of the signed-in administrator }
+                name: { type: string, maxLength: 60 }
+                containers: { type: array, minItems: 1, items: { $ref: "#/components/schemas/WorkloadContainer" } }
+                access:
+                  type: array
+                  description: Ways in over the tailnet (TCP)
+                  items:
+                    type: object
+                    required: [name, container, container_port, port]
+                    properties:
+                      name: { type: string }
+                      container: { type: string }
+                      container_port: { type: integer }
+                      port: { type: integer, minimum: 1024, description: "The next free one is used when it is taken" }
+                secrets:
+                  type: object
+                  description: A value for every secret that the containers name; Orbit makes one up for an empty value
+                  additionalProperties: { type: string }
+      responses:
+        "202": { description: Saved and sent to the device }
+        "400": { description: The specification or a secret is not valid }
+        "403": { description: Wrong password }
+        "409": { description: "Not set up, turned off, offline, not allowed by the owner, or not enough memory left" }
+        "502": { description: The device could not store the secrets; nothing was installed }
   /devices/{id}/workloads/setup:
     post:
       tags: [Workloads]
@@ -1346,7 +1410,48 @@ components:
         runtime: { type: string, example: podman 5.7.0 }
         memory_mb: { type: integer, description: Most memory that all workloads together may use }
         cpus: { type: integer }
+        own_images: { type: boolean, description: "The owner allows images that do not come with Orbit (--allow-own-images)" }
         problem: { type: string, description: Why nothing can run }
+    WorkloadImage:
+      type: object
+      properties:
+        image: { type: string, description: Full name with digest }
+        user: { type: string }
+        root: { type: boolean, description: The image runs as root by itself and needs another user }
+        ports: { type: array, items: { type: integer } }
+        volumes: { type: array, items: { type: string }, description: Folders that the image wants to keep }
+        health: { type: array, items: { type: string } }
+        download_mb: { type: integer }
+    WorkloadContainer:
+      type: object
+      required: [name, image]
+      properties:
+        name: { type: string, pattern: "^[a-z0-9]{1,20}$", description: Other containers reach it under this name }
+        image: { type: string, description: Full name with digest }
+        args: { type: array, items: { type: string } }
+        env: { type: object, additionalProperties: { type: string } }
+        secrets:
+          type: array
+          items: { type: object, properties: { env: { type: string }, name: { type: string } } }
+        user: { type: integer, minimum: 0, maximum: 65535, description: "0: the image's own user, which must not be root" }
+        writable: { type: boolean, description: The program may change its own files; they are lost when it ends }
+        memory_mb: { type: integer, default: 512 }
+        cpus: { type: number, default: 2 }
+        pids: { type: integer, default: 512 }
+        stop_seconds: { type: integer, default: 30 }
+        health:
+          type: object
+          description: Without a command, it counts as running as soon as the program runs
+          properties:
+            command: { type: array, items: { type: string } }
+            interval_seconds: { type: integer, default: 30 }
+            start_seconds: { type: integer, default: 300 }
+        volumes:
+          type: array
+          items: { type: object, properties: { name: { type: string }, path: { type: string } } }
+        ports:
+          type: array
+          items: { type: object, properties: { container: { type: integer } } }
     Workload:
       type: object
       properties:

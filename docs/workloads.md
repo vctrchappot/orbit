@@ -17,10 +17,11 @@ compute-hub-agent workloads setup --token <token>    # --memory <MB>: for all wo
 ```
 
 It asks for `sudo` once and then creates the account, its limits and the workload agent. Nothing with
-administrator rights stays behind. Run it again without a token to change the memory or repair something. It
+administrator rights stays behind. Run it again without a token to change the memory or repair something; what you leave out stays as it is. It
 restarts the Orbit agent, which ends CI jobs that are running on it.
 
 ```bash
+compute-hub-agent workloads setup --allow-own-images # also run images that do not come with Orbit; =false takes it back
 compute-hub-agent workloads remove                   # refuses while there is data
 compute-hub-agent workloads remove --delete-data     # also deletes worlds and other data for good
 compute-hub-agent configure --allow-workloads=false  # keep everything, but open no ports and install nothing new
@@ -48,16 +49,16 @@ same revision twice changes nothing.
 
 ```text
 Workload  id, name, revision, wanted (running|stopped|removed), delete_data, containers[]
-Container name, image@sha256, args[], env{}, user, health, limits, volumes[], ports[], stop time
+Container name, image@sha256, args[], env{}, secrets[], user, writable, health, limits, volumes[], ports[], stop time
 Limits    memory, cpus, pids          (required)
-Health    command[], interval, start time   (required)
+Health    command[], interval, start time   (templates always have one)
 ```
 
 - The specification is one file, `internal/workloads/spec.go`, that is the same in core and agent. A test
   compares them.
-- Not in it yet, because no template needs them: secrets, folders of the device, and commands before and after
-  a backup.
-- A workload has a list of containers from the start; they share one private network.
+- Not in it yet: folders of the device, UDP ports, and commands before and after a backup.
+- A workload has a list of containers from the start; they share one private network,
+  reach each other by name and start in the order of the list.
 - A template (Minecraft, Jellyfin) is data that fills in this specification. Nothing in core or the
   agent knows an application by name.
 - Core and agent both validate. Each value becomes one checked Quadlet field; raw Podman options,
@@ -66,6 +67,30 @@ Health    command[], interval, start time   (required)
   socket, host folders, running as root in the container.
 - The agent sits behind a small interface (`Info`, `Start`, `Stop`, `Remove`, `State`, `Logs`).
   Podman is the only implementation until a second one is needed.
+
+## Any application
+
+Templates are only a shortcut. An administrator can run any public image, or several together such as an
+application with its database (`POST /api/v1/devices/{id}/workloads/own`):
+
+1. The owner allows it once on the device with `workloads setup --allow-own-images`. The answer is a file of
+   root on the device, so somebody who takes over Orbit cannot give this permission. Taking it back stops these
+   applications and keeps their data.
+2. `POST …/workloads/image` turns a name such as `grafana/grafana:12` into a fixed digest and says which ports,
+   folders and user the image has. The device asks the registry; core does not connect to addresses that
+   somebody typed.
+3. Installing needs the administrator's password.
+
+It then runs under the same rules as a template: limits, no capabilities, no root, private by default, no home
+network.
+
+- **User.** Without one, the image's own user counts. Images that run as root are refused, also when root has
+  another name in them; choose a user such as 1000. That works for many images, but not for those that insist
+  on starting as root.
+- **Secrets** are named in the specification and sent to the device once, on standard input to Podman. Orbit can
+  make them up. Core never stores them, so it cannot show them again. Podman keeps them in the account's home,
+  readable by that account and root, not encrypted. They stay as long as the data does.
+- **Not possible yet:** private registries, UDP (`tailscale serve` has none), folders of the device, Compose files.
 
 ## Resources
 
@@ -93,8 +118,7 @@ Backup: run the hook, export the volumes, run the hook, note the checksum and im
 Verify: import into a new volume and start it without network until it is healthy.
 Update: back up, pull the new digest, start, wait for healthy. If it fails, bring back the old image
 **and** the old data, because a new version may have converted the data.
-A backup on the same disk is marked as such. Secrets are Podman secrets, sent once and never
-returned by the API.
+A backup on the same disk is marked as such.
 
 ## Tried on the server
 
@@ -147,6 +171,8 @@ anything other than this machine.
 
 1. **Built:** setup command, second identity, specification, Quadlet writer, private access, API, Minecraft as
    the first template.
-2. Page for workloads: install, start, stop, logs, usage, health, push messages; shared budget with CI.
-3. Backups, verified restore, updates with rollback.
-4. Jellyfin and home network access. Then own images and several containers per workload.
+2. **Built, not yet run on the server:** any image, several containers, secrets, the owner's permission.
+3. Page for workloads: add from an image, a Compose file or a template; start, stop, logs, open, usage, push
+   messages.
+4. Backups, verified restore, updates with rollback.
+5. Shared budget with CI, folders of the device, home network access, UDP.

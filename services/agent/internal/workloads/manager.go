@@ -145,7 +145,7 @@ func (m *Manager) Run(ctx context.Context) {
 // check looks at every workload once, starts the work that is due and reports.
 func (m *Manager) check(ctx context.Context) {
 	info, infoErr := m.engine.Info(ctx)
-	rep := Report{AgentVersion: m.version, Runtime: info.Runtime, MemoryMB: info.MemoryMB, CPUs: info.CPUs, Workloads: []Entry{}}
+	rep := Report{AgentVersion: m.version, Runtime: info.Runtime, MemoryMB: info.MemoryMB, CPUs: info.CPUs, OwnImages: info.OwnImages, Workloads: []Entry{}}
 	if infoErr != nil {
 		rep.Problem = infoErr.Error()
 	}
@@ -154,12 +154,21 @@ func (m *Manager) check(ctx context.Context) {
 	m.mu.Unlock()
 	room := info.MemoryMB
 	for _, w := range list {
+		// Taking the permission back on the device also ends what already runs.
+		refused := infoErr == nil && w.Wanted == Running && w.Own() && !info.OwnImages
+		if refused {
+			w.Wanted = Stopped
+		}
 		fits := true
 		if w.Wanted == Running {
 			room -= w.MemoryMB()
 			fits = room >= 0
 		}
-		rep.Workloads = append(rep.Workloads, m.look(ctx, w, infoErr, fits))
+		entry := m.look(ctx, w, infoErr, fits)
+		if refused && entry.State == "stopped" {
+			entry.State, entry.Message = "failed", "This device only runs the applications that come with Orbit"
+		}
+		rep.Workloads = append(rep.Workloads, entry)
 	}
 	m.mu.Lock()
 	send := m.send
@@ -281,6 +290,23 @@ func (m *Manager) work(parent context.Context, w Workload, j *job) string {
 func (j *job) wait(now time.Time) {
 	j.retryAt = now.Add(min(retryFirst<<min(j.tries, 10), retryMost))
 	j.tries++
+}
+
+// Secrets stores the values of a workload that is about to be installed.
+func (m *Manager) Secrets(ctx context.Context, id string, values map[string]string) error {
+	return m.engine.Secrets(ctx, id, values)
+}
+
+// Image looks an image up at its registry.
+func (m *Manager) Image(ctx context.Context, name string) (ImageInfo, error) {
+	info, err := m.engine.Info(ctx)
+	if err != nil {
+		return ImageInfo{}, err
+	}
+	if !info.OwnImages {
+		return ImageInfo{}, errors.New("this device only runs the applications that come with Orbit")
+	}
+	return newRegistry().Look(ctx, name)
 }
 
 // Logs returns the last lines of a container.

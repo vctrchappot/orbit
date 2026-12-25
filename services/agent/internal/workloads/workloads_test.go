@@ -205,6 +205,7 @@ func TestJudge(t *testing.T) {
 type fakeEngine struct {
 	mu      sync.Mutex
 	memory  int
+	own     bool
 	state   map[string]string
 	starts  int
 	removed []bool // with data?
@@ -216,7 +217,9 @@ func (f *fakeEngine) Info(context.Context) (Info, error) {
 	if f.memory == 0 {
 		return Info{}, errors.New("no limits")
 	}
-	return Info{Runtime: "fake", MemoryMB: f.memory, CPUs: 4}, nil
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return Info{Runtime: "fake", MemoryMB: f.memory, CPUs: 4, OwnImages: f.own}, nil
 }
 func (f *fakeEngine) set(id, state string) {
 	f.mu.Lock()
@@ -258,6 +261,7 @@ func (f *fakeEngine) State(_ context.Context, w Workload) (State, error) {
 	return State{State: "stopped"}, nil
 }
 func (f *fakeEngine) Logs(context.Context, Workload, string) ([]string, error) { return nil, nil }
+func (f *fakeEngine) Secrets(context.Context, string, map[string]string) error { return nil }
 func (f *fakeEngine) count() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -417,7 +421,7 @@ func TestManagerReportsWhatFails(t *testing.T) {
 	}
 	// An invalid one is refused completely.
 	bad := sample()
-	bad.Containers[0].User = 0
+	bad.Containers[0].MemoryMB = 0
 	_ = b.Set([]Workload{bad})
 	b.Manager.mu.Lock()
 	defer b.Manager.mu.Unlock()

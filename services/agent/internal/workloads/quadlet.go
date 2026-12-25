@@ -16,6 +16,8 @@ func networkUnit(id string) string              { return baseName(id) + "-networ
 func volumeUnit(id, volume string) string       { return volumeName(id, volume) + "-volume.service" }
 func volumeName(id, volume string) string       { return baseName(id) + "-data-" + volume }
 
+func secretName(id, secret string) string { return baseName(id) + "-secret-" + secret }
+
 // units are the services that run the containers.
 func (w Workload) units() (out []string) {
 	for _, c := range w.Containers {
@@ -48,17 +50,22 @@ func Files(w Workload) (map[string]string, error) {
 	for _, v := range w.volumes() {
 		files[volumeName(w.ID, v)+".volume"] = header + "[Unit]\nDescription=Orbit data: " + w.Name + "\n\n[Volume]\nVolumeName=" + volumeName(w.ID, v) + "\nLabel=" + labelKey + "=" + w.ID + "\n"
 	}
-	for _, c := range w.Containers {
-		files[containerName(w.ID, c.Name)+".container"] = header + containerFile(w, c)
+	for i, c := range w.Containers {
+		files[containerName(w.ID, c.Name)+".container"] = header + containerFile(w, c, w.Containers[:i])
 	}
 	return files, nil
 }
 
-func containerFile(w Workload, c Container) string {
+// containerFile describes one container. It starts after the ones before it in
+// the list, such as an application after its database, but does not need them.
+func containerFile(w Workload, c Container, before []Container) string {
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	line("[Unit]")
 	line("Description=Orbit workload: %s", w.Name)
+	for _, b := range before {
+		line("After=%s", containerUnit(w.ID, b.Name))
+	}
 	// Five tries in an hour, then it counts as failed and a person has to look.
 	line("StartLimitIntervalSec=3600")
 	line("StartLimitBurst=5")
@@ -68,10 +75,13 @@ func containerFile(w Workload, c Container) string {
 	line("Image=%s", c.Image)
 	line("Label=%s=%s", labelKey, w.ID)
 	if len(c.Args) > 0 {
-		line("Exec=%s", strings.Join(c.Args, " "))
+		line(`Exec="%s"`, strings.Join(c.Args, `" "`))
 	}
 	for _, k := range slices.Sorted(maps.Keys(c.Env)) {
 		line(`Environment="%s=%s"`, k, c.Env[k])
+	}
+	for _, s := range c.Secrets {
+		line("Secret=%s,type=env,target=%s", secretName(w.ID, s.Name), s.Env)
 	}
 	line("Network=%s.network", baseName(w.ID))
 	line("NetworkAlias=%s", c.Name)
@@ -81,20 +91,28 @@ func containerFile(w Workload, c Container) string {
 	for _, p := range c.Ports {
 		line("PublishPort=127.0.0.1:%d:%d", p.Host, p.Container)
 	}
-	line("User=%d", c.User)
-	line("Group=%d", c.User)
-	line("ReadOnly=true")
+	if slices.ContainsFunc(c.Ports, func(p Port) bool { return p.Container < 1024 }) {
+		// Only inside the container's own network: port 80 without root.
+		line("Sysctl=net.ipv4.ip_unprivileged_port_start=0")
+	}
+	if c.User != 0 { // otherwise the image's own, which Start has checked
+		line("User=%d", c.User)
+		line("Group=%d", c.User)
+	}
+	line("ReadOnly=%t", !c.Writable)
 	line("DropCapability=all")
 	line("NoNewPrivileges=true")
 	line("Memory=%dm", c.MemoryMB)
 	line("PidsLimit=%d", c.PIDs)
 	line("StopTimeout=%d", c.StopSeconds)
-	line("HealthCmd=%s", strings.Join(c.Health.Command, " "))
-	line("HealthInterval=%ds", c.Health.IntervalSeconds)
-	line("HealthTimeout=10s")
-	line("HealthRetries=3")
-	line("HealthStartPeriod=%ds", c.Health.StartSeconds)
-	line("Notify=healthy")
+	if len(c.Health.Command) > 0 {
+		line("HealthCmd=%s", strings.Join(c.Health.Command, " "))
+		line("HealthInterval=%ds", c.Health.IntervalSeconds)
+		line("HealthTimeout=10s")
+		line("HealthRetries=3")
+		line("HealthStartPeriod=%ds", c.Health.StartSeconds)
+		line("Notify=healthy")
+	}
 	line("")
 	line("[Service]")
 	line("CPUQuota=%d%%", int(c.CPUs*100))

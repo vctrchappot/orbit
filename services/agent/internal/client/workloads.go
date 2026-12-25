@@ -86,22 +86,38 @@ func (r *Runner) runWorkloads(ctx context.Context) error {
 	}
 }
 
-func (r *Runner) workloadInfo(ctx context.Context, payload json.RawMessage) map[string]any {
+func (r *Runner) workloadInfo(ctx context.Context, payload json.RawMessage) any {
 	var req struct {
 		Kind   string `json:"kind"`
 		Params struct {
-			ID        string `json:"id"`
-			Container string `json:"container"`
+			ID        string            `json:"id"`
+			Container string            `json:"container"`
+			Image     string            `json:"image"`
+			Secrets   map[string]string `json:"secrets"`
 		} `json:"params"`
 	}
-	if json.Unmarshal(payload, &req) != nil || req.Kind != "workload_logs" {
+	if json.Unmarshal(payload, &req) != nil {
 		return map[string]any{"error": "unknown request"}
 	}
-	lines, err := r.workloads.Logs(ctx, req.Params.ID, req.Params.Container)
+	var out any
+	var err error
+	switch req.Kind {
+	case "workload_logs":
+		var lines []string
+		lines, err = r.workloads.Logs(ctx, req.Params.ID, req.Params.Container)
+		out = map[string]any{"lines": lines}
+	case "workload_secrets":
+		err = r.workloads.Secrets(ctx, req.Params.ID, req.Params.Secrets)
+		out = map[string]any{}
+	case "image_info":
+		out, err = r.workloads.Image(ctx, req.Params.Image)
+	default:
+		err = errors.New("unknown request")
+	}
 	if err != nil {
 		return map[string]any{"error": err.Error()}
 	}
-	return map[string]any{"lines": lines}
+	return out
 }
 
 // openPorts is the management agent's part: this account runs Tailscale's

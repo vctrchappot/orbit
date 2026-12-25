@@ -473,6 +473,8 @@ export interface WorkloadAccount {
   /** Most memory that all workloads together may use. */
   memory_mb?: number;
   cpus?: number;
+  /** The owner allows images that do not come with Orbit (--allow-own-images). */
+  own_images: boolean;
   /** Why nothing can run. */
   problem?: string;
 }
@@ -502,6 +504,7 @@ export interface WorkloadAccess {
 export interface Workload {
   id: string;
   name: string;
+  /** Empty for an application from images of one's own. */
   template: string;
   wanted: "running" | "stopped" | "removed";
   state: WorkloadState;
@@ -511,6 +514,49 @@ export interface Workload {
   started_at?: string;
   created_at: string;
   access: WorkloadAccess[];
+}
+
+/** What a registry says about an image. Nothing was downloaded yet. */
+export interface WorkloadImage {
+  /** Full name with digest, as a container needs it. */
+  image: string;
+  user: string;
+  /** It runs as root by itself, so the container needs another user. */
+  root: boolean;
+  ports: number[];
+  volumes: string[];
+  health?: string[];
+  download_mb: number;
+}
+
+export interface WorkloadContainer {
+  /** Other containers of the application reach it under this name. */
+  name: string;
+  image: string;
+  args?: string[];
+  env?: Record<string, string>;
+  secrets?: { env: string; name: string }[];
+  /** Without one, the image's own user, which must not be root. */
+  user?: number;
+  /** The program may change its own files. They are lost when it ends. */
+  writable?: boolean;
+  memory_mb?: number;
+  cpus?: number;
+  pids?: number;
+  stop_seconds?: number;
+  health?: { command?: string[]; interval_seconds?: number; start_seconds?: number };
+  volumes?: { name: string; path: string }[];
+  ports?: { container: number }[];
+}
+
+export interface OwnApplication {
+  password: string;
+  name: string;
+  /** They start in this order. */
+  containers: WorkloadContainer[];
+  access?: { name: string; container: string; container_port: number; port: number }[];
+  /** By name. Orbit makes one up for an empty value and never shows it again. */
+  secrets?: Record<string, string>;
 }
 
 /** One question of a template: a number when max is set, otherwise text. */
@@ -1344,6 +1390,20 @@ export class ComputeHubClient {
     payload: { template: string; name?: string; options: Record<string, string>; accept_license?: boolean }
   ) {
     return this.request<{ workload: Workload }>(this.workloadsPath(deviceId), {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  lookUpWorkloadImage(deviceId: string, image: string) {
+    return this.request<{ image: WorkloadImage }>(`${this.workloadsPath(deviceId)}/image`, {
+      method: "POST",
+      body: JSON.stringify({ image }),
+    });
+  }
+
+  installOwnApplication(deviceId: string, payload: OwnApplication) {
+    return this.request<{ workload: Workload }>(`${this.workloadsPath(deviceId)}/own`, {
       method: "POST",
       body: JSON.stringify(payload),
     });

@@ -25,11 +25,20 @@ func Command(ctx context.Context, name string, args ...string) *exec.Cmd {
 // Output runs the command with a timeout and returns trimmed combined stdout.
 // stderr is returned inside the error for diagnostics.
 func Output(ctx context.Context, timeout time.Duration, name string, args ...string) (string, error) {
+	return Feed(ctx, timeout, "", name, args...)
+}
+
+// Feed is Output with something on standard input. Secrets go this way:
+// arguments can be read by every user of the device.
+func Feed(ctx context.Context, timeout time.Duration, stdin, name string, args ...string) (string, error) {
 	c, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := Command(c, name, args...)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
+	if stdin != "" {
+		cmd.Stdin = strings.NewReader(stdin)
+	}
 	out, err := cmd.Output()
 	if err != nil {
 		msg := strings.TrimSpace(stderr.String())

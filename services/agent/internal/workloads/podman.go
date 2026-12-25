@@ -1,10 +1,12 @@
 package workloads
 
 import (
+	"archive/tar"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -20,9 +22,10 @@ import (
 
 // Info is what the account of this agent can do.
 type Info struct {
-	Runtime  string
-	MemoryMB int
-	CPUs     int
+	Runtime   string
+	MemoryMB  int
+	CPUs      int
+	OwnImages bool // the owner allows images that Orbit does not ship
 }
 
 // State is what really runs. The names of the states are part of the protocol.
@@ -45,6 +48,8 @@ type engine interface {
 	Remove(ctx context.Context, w Workload) error
 	State(ctx context.Context, w Workload) (State, error)
 	Logs(ctx context.Context, w Workload, container string) ([]string, error)
+	// Secrets stores values for a workload that Start then uses by name.
+	Secrets(ctx context.Context, id string, values map[string]string) error
 }
 
 // podman writes Quadlet files and lets the account's systemd run them, so that
@@ -52,14 +57,18 @@ type engine interface {
 type podman struct {
 	dir      string // of the Quadlet files
 	memoryAt string // the limit of the whole account
+	ownAt    string // exists when images of one's own are allowed
 	run      func(ctx context.Context, timeout time.Duration, program string, args ...string) (string, error)
+	feed     func(ctx context.Context, timeout time.Duration, stdin, program string, args ...string) (string, error)
 }
 
 func newPodman(home string) *podman {
 	return &podman{
 		dir:      filepath.Join(home, ".config", "containers", "systemd"),
 		memoryAt: fmt.Sprintf("/sys/fs/cgroup/user.slice/user-%d.slice/memory.max", os.Getuid()),
+		ownAt:    ownPath,
 		run:      sysexec.Output,
+		feed:     sysexec.Feed,
 	}
 }
 
@@ -76,6 +85,8 @@ func (p *podman) Info(ctx context.Context) (Info, error) {
 		return Info{}, errors.New("podman is not installed or does not work for this account: " + err.Error())
 	}
 	info := Info{Runtime: "podman " + out, CPUs: runtime.NumCPU()}
+	_, err = os.Stat(p.ownAt)
+	info.OwnImages = err == nil
 	if major, _ := strconv.Atoi(strings.SplitN(out, ".", 2)[0]); major < 5 {
 		return info, errors.New("podman 5 or newer is needed, this is " + out)
 	}
@@ -144,6 +155,11 @@ func (p *podman) Start(ctx context.Context, w Workload, progress func(string)) e
 	if err != nil {
 		return err
 	}
+	for _, name := range w.SecretNames() {
+		if _, err := p.run(ctx, 30*time.Second, "podman", "secret", "exists", secretName(w.ID, name)); err != nil {
+			return errors.New("the secret " + name + " is not on this device; install the workload again")
+		}
+	}
 	// Downloading here and not in the unit: it can take long, and a wrong image
 	// or a missing network gets a clear answer.
 	for _, c := range w.Containers {
@@ -156,6 +172,13 @@ func (p *podman) Start(ctx context.Context, w Workload, progress func(string)) e
 		}
 	}
 	progress("starting")
+	for _, c := range w.Containers {
+		if c.User == 0 {
+			if err := p.notRoot(ctx, w, c); err != nil {
+				return err
+			}
+		}
+	}
 	changed, err := p.write(ctx, w, files)
 	if err != nil {
 		return err
@@ -173,6 +196,81 @@ func (p *podman) Start(ctx context.Context, w Workload, progress func(string)) e
 	}
 	_, err = p.systemctl(ctx, time.Minute, append([]string{verb, "--no-block"}, units...)...)
 	return err
+}
+
+// notRoot makes sure that the user of an image is somebody other than root. A
+// name can hide that, so the image's own list of users has the last word.
+func (p *podman) notRoot(ctx context.Context, w Workload, c Container) error {
+	user, err := p.run(ctx, 30*time.Second, "podman", "image", "inspect", "--format", "{{.Config.User}}", c.Image)
+	if err != nil {
+		return errors.New("the user of the image could not be read: " + err.Error())
+	}
+	refused := errors.New("the image of " + c.Name + " runs as root; choose a user for it, such as 1000")
+	if isRoot(user) {
+		return refused
+	}
+	name, _, _ := strings.Cut(user, ":")
+	if _, err := strconv.Atoi(name); err == nil {
+		return nil
+	}
+	// Copied out of a container that never starts.
+	box := containerName(w.ID, c.Name) + "-check"
+	if _, err := p.run(ctx, 5*time.Minute, "podman", "create", "--replace", "--name", box, "--network", "none", "--entrypoint", "none", c.Image); err != nil {
+		return errors.New("the image could not be checked: " + err.Error())
+	}
+	defer func() {
+		_, _ = p.run(context.WithoutCancel(ctx), time.Minute, "podman", "rm", "--force", "--ignore", box)
+	}()
+	list, err := p.run(ctx, time.Minute, "podman", "cp", box+":/etc/passwd", "-")
+	if err != nil {
+		return errors.New("the users of the image could not be read; choose a user for it, such as 1000")
+	}
+	if id, found := userID(list, name); !found || id == 0 {
+		return refused
+	}
+	return nil
+}
+
+// isRoot reads the user of an image: a name or number, maybe with a group.
+func isRoot(user string) bool {
+	name, _, _ := strings.Cut(user, ":")
+	id, err := strconv.Atoi(name)
+	return name == "" || name == "root" || err == nil && id == 0
+}
+
+// userID looks a name up in a tar archive with a passwd file.
+func userID(archive, name string) (int, bool) {
+	r := tar.NewReader(strings.NewReader(archive))
+	if _, err := r.Next(); err != nil {
+		return 0, false
+	}
+	raw, _ := io.ReadAll(io.LimitReader(r, 1<<20))
+	for line := range strings.Lines(string(raw)) {
+		if f := strings.Split(line, ":"); len(f) > 2 && f[0] == name {
+			id, err := strconv.Atoi(f[2])
+			return id, err == nil
+		}
+	}
+	return 0, false
+}
+
+// Secrets hands the values to Podman, on standard input. It keeps them in the
+// account's home, which no other user can open.
+func (p *podman) Secrets(ctx context.Context, id string, values map[string]string) error {
+	if !ValidID(id) || len(values) > 100 {
+		return errors.New("invalid request")
+	}
+	for name, value := range values {
+		if !ValidSecret(name, value) {
+			return errors.New("the secret " + name + " is not valid")
+		}
+	}
+	for name, value := range values {
+		if _, err := p.feed(ctx, 30*time.Second, value, "podman", "secret", "create", "--replace", "--label", labelKey+"="+id, secretName(id, name), "-"); err != nil {
+			return errors.New("podman did not store the secret " + name)
+		}
+	}
+	return nil
 }
 
 // halt stops the containers. systemd may call that a failure: AppArmor on Ubuntu
@@ -239,7 +337,12 @@ func (p *podman) Remove(ctx context.Context, w Workload) error {
 	if err := gone("network", baseName(w.ID)); err != nil {
 		return err
 	}
-	if w.DeleteData {
+	if w.DeleteData { // the secrets too: without the data they open nothing
+		for _, name := range w.SecretNames() {
+			if err := gone("secret", secretName(w.ID, name)); err != nil {
+				return err
+			}
+		}
 		for _, v := range w.volumes() {
 			if err := gone("volume", volumeName(w.ID, v)); err != nil {
 				return err

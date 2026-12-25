@@ -393,3 +393,120 @@ func TestSetupTokenExpires(t *testing.T) {
 		t.Fatal("an expired setup token worked")
 	}
 }
+
+func TestOwnApplication(t *testing.T) {
+	b := newWorkloadBench(t)
+	digest := "@sha256:" + strings.Repeat("7", 64)
+	app := func(password string) map[string]any {
+		return map[string]any{
+			"password": password, "name": "Notes",
+			"containers": []map[string]any{
+				{"name": "db", "image": "docker.io/library/postgres" + digest, "user": 999, "writable": true, "secrets": []map[string]string{{"env": "POSTGRES_PASSWORD", "name": "db"}}},
+				{"name": "app", "image": "ghcr.io/example/notes" + digest, "ports": []map[string]int{{"container": 80}},
+					"secrets": []map[string]string{{"env": "DB_PASSWORD", "name": "db"}, {"env": "KEY", "name": "key"}}},
+			},
+			"access":  []map[string]any{{"name": "Web page", "container": "app", "container_port": 80, "port": 8081}},
+			"secrets": map[string]string{"db": "", "key": "my own value"},
+		}
+	}
+	own := b.url + "/own"
+	side := b.enroll()
+	var mu sync.Mutex
+	stored, broken := map[string]string{}, true
+	side.answer = func(kind string, params json.RawMessage) any {
+		mu.Lock()
+		defer mu.Unlock()
+		switch kind {
+		case "image_info":
+			if strings.Contains(string(params), "missing") {
+				return map[string]any{"error": "it does not exist or is private"}
+			}
+			return workloads.ImageInfo{Image: "docker.io/library/nginx" + digest, Root: true, Ports: []int{80}}
+		case "workload_secrets":
+			if broken {
+				return map[string]any{"error": "podman did not store the secret db"}
+			}
+			var p struct{ Secrets map[string]string }
+			_ = json.Unmarshal(params, &p)
+			stored = p.Secrets
+			return map[string]any{}
+		}
+		return map[string]any{"error": "unknown request"}
+	}
+
+	// The device has to allow it, whatever the administrator says.
+	side.send(t, "workloads_state", "", report(4096))
+	soon(t, "the account is ready", func() bool { return b.list().Account.MemoryMB == 4096 })
+	decodeBody(t, sendAs(t, b.client, "POST", own, "", app("a-very-strong-password-123")), http.StatusConflict, nil)
+	decodeBody(t, sendAs(t, b.client, "POST", b.url+"/image", "", map[string]string{"image": "nginx"}), http.StatusConflict, nil)
+	rep := report(4096)
+	rep["own_images"] = true
+	side.send(t, "workloads_state", "", rep)
+	soon(t, "the permission is shown", func() bool { return b.list().Account.OwnImages })
+
+	var looked struct{ Image workloads.ImageInfo }
+	decodeBody(t, sendAs(t, b.client, "POST", b.url+"/image", "", map[string]string{"image": "nginx"}), http.StatusOK, &looked)
+	if !looked.Image.Root || looked.Image.Ports[0] != 80 {
+		t.Fatalf("%+v", looked)
+	}
+	decodeBody(t, sendAs(t, b.client, "POST", b.url+"/image", "", map[string]string{"image": "missing"}), http.StatusBadRequest, nil)
+
+	decodeBody(t, sendAs(t, b.client, "POST", own, "", app("wrong")), http.StatusForbidden, nil)
+	_, operator := addUser(t, b.ts, b.client, "operator@example.com", model.RoleOperator)
+	decodeBody(t, sendAs(t, operator, "POST", own, "", app("a-very-strong-password-123")), http.StatusForbidden, nil)
+	decodeBody(t, sendAs(t, operator, "POST", b.url+"/image", "", map[string]string{"image": "nginx"}), http.StatusForbidden, nil)
+	for name, secrets := range map[string]map[string]string{"missing": {"db": ""}, "unused": {"db": "", "key": "x", "more": "x"}} {
+		bad := app("a-very-strong-password-123")
+		bad["secrets"] = secrets
+		if res := sendAs(t, b.client, "POST", own, "", bad); res.StatusCode != http.StatusBadRequest {
+			t.Errorf("%s secret: %d", name, res.StatusCode)
+		}
+	}
+	// Without its secrets on the device nothing is installed.
+	decodeBody(t, sendAs(t, b.client, "POST", own, "", app("a-very-strong-password-123")), http.StatusBadGateway, nil)
+	if len(b.list().Workloads) != 0 {
+		t.Fatal("installed without its secrets")
+	}
+	mu.Lock()
+	broken = false
+	mu.Unlock()
+
+	res := sendAs(t, b.client, "POST", own, "", app("a-very-strong-password-123"))
+	var answer bytes.Buffer
+	_, _ = answer.ReadFrom(res.Body)
+	res.Body.Close()
+	if res.StatusCode != http.StatusAccepted {
+		t.Fatal(res.StatusCode, answer.String())
+	}
+	mu.Lock()
+	made, given := stored["db"], stored["key"]
+	mu.Unlock()
+	if len(made) < 40 || given != "my own value" {
+		t.Fatalf("%d characters made up, %q given", len(made), given)
+	}
+	soon(t, "the agent gets it", func() bool { return len(side.told()) == 1 })
+	w := side.told()[0]
+	if err := w.Validate(); err != nil || w.Containers[1].Ports[0].Host != workloads.PortMin || w.Containers[0].MemoryMB != 512 {
+		t.Fatalf("%v %+v", err, w)
+	}
+	// Orbit keeps the names and never the values.
+	list, _ := json.Marshal(b.list())
+	sent, _ := json.Marshal(w)
+	rows, err := testServer.store.ListWorkloads(context.Background(), b.device.deviceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, _ := json.Marshal(rows)
+	audit := sendAs(t, b.client, "GET", b.ts.URL+"/api/v1/audit-logs", "", nil)
+	var log bytes.Buffer
+	_, _ = log.ReadFrom(audit.Body)
+	audit.Body.Close()
+	if !strings.Contains(log.String(), "ghcr.io/example/notes") {
+		t.Error("the audit log does not name the images")
+	}
+	for place, text := range map[string]string{"answer": answer.String(), "list": string(list), "specification": string(sent), "database": string(saved), "audit log": log.String()} {
+		if strings.Contains(text, made) || strings.Contains(text, given) {
+			t.Errorf("a secret is in the %s", place)
+		}
+	}
+}

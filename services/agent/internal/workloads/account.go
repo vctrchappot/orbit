@@ -27,7 +27,10 @@ const (
 	accountHome = "/home/" + AccountName
 	// The mark says that Orbit made the account. It belongs to root, so the
 	// account cannot fake or delete it.
-	markPath   = "/var/lib/orbit-workloads/account"
+	markPath = "/var/lib/orbit-workloads/account"
+	// ownPath exists when the owner allows images that Orbit does not ship. It
+	// belongs to root too: neither core nor the account can change the answer.
+	ownPath    = "/var/lib/orbit-workloads/own-images"
 	sliceFile  = "50-orbit-workloads.conf"
 	AgentUnit  = "orbit-workloads.service"
 	reservedMB = 2048 // for the system and Orbit
@@ -37,7 +40,10 @@ const (
 // Install is everything the setup needs, passed on standard input and not as
 // arguments, which every user of the device could read.
 type Install struct {
+	// MemoryMB 0 keeps the present limit.
 	MemoryMB int `json:"memory_mb"`
+	// OwnImages is nil when the answer stays as it is.
+	OwnImages *bool `json:"own_images,omitempty"`
 	// ServerURL is how the account reaches Orbit.
 	ServerURL string `json:"server_url"`
 	// Config is the agent config of the account; empty keeps the present one.
@@ -158,6 +164,27 @@ func accountMemory(wantedMB, totalMB int) (int, error) {
 		return 0, fmt.Errorf("workloads can get %d to %d MB on this device (it has %d MB); choose with --memory", leastMB, max(leastMB, totalMB-leastMB), totalMB)
 	}
 	return wantedMB, nil
+}
+
+// presentLimit reads the memory limit from a file that sliceLimits wrote.
+func presentLimit(conf string) int {
+	for line := range strings.Lines(conf) {
+		if v, ok := strings.CutPrefix(strings.TrimSpace(line), "MemoryMax="); ok {
+			mb, _ := strconv.Atoi(strings.TrimSuffix(v, "M"))
+			return mb
+		}
+	}
+	return 0
+}
+
+func allowOwnImages(allow bool) error {
+	if allow {
+		return os.WriteFile(ownPath, []byte("allowed by the owner of this device\n"), 0o644)
+	}
+	if err := os.Remove(ownPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 var private = []netip.Prefix{
@@ -327,6 +354,11 @@ func Setup(in Install, program string, say func(string)) error {
 	if err := Preflight(); err != nil {
 		return err
 	}
+	uid, exists, ours := accountID()
+	if in.MemoryMB == 0 && exists && ours {
+		old, _ := os.ReadFile(filepath.Join(dropInDir(uid), sliceFile))
+		in.MemoryMB = presentLimit(string(old))
+	}
 	memory, err := accountMemory(in.MemoryMB, totalMemoryMB())
 	if err != nil {
 		return err
@@ -338,7 +370,6 @@ func Setup(in Install, program string, say func(string)) error {
 	resolv, _ := os.ReadFile("/etc/resolv.conf")
 	allowed := exceptions(append(addrs, nameServers(string(resolv))...))
 
-	uid, exists, ours := accountID()
 	if exists && !ours {
 		return errors.New("there is an account called " + AccountName + " that Orbit did not create; nothing was changed")
 	}
@@ -380,6 +411,16 @@ func Setup(in Install, program string, say func(string)) error {
 	say(fmt.Sprintf("Limited it to %d MB of memory in total, low priority, and the internet without your home network and tailnet.", memory))
 	if len(allowed) > 0 {
 		say("It can still reach " + strings.Join(allowed, ", ") + ", which it needs for Orbit or for looking up names.")
+	}
+	if in.OwnImages != nil {
+		if err := allowOwnImages(*in.OwnImages); err != nil {
+			return err
+		}
+		if *in.OwnImages {
+			say("Allowed images that do not come with Orbit. An administrator of Orbit can now run any program inside these limits.")
+		} else {
+			say("Only applications that come with Orbit may run. Others are stopped; their data stays.")
+		}
 	}
 	if err := denyCron(uid); err != nil {
 		return err

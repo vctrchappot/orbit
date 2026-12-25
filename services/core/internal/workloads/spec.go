@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -48,8 +49,15 @@ type Container struct {
 	Image string            `json:"image"`
 	Args  []string          `json:"args,omitempty"`
 	Env   map[string]string `json:"env,omitempty"`
-	// User is the user id inside the container and never root.
-	User        int      `json:"user"`
+	// Secrets are settings whose values are never part of a specification.
+	Secrets []SecretRef `json:"secrets,omitempty"`
+	// User is the user id inside the container. 0 means the one that the image
+	// names; the agent refuses to start an image that names root or nobody.
+	User int `json:"user"`
+	// Writable lets the program change its own files until the container ends.
+	// Only volumes are kept.
+	Writable bool `json:"writable,omitempty"`
+
 	MemoryMB    int      `json:"memory_mb"`
 	CPUs        float64  `json:"cpus"`
 	PIDs        int      `json:"pids"`
@@ -60,10 +68,48 @@ type Container struct {
 }
 
 // Health is a command inside the container that ends with 0 when all is well.
+// Without a command, a container counts as running as soon as its program does.
 type Health struct {
-	Command         []string `json:"command"`
-	IntervalSeconds int      `json:"interval_seconds"`
-	StartSeconds    int      `json:"start_seconds"`
+	Command         []string `json:"command,omitempty"`
+	IntervalSeconds int      `json:"interval_seconds,omitempty"`
+	StartSeconds    int      `json:"start_seconds,omitempty"`
+}
+
+// SecretRef puts a stored secret into a setting. Containers of a workload may
+// share one, such as an application and its database.
+type SecretRef struct {
+	Env  string `json:"env"`
+	Name string `json:"name"`
+}
+
+// ImageInfo is what a registry says about an image, for the device's processor.
+type ImageInfo struct {
+	// Image is the full name with the digest that belongs to the tag right now.
+	Image string `json:"image"`
+	// User is what the image names; Root says that this is root or nobody.
+	User    string   `json:"user"`
+	Root    bool     `json:"root"`
+	Ports   []int    `json:"ports"`
+	Volumes []string `json:"volumes"`
+	Health  []string `json:"health,omitempty"`
+	// DownloadMB is the compressed size.
+	DownloadMB int    `json:"download_mb"`
+	Error      string `json:"error,omitempty"`
+}
+
+// ShippedImages are the images of the built-in templates. All others need the
+// owner's permission on the device.
+var ShippedImages = []string{"docker.io/itzg/minecraft-server"}
+
+// Own reports whether the workload has an image that Orbit does not ship.
+func (w Workload) Own() bool {
+	for _, c := range w.Containers {
+		name, _, _ := strings.Cut(c.Image, "@")
+		if !slices.Contains(ShippedImages, name) {
+			return true
+		}
+	}
+	return false
 }
 
 // Volume is storage that belongs to the workload and outlives its containers.
@@ -79,8 +125,10 @@ type Port struct {
 }
 
 var (
-	idRE     = regexp.MustCompile(`^wl_[a-z0-9]{8,40}$`)
-	nameRE   = regexp.MustCompile(`^[a-z0-9]{1,20}$`)
+	idRE   = regexp.MustCompile(`^wl_[a-z0-9]{8,40}$`)
+	nameRE = regexp.MustCompile(`^[a-z0-9]{1,20}$`)
+	// imageRE matches a full name with a digest. There is no way to name a file,
+	// this device or the runtime's own store.
 	imageRE  = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*\.[a-z]{2,}(:[0-9]{1,5})?(/[a-z0-9]+([._-]+[a-z0-9]+)*)+@sha256:[0-9a-f]{64}$`)
 	envRE    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
 	wordRE   = regexp.MustCompile(`^[A-Za-z0-9_./:=@,+-]{1,200}$`)
@@ -95,6 +143,8 @@ type Report struct {
 	// MemoryMB and CPUs are what all workloads together may use at most.
 	MemoryMB int `json:"memory_mb"`
 	CPUs     int `json:"cpus"`
+	// OwnImages means the owner allowed images that Orbit does not ship.
+	OwnImages bool `json:"own_images"`
 	// Problem says why nothing can run.
 	Problem   string  `json:"problem,omitempty"`
 	Workloads []Entry `json:"workloads"`
@@ -146,6 +196,24 @@ func plain(s string, limit int) bool {
 
 func between(n, low, high int) bool { return n >= low && n <= high }
 
+// SecretNames lists the secrets that the workload needs.
+func (w Workload) SecretNames() (names []string) {
+	for _, c := range w.Containers {
+		for _, s := range c.Secrets {
+			if !slices.Contains(names, s.Name) {
+				names = append(names, s.Name)
+			}
+		}
+	}
+	return names
+}
+
+// ValidSecret checks a value before it is stored. Unlike a setting it may have
+// any character, because it never becomes part of a file or a command.
+func ValidSecret(name, value string) bool {
+	return nameRE.MatchString(name) && between(len(value), 1, 8192) && !strings.ContainsRune(value, 0)
+}
+
 // MemoryMB is what all containers together may use.
 func (w Workload) MemoryMB() (sum int) {
 	for _, c := range w.Containers {
@@ -193,8 +261,8 @@ func (c Container) validate() error {
 		return errors.New("the name may only have small letters and digits")
 	case !imageRE.MatchString(c.Image):
 		return errors.New("the image needs a registry and a sha256 digest")
-	case !between(c.User, 1, 65535):
-		return errors.New("it must run as a user other than root")
+	case !between(c.User, 0, 65535):
+		return errors.New("the user is not valid")
 	case !between(c.MemoryMB, 32, 1<<20):
 		return errors.New("a memory limit is required")
 	case !(c.CPUs >= 0.1 && c.CPUs <= 256):
@@ -203,22 +271,37 @@ func (c Container) validate() error {
 		return errors.New("a process limit is required")
 	case !between(c.StopSeconds, 1, 300):
 		return errors.New("the time to stop must be 1 to 300 seconds")
-	case !between(len(c.Health.Command), 1, 20):
-		return errors.New("a health check is required")
-	case !between(c.Health.IntervalSeconds, 5, 3600) || !between(c.Health.StartSeconds, 0, 3600):
+	case len(c.Health.Command) > 20:
+		return errors.New("the health check is too long")
+	case len(c.Health.Command) > 0 && (!between(c.Health.IntervalSeconds, 5, 3600) || !between(c.Health.StartSeconds, 0, 3600)):
 		return errors.New("the times of the health check are out of range")
-	case len(c.Args) > 50 || len(c.Env) > 100 || len(c.Volumes) > 10 || len(c.Ports) > 20:
+	case len(c.Args) > 50 || len(c.Env)+len(c.Secrets) > 100 || len(c.Volumes) > 10 || len(c.Ports) > 20:
 		return errors.New("too many settings")
 	}
-	for _, word := range append(append([]string{}, c.Args...), c.Health.Command...) {
+	for _, arg := range c.Args {
+		// On its own, a semicolon would end the command line for systemd and the
+		// rest would run outside the container.
+		if arg == "" || !plain(arg, 1000) || strings.Contains(arg, ";") {
+			return fmt.Errorf("the argument %q has characters that are not allowed", arg)
+		}
+	}
+	for _, word := range c.Health.Command {
 		if !wordRE.MatchString(word) {
-			return fmt.Errorf("the argument %q has characters that are not allowed", word)
+			return fmt.Errorf("the health check has characters that are not allowed: %q", word)
 		}
 	}
 	for k, v := range c.Env {
 		if !envRE.MatchString(k) || !plain(v, 2000) {
-			return fmt.Errorf("the setting %q is not allowed", k)
+			return fmt.Errorf("the setting %q has characters that are not allowed; a secret may have any", k)
 		}
+	}
+	names := map[string]bool{}
+	for _, s := range c.Secrets {
+		_, double := c.Env[s.Env]
+		if !envRE.MatchString(s.Env) || !nameRE.MatchString(s.Name) || double || names[s.Env] {
+			return fmt.Errorf("the secret %q is not valid or its setting exists twice", s.Env)
+		}
+		names[s.Env] = true
 	}
 	seen := map[string]bool{}
 	for _, v := range c.Volumes {

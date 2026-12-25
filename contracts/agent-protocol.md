@@ -302,6 +302,8 @@ same file in core and agent.
 | --- | --- | --- |
 | core → workload agent | `workloads` | `{workloads: Workload[]}`: the whole list with revisions. Sent on connect and after every change. A workload missing from the list is left alone; removing needs `wanted: "removed"` |
 | core → workload agent | `info_request` | `kind: "workload_logs"`, `params: {id, container}` → `info_response` with `{lines}` or `{error}` |
+| core → workload agent | `info_request` | `kind: "image_info"`, `params: {image}` → `ImageInfo` or `{error}`. The agent asks the registry over HTTPS; addresses on private networks and the device itself are refused |
+| core → workload agent | `info_request` | `kind: "workload_secrets"`, `params: {id, secrets: {name: value}}` → `{}` or `{error}`. Sent once, before the workload that uses them. Core does not store or log the values |
 | core → workload agent | `update` | None. Install the published signed release, sent once per version after the ordinary agent was updated |
 | core → workload agent | `ping`, `revoked` | As for the ordinary agent |
 | workload agent → core | `workloads_state` | `Report`: limits of the account, a problem if nothing can run, and the state of each workload with the revision it answers. After every change and every 15 seconds |

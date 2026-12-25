@@ -53,6 +53,14 @@ func TestEveryTemplateIsValid(t *testing.T) {
 		if err != nil {
 			t.Fatal(tpl.ID, err)
 		}
+		if (Workload{Containers: containers}).Own() {
+			t.Errorf("%s: its image is missing in ShippedImages, so devices would refuse it", tpl.ID)
+		}
+		for _, c := range containers {
+			if c.User == 0 || c.Writable || len(c.Health.Command) == 0 {
+				t.Errorf("%s: %s needs a fixed user, a read-only system and a health check", tpl.ID, c.Name)
+			}
+		}
 		if err := (Workload{ID: "wl_0123456789ab", Name: tpl.Name, Revision: 1, Wanted: Running, Containers: containers}).Validate(); err != nil {
 			t.Error(tpl.ID, err)
 		}
@@ -114,13 +122,20 @@ func TestValidateRefuses(t *testing.T) {
 		"image without host":   func(_ *Workload, c *Container) { c.Image = "minecraft" + digest },
 		"local image":          func(_ *Workload, c *Container) { c.Image = "localhost/x" + digest },
 		"image from a file":    func(_ *Workload, c *Container) { c.Image = "dir:/etc" + digest },
-		"root":                 func(_ *Workload, c *Container) { c.User = 0 },
+		"negative user":        func(_ *Workload, c *Container) { c.User = -1 },
+		"huge user":            func(_ *Workload, c *Container) { c.User = 65536 },
 		"no memory limit":      func(_ *Workload, c *Container) { c.MemoryMB = 0 },
 		"no CPU limit":         func(_ *Workload, c *Container) { c.CPUs = 0 },
 		"no process limit":     func(_ *Workload, c *Container) { c.PIDs = 0 },
-		"no health check":      func(_ *Workload, c *Container) { c.Health.Command = nil },
+		"check without times":  func(_ *Workload, c *Container) { c.Health.IntervalSeconds = 0 },
 		"shell in the check":   func(_ *Workload, c *Container) { c.Health.Command = []string{"sh", "-c", "a; b"} },
-		"space in argument":    func(_ *Workload, c *Container) { c.Args = []string{"a --privileged"} },
+		"quote in argument":    func(_ *Workload, c *Container) { c.Args = []string{`a" --privileged "`} },
+		"second command":       func(_ *Workload, c *Container) { c.Args = []string{";", "/bin/sh"} },
+		"line in argument":     func(_ *Workload, c *Container) { c.Args = []string{"a\nPodmanArgs=--privileged"} },
+		"secret with options":  func(_ *Workload, c *Container) { c.Secrets = []SecretRef{{"A", "x,type=mount"}} },
+		"secret name escapes":  func(_ *Workload, c *Container) { c.Secrets = []SecretRef{{"A,uid=0", "x"}} },
+		"secret and setting":   func(_ *Workload, c *Container) { c.Secrets = []SecretRef{{"TYPE", "x"}} },
+		"secret set twice":     func(_ *Workload, c *Container) { c.Secrets = []SecretRef{{"A", "x"}, {"A", "y"}} },
 		"quote in setting":     func(_ *Workload, c *Container) { c.Env["A"] = `x" --privileged "` },
 		"variable in setting":  func(_ *Workload, c *Container) { c.Env["A"] = "$HOME" },
 		"line in setting":      func(_ *Workload, c *Container) { c.Env["A"] = "x\nPodmanArgs=--privileged" },

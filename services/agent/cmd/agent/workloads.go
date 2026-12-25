@@ -19,7 +19,7 @@ import (
 	"github.com/vctr/compute-hub/services/agent/internal/workloads"
 )
 
-const workloadsUsage = `usage: compute-hub-agent workloads setup --token <setup token> [--memory <MB>]
+const workloadsUsage = `usage: compute-hub-agent workloads setup --token <setup token> [--memory <MB>] [--allow-own-images]
        compute-hub-agent workloads remove [--delete-data]`
 
 // cmdWorkloads sets up or removes the account that runs containers. A person
@@ -81,7 +81,8 @@ func workloadsSetup(args []string) error {
 	fs := flag.NewFlagSet("workloads setup", flag.ContinueOnError)
 	configPath := fs.String("config", config.DefaultPath(), "Path to agent config")
 	token := fs.String("token", "", "Setup token from Orbit; not needed to change an existing setup")
-	memory := fs.Int("memory", 0, "Memory in MB for all workloads together (0 = all but 2 GB)")
+	memory := fs.Int("memory", 0, "Memory in MB for all workloads together (0 = as it is, at first all but 2 GB)")
+	own := fs.Bool("allow-own-images", false, "Also run images that do not come with Orbit; =false takes it back")
 	server := fs.String("server", "", "Address of Orbit for the workload account (default: the same as this agent)")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -106,6 +107,11 @@ func workloadsSetup(args []string) error {
 	}
 
 	in := workloads.Install{MemoryMB: *memory, ServerURL: *server}
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "allow-own-images" {
+			in.OwnImages = own
+		}
+	})
 	if *token != "" {
 		var res struct {
 			AgentToken string `json:"agent_token"`
