@@ -319,8 +319,12 @@ func cmdRestore(args []string) error {
 }
 
 // cmdOnce applies one signed change without an installed helper. The agent's
-// command line starts it through sudo and answers "keep" or "undo" on stdin
-// once it has checked the connection. Anything else, including silence, undoes.
+// command line starts it through sudo and says "ask" on stdin once it has
+// checked the connection. Only then is the person asked whether to keep the
+// change. Anything else, including silence, undoes.
+//
+// All questions are asked here: sudo also reads the terminal to pass it on, so
+// a second program asking there would lose answers to it.
 func cmdOnce(args []string) int {
 	fs := flag.NewFlagSet("once", flag.ContinueOnError)
 	device := fs.String("device", "", "Device id in Orbit")
@@ -379,10 +383,10 @@ func cmdOnce(args []string) int {
 		return fail(exitRefused, err)
 	}
 	fmt.Println("ORBIT-APPLIED")
-	answers := make(chan string, 1)
+	answers := make(chan bool, 1)
 	go func() {
 		line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
-		answers <- strings.TrimSpace(line)
+		answers <- strings.TrimSpace(line) == "ask" && ask("Keep the change? Without an answer it is undone in five minutes.")
 	}()
 	keep := false
 	tick := time.NewTicker(time.Second)
@@ -390,8 +394,7 @@ func cmdOnce(args []string) int {
 wait:
 	for {
 		select {
-		case a := <-answers:
-			keep = a == "keep"
+		case keep = <-answers:
 			break wait
 		case <-signals:
 			break wait

@@ -258,11 +258,11 @@ func cmdSecurity(args []string) error {
 			fmt.Println("The check failed:", err)
 		} else {
 			fmt.Println(message)
-			if askTerminal("Keep the change? Without an answer it is undone in five minutes.") {
-				answer = "keep"
-			}
+			answer = "ask"
 		}
+		// The helper asks the person, see cmdOnce there.
 		fmt.Fprintln(in, answer)
+		_ = in.Close()
 	}
 	err = cmd.Wait()
 	var exit *exec.ExitError
@@ -279,15 +279,4 @@ func cmdSecurity(args []string) error {
 	}
 	_, _ = report("failed", "The change failed on the device")
 	return errors.New("the change failed; see the message above")
-}
-
-func askTerminal(question string) bool {
-	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
-	if err != nil {
-		return false
-	}
-	defer tty.Close()
-	fmt.Fprintf(tty, "\n%s [y/N] ", question)
-	line, _ := bufio.NewReader(tty).ReadString('\n')
-	return strings.EqualFold(strings.TrimSpace(line), "y") || strings.EqualFold(strings.TrimSpace(line), "yes")
 }

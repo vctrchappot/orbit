@@ -226,9 +226,10 @@ def by_hand(dev):
     if not dev.plan(tries)["steps"]:
         print("  - applying by hand: nothing to change on this image")
         return
-    for reply, state in ((["y", "n"], "undone"), (["y", "y"], "kept")):
+    # Several rounds: an answer must never get lost between sudo and the helper.
+    for reply, state in (*[(["y", "n"], "undone")] * 6, (["y", "y"], "kept")):
         change_id = dev.start(change=tries, mode="manual")
-        _, out = answer([agent, "security", "apply", change_id, "--config", str(dev.config)], reply)
+        _, out = answer([agent, "security", "apply", change_id, "--config", str(dev.config)], reply, timeout=60)
         got = dev.settled(change_id, (state,))
         check(got["mode"] == "manual", f"applied by hand and {state}\n" if "[y/N]" in out else out)
     if SYSTEM == "Linux":
