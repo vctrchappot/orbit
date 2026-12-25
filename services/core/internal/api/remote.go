@@ -417,6 +417,10 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleStreamUpload(w http.ResponseWriter, r *http.Request) {
+	// Whoever is refused has often sent (part of) the file already. Closing the
+	// connection with it unread resets it, and the answer is lost with it. Go
+	// reads the rest itself, but not for clients that ask for "Connection: close".
+	defer func() { _, _ = io.CopyN(io.Discard, r.Body, 256<<10) }()
 	root, rel, ok := fileTarget(w, r)
 	if !ok {
 		return
