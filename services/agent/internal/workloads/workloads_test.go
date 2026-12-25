@@ -490,3 +490,15 @@ func TestCleanLines(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+func TestCronList(t *testing.T) {
+	for _, before := range []string{"", "ann\n", "ann\nben"} {
+		with := withLine(before, AccountName)
+		if withLine(with, AccountName) != with || !strings.HasSuffix(with, "\n"+AccountName+"\n") && before != "" {
+			t.Errorf("%q becomes %q", before, with)
+		}
+		if after := withoutLine(with, AccountName); strings.TrimSpace(after) != strings.TrimSpace(before) {
+			t.Errorf("%q comes back as %q", before, after)
+		}
+	}
+}

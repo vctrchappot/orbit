@@ -304,7 +304,7 @@ same file in core and agent.
 | core → workload agent | `info_request` | `kind: "workload_logs"`, `params: {id, container}` → `info_response` with `{lines}` or `{error}` |
 | core → workload agent | `update` | None. Install the published signed release, sent once per version after the ordinary agent was updated |
 | core → workload agent | `ping`, `revoked` | As for the ordinary agent |
-| workload agent → core | `workloads_state` | `Report`: limits of the account, a problem if nothing can run, and the state of each workload with the revision it answers. After every change and every 30 seconds |
+| workload agent → core | `workloads_state` | `Report`: limits of the account, a problem if nothing can run, and the state of each workload with the revision it answers. After every change and every 15 seconds |
 
 The workload agent ignores every other message, and core ignores every other message from it.
 

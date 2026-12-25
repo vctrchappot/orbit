@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	checkEvery = 30 * time.Second
+	checkEvery = 15 * time.Second
 	retryFirst = 30 * time.Second
 	retryMost  = 10 * time.Minute
 )

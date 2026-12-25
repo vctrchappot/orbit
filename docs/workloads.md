@@ -1,7 +1,7 @@
 # Workloads
 
 Status: **the first step is built, see [Order](#order). There is no page in the dashboard yet.** The design was
-tried by hand on the server on 2026-12-25; the setup command below has not run on a real device yet.
+tried by hand on the server on 2026-12-25, and the finished commands and API ran there on the same day.
 
 Orbit runs containers (game servers, media, web apps) with rootless Podman. Orbit writes
 Quadlet files, systemd runs them. Orbit itself stays a native service and never depends on them.
@@ -127,7 +127,20 @@ What it taught:
 - Processes in the workload account can reach core on loopback, containers cannot. Core still asks
   for a login there.
 
-Not tried: a real reboot, Jellyfin, `/dev/dri`, several workloads under load, players on the server,
+The finished version, on the same machine:
+
+| Check | Result |
+| --- | --- |
+| Setup | 6.5 s; again without a token it changes the limit and leaves the containers running |
+| Reboot | Healthy 125 s after power-on, port open, world intact, nothing done by hand |
+| Crash | Killed with SIGKILL, healthy again after 54 s |
+| Turned off on the device | All workload ports closed, new installs refused |
+| Remove | Refused while there was data; with `--delete-data` 2 s and nothing left behind |
+
+It also showed that cron jobs of the account would run outside its limits. Setup now puts the account in
+`/etc/cron.deny`, and `remove` takes it out again.
+
+Not tried: Jellyfin, `/dev/dri`, several workloads under load, players on the server,
 anything other than this machine.
 
 ## Order

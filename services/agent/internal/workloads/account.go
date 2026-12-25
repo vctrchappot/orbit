@@ -242,6 +242,80 @@ RestartSec=15
 WantedBy=default.target
 `
 
+const (
+	cronDeny = "/etc/cron.deny"
+	// cronMark remembers that the setup created cronDeny.
+	cronMark = "/var/lib/orbit-workloads/cron-deny-created"
+)
+
+// denyCron keeps the account from planning cron jobs: they would run under cron
+// and outside the account's limits. Nobody else's rights change.
+func denyCron(uid int) error {
+	if _, err := findRoot("crontab"); err != nil {
+		return nil
+	}
+	if !cronAllowed(uid) {
+		return nil
+	}
+	old, err := os.ReadFile(cronDeny)
+	if errors.Is(err, os.ErrNotExist) {
+		// The account may use cron without this file, so everybody may, and a
+		// list with one name keeps it that way for all others.
+		err = os.WriteFile(cronMark, nil, 0o644)
+	}
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(cronDeny, []byte(withLine(string(old), AccountName)), 0o644); err != nil {
+		return err
+	}
+	if cronAllowed(uid) {
+		return errors.New("the account can still plan cron jobs, which would run outside its limits")
+	}
+	return nil
+}
+
+func cronAllowed(uid int) bool {
+	_, err := inside(uid, nil, "crontab", "-l")
+	return err == nil || !strings.Contains(err.Error(), "not allowed")
+}
+
+func allowCron() error {
+	old, err := os.ReadFile(cronDeny)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	rest := withoutLine(string(old), AccountName)
+	if _, err := os.Stat(cronMark); err == nil && strings.TrimSpace(rest) == "" {
+		return os.Remove(cronDeny)
+	}
+	if rest == string(old) {
+		return nil
+	}
+	return os.WriteFile(cronDeny, []byte(rest), 0o644)
+}
+
+func withLine(text, line string) string {
+	text = withoutLine(text, line)
+	if text != "" && !strings.HasSuffix(text, "\n") {
+		text += "\n"
+	}
+	return text + line + "\n"
+}
+
+func withoutLine(text, line string) string {
+	var out strings.Builder
+	for l := range strings.Lines(text) {
+		if strings.TrimSpace(l) != line {
+			out.WriteString(l)
+		}
+	}
+	return out.String()
+}
+
 func dropInDir(uid int) string { return fmt.Sprintf("/etc/systemd/system/user-%d.slice.d", uid) }
 
 // Setup creates the account or brings an existing one up to date. program is
@@ -306,6 +380,9 @@ func Setup(in Install, program string, say func(string)) error {
 	say(fmt.Sprintf("Limited it to %d MB of memory in total, low priority, and the internet without your home network and tailnet.", memory))
 	if len(allowed) > 0 {
 		say("It can still reach " + strings.Join(allowed, ", ") + ", which it needs for Orbit or for looking up names.")
+	}
+	if err := denyCron(uid); err != nil {
+		return err
 	}
 	if _, err := root(nil, "loginctl", "enable-linger", AccountName); err != nil {
 		return err
@@ -420,6 +497,9 @@ func Remove(deleteData bool, say func(string)) error {
 	}
 	_ = os.Remove(filepath.Join(dropInDir(uid), sliceFile))
 	_ = os.Remove(dropInDir(uid)) // only if nobody else put something there
+	if err := allowCron(); err != nil {
+		say("Note: remove the line " + AccountName + " from " + cronDeny + " by hand: " + err.Error())
+	}
 	_ = os.RemoveAll(filepath.Dir(markPath))
 	if _, err := root(nil, "systemctl", "daemon-reload"); err != nil {
 		return err
