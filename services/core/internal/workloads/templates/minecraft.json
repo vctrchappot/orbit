@@ -1,0 +1,29 @@
+{
+  "id": "minecraft",
+  "name": "Minecraft server",
+  "description": "A Java Edition server for you and your friends. Only the players you name can join.",
+  "license": { "name": "Minecraft EULA", "url": "https://aka.ms/MinecraftEULA" },
+  "options": [
+    { "key": "players", "label": "Players who may join", "help": "Minecraft names, separated by commas", "required": true,
+      "pattern": "^[A-Za-z0-9_]{2,16}(,[A-Za-z0-9_]{2,16}){0,49}$", "env": "WHITELIST" },
+    { "key": "operators", "label": "Players who may use commands", "help": "Minecraft names, separated by commas",
+      "pattern": "^[A-Za-z0-9_]{2,16}(,[A-Za-z0-9_]{2,16}){0,9}$", "env": "OPS" },
+    { "key": "max_players", "label": "Players at the same time", "default": "5", "min": 1, "max": 50, "env": "MAX_PLAYERS" },
+    { "key": "memory_mb", "label": "Memory in MB", "default": "3584", "min": 2560, "max": 32768, "memory": { "env": "MEMORY", "reserve_mb": 1024 } }
+  ],
+  "containers": [
+    {
+      "name": "server",
+      "image": "docker.io/itzg/minecraft-server@sha256:4f89881b79a977bd64c1eb1a432bdd709a6218c024c4d89a1c9251018bab948e",
+      "env": {
+        "EULA": "TRUE", "TYPE": "VANILLA", "VIEW_DISTANCE": "8", "SIMULATION_DISTANCE": "6",
+        "ENABLE_WHITELIST": "TRUE", "ENFORCE_WHITELIST": "TRUE"
+      },
+      "user": 1000, "memory_mb": 3584, "cpus": 4, "pids": 512, "stop_seconds": 60,
+      "health": { "command": ["mc-health"], "interval_seconds": 10, "start_seconds": 600 },
+      "volumes": [{ "name": "data", "path": "/data" }],
+      "ports": [{ "container": 25565 }]
+    }
+  ],
+  "access": [{ "name": "Minecraft", "container": "server", "container_port": 25565, "port": 25565 }]
+}

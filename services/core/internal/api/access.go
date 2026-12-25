@@ -48,6 +48,13 @@ var routePermissions = map[string]string{
 	"POST /api/v1/devices/{id}/security/plan":       model.PermSecurity,
 	"POST /api/v1/devices/{id}/security/changes":    model.PermSecurity,
 	"POST /api/v1/devices/{id}/security/helper/off": model.PermSecurity,
+
+	"POST /api/v1/devices/{id}/workloads/setup":           model.PermManage,
+	"POST /api/v1/devices/{id}/workloads/revoke":          model.PermManage,
+	"POST /api/v1/devices/{id}/workloads":                 model.PermManage,
+	"DELETE /api/v1/devices/{id}/workloads/{workload}":    model.PermManage,
+	"PUT /api/v1/devices/{id}/workloads/{workload}/state": model.PermServices,
+	"GET /api/v1/devices/{id}/workloads/{workload}/logs":  model.PermServices,
 }
 
 // actionPermission is what a device action needs beyond its role.

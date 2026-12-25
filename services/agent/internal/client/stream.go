@@ -50,7 +50,7 @@ func sendMessage(ctx context.Context, conn *websocket.Conn, m streamMessage) err
 }
 
 func (r *Runner) streamURL(id string) (string, error) {
-	ws, err := wsEndpoint(r.cfg.ServerURL)
+	ws, err := wsEndpoint(r.cfg.ServerURL, "/api/v1/agent/ws")
 	if err != nil {
 		return "", err
 	}

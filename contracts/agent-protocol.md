@@ -290,6 +290,30 @@ command, once) and `POST …/security/changes/{id}/result` (`state` applied|kept
 The helper program itself comes from `/api/v1/agent/helper/…` and is checked against the
 release key the device trusts.
 
+## Workloads (the second identity)
+
+A device can have a second agent, in a locked account that only runs containers (see
+[docs/workloads.md](../docs/workloads.md)). It connects to `/api/v1/agent/workloads/ws` with its own token
+(`chw_…`). That token opens nothing else except the signed agent releases, and the token of the ordinary
+agent does not open this connection. The payload types are in `internal/workloads/spec.go`, which is the
+same file in core and agent.
+
+| Direction | Type | Payload |
+| --- | --- | --- |
+| core → workload agent | `workloads` | `{workloads: Workload[]}`: the whole list with revisions. Sent on connect and after every change. A workload missing from the list is left alone; removing needs `wanted: "removed"` |
+| core → workload agent | `info_request` | `kind: "workload_logs"`, `params: {id, container}` → `info_response` with `{lines}` or `{error}` |
+| core → workload agent | `update` | None. Install the published signed release, sent once per version after the ordinary agent was updated |
+| core → workload agent | `ping`, `revoked` | As for the ordinary agent |
+| workload agent → core | `workloads_state` | `Report`: limits of the account, a problem if nothing can run, and the state of each workload with the revision it answers. After every change and every 30 seconds |
+
+The workload agent ignores every other message, and core ignores every other message from it.
+
+The ordinary agent opens the ports, because its account may use Tailscale: `info_request` with
+`kind: "workload_ports"` and `params: {ports: [{name, port, host}]}`. The list is complete. The agent closes
+other ports that lead to the range 21000 to 21999 on loopback and never touches an entry that leads elsewhere.
+It answers `{host, ports: [{port, error?}], error?}`. Its heartbeat has `capabilities.workloads` when the owner
+allowed this with `--allow-workloads`.
+
 ## Reconnect Policy
 
 - Exponential backoff starting at 2s, multiplier 1.8, max 60s, ±20% jitter.

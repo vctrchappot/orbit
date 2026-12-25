@@ -128,6 +128,8 @@ export interface DeviceCapabilities {
   security?: boolean;
   /** Mirrors the local --allow-ssh-keys opt-in. */
   ssh_keys?: boolean;
+  /** The device allows workloads (--allow-workloads). */
+  workloads?: boolean;
   metrics: string[];
 }
 
@@ -459,6 +461,76 @@ export interface MetricPoint {
   gpu_usage_percent?: number;
   gpu_memory_used_bytes?: number;
   gpu_temperature_c?: number;
+}
+
+/** The locked account of a device that runs its containers. */
+export interface WorkloadAccount {
+  set_up: boolean;
+  allowed: boolean;
+  online: boolean;
+  agent_version?: string;
+  runtime?: string;
+  /** Most memory that all workloads together may use. */
+  memory_mb?: number;
+  cpus?: number;
+  /** Why nothing can run. */
+  problem?: string;
+}
+
+/** "unknown" without a connection, "pending" until the device answered the newest change. */
+export type WorkloadState =
+  | "unknown"
+  | "pending"
+  | "downloading"
+  | "starting"
+  | "running"
+  | "unhealthy"
+  | "stopping"
+  | "stopped"
+  | "failed"
+  | "removed";
+
+export interface WorkloadAccess {
+  name: string;
+  port: number;
+  /** Name of the device on the tailnet. */
+  address?: string;
+  open: boolean;
+  message?: string;
+}
+
+export interface Workload {
+  id: string;
+  name: string;
+  template: string;
+  wanted: "running" | "stopped" | "removed";
+  state: WorkloadState;
+  message?: string;
+  memory_mb: number;
+  memory_bytes?: number;
+  started_at?: string;
+  created_at: string;
+  access: WorkloadAccess[];
+}
+
+/** One question of a template: a number when max is set, otherwise text. */
+export interface WorkloadOption {
+  key: string;
+  label: string;
+  help?: string;
+  required?: boolean;
+  default?: string;
+  pattern?: string;
+  min?: number;
+  max?: number;
+}
+
+export interface WorkloadTemplate {
+  id: string;
+  name: string;
+  description: string;
+  license?: { name: string; url: string };
+  options: WorkloadOption[];
 }
 
 export interface EnrollmentToken {
@@ -1242,6 +1314,63 @@ export class ComputeHubClient {
     return this.request<void>(`/api/v1/enrollment-tokens/${encodeURIComponent(id)}`, {
       method: "DELETE",
     });
+  }
+
+  // Workloads
+  listWorkloadTemplates() {
+    return this.request<{ templates: WorkloadTemplate[] }>("/api/v1/workload-templates");
+  }
+
+  listWorkloads(deviceId: string) {
+    return this.request<{ account: WorkloadAccount; workloads: Workload[] }>(this.workloadsPath(deviceId));
+  }
+
+  /** The token and the command for the setup on the device. Both are shown once. */
+  startWorkloadSetup(deviceId: string) {
+    return this.request<{ token: string; expires_at: string; command: string }>(`${this.workloadsPath(deviceId)}/setup`, {
+      method: "POST",
+    });
+  }
+
+  revokeWorkloadAccount(deviceId: string) {
+    return this.request<void>(`${this.workloadsPath(deviceId)}/revoke`, {
+      method: "POST",
+      body: JSON.stringify({ confirm: true }),
+    });
+  }
+
+  installWorkload(
+    deviceId: string,
+    payload: { template: string; name?: string; options: Record<string, string>; accept_license?: boolean }
+  ) {
+    return this.request<{ workload: Workload }>(this.workloadsPath(deviceId), {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  setWorkloadState(deviceId: string, id: string, wanted: "running" | "stopped") {
+    return this.request<{ workload: Workload }>(`${this.workloadsPath(deviceId, id)}/state`, {
+      method: "PUT",
+      body: JSON.stringify({ wanted, confirm: true }),
+    });
+  }
+
+  removeWorkload(deviceId: string, id: string, deleteData: boolean) {
+    return this.request<{ workload: Workload }>(this.workloadsPath(deviceId, id), {
+      method: "DELETE",
+      body: JSON.stringify({ confirm: true, delete_data: deleteData }),
+    });
+  }
+
+  getWorkloadLogs(deviceId: string, id: string, container?: string) {
+    const query = container ? `?container=${encodeURIComponent(container)}` : "";
+    return this.request<{ lines: string[] }>(`${this.workloadsPath(deviceId, id)}/logs${query}`);
+  }
+
+  private workloadsPath(deviceId: string, id?: string) {
+    const base = `/api/v1/devices/${encodeURIComponent(deviceId)}/workloads`;
+    return id ? `${base}/${encodeURIComponent(id)}` : base;
   }
 
   // Audit & history

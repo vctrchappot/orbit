@@ -1,9 +1,33 @@
-# Workloads (design)
+# Workloads
 
-Status: **design, tried on the server on 2026-12-25, not built yet.**
+Status: **the first step is built, see [Order](#order). There is no page in the dashboard yet.** The design was
+tried by hand on the server on 2026-12-25; the setup command below has not run on a real device yet.
 
 Orbit runs containers (game servers, media, web apps) with rootless Podman. Orbit writes
 Quadlet files, systemd runs them. Orbit itself stays a native service and never depends on them.
+
+## Setting up a device
+
+Needs Linux with systemd, Podman 5 or newer, `uidmap` and Tailscale. An administrator creates a setup token
+(`POST /api/v1/devices/{id}/workloads/setup`, valid once, for 15 minutes) and runs this on the device, as the
+user of the Orbit agent:
+
+```bash
+compute-hub-agent workloads setup --token <token>    # --memory <MB>: for all workloads together
+```
+
+It asks for `sudo` once and then creates the account, its limits and the workload agent. Nothing with
+administrator rights stays behind. Run it again without a token to change the memory or repair something. It
+restarts the Orbit agent, which ends CI jobs that are running on it.
+
+```bash
+compute-hub-agent workloads remove                   # refuses while there is data
+compute-hub-agent workloads remove --delete-data     # also deletes worlds and other data for good
+compute-hub-agent configure --allow-workloads=false  # keep everything, but open no ports and install nothing new
+```
+
+The account cannot reach the home network or the tailnet. Two addresses are let through if they are private: that
+of Orbit, when it runs on another device, and that of the name server, when it is the router. Setup prints them.
 
 ## One device, two identities
 
@@ -15,7 +39,7 @@ Quadlet files, systemd runs them. Orbit itself stays a native service and never 
 
 Both belong to one device in Orbit. The workload identity has its own revocable token, stored
 in a new table beside the device (migration `0014`), and its own slot in the hub. It never
-creates a device, and a dashboard shows "Containers: ready" on the existing one.
+creates a device. An administrator can revoke it alone; revoking the device revokes both.
 
 ## Specification
 
@@ -23,30 +47,32 @@ Core keeps the wanted state, the agent makes it so and reports what is really th
 same revision twice changes nothing.
 
 ```text
-Workload  id, name, device, template?, revision, wanted (running|stopped), exposure[]
-Container name, image@sha256, args[], env{}, secrets[], user, health, limits, mounts[], ports[]
+Workload  id, name, revision, wanted (running|stopped|removed), delete_data, containers[]
+Container name, image@sha256, args[], env{}, user, health, limits, volumes[], ports[], stop time
 Limits    memory, cpus, pids          (required)
-Mount     named volume | approved folder on the device (read-only by default)
 Health    command[], interval, start time   (required)
-Hooks     before/after backup: fixed argument lists run inside the container
 ```
 
+- The specification is one file, `internal/workloads/spec.go`, that is the same in core and agent. A test
+  compares them.
+- Not in it yet, because no template needs them: secrets, folders of the device, and commands before and after
+  a backup.
 - A workload has a list of containers from the start; they share one private network.
 - A template (Minecraft, Jellyfin) is data that fills in this specification. Nothing in core or the
   agent knows an application by name.
 - Core and agent both validate. Each value becomes one checked Quadlet field; raw Podman options,
-  line breaks and systemd `%` specifiers are refused.
+  line breaks, quotes, `$` and systemd `%` specifiers are refused.
 - Cannot be expressed: privileged mode, host network or PID, added capabilities, the runtime
-  socket, free host paths, running as root in the container without a reason in the template.
-- The agent sits behind a small interface (`apply`, `remove`, `state`, `logs`, `export`, `import`).
+  socket, host folders, running as root in the container.
+- The agent sits behind a small interface (`Info`, `Start`, `Stop`, `Remove`, `State`, `Logs`).
   Podman is the only implementation until a second one is needed.
 
 ## Resources
 
 systemd limits the whole account (`user-<uid>.slice`), so no workload can take what Orbit needs,
 whatever the server asks for. Inside, every container has its own limits, and core refuses to
-place more memory than the account has. CI jobs move to the same account and count against the
-same budget; the CI scheduler asks that budget instead of only looking at its own jobs.
+place more memory than the account has. In the next step CI jobs move to the same account and count
+against the same budget; the CI scheduler then asks that budget instead of only looking at its own jobs.
 
 ## Network
 
@@ -55,13 +81,13 @@ in both directions, so who gets in is decided outside the container:
 
 | Exposure | How | Who allows it |
 | --- | --- | --- |
-| Private (default) | `tailscale serve` to the loopback port | Operator |
-| Home network | The management agent relays the port (TCP); the firewall opens only through `orbit-helper` or by hand | Admin, per service, with password |
+| Private (default) | `tailscale serve` to the loopback port, by the management agent | Admin, by installing the workload |
+| Home network (later) | The management agent relays the port (TCP); the firewall opens only through `orbit-helper` or by hand | Admin, per service, with password |
 | Public | Off. Web apps could use Tailscale Funnel later; Minecraft cannot, it does not speak TLS | Admin, per service, with password and a clear warning |
 
 Relays hide the client's address from the application, so IP bans do not work.
 
-## Data
+## Data (later)
 
 Backup: run the hook, export the volumes, run the hook, note the checksum and image digest.
 Verify: import into a new volume and start it without network until it is healthy.
@@ -104,19 +130,10 @@ What it taught:
 Not tried: a real reboot, Jellyfin, `/dev/dri`, several workloads under load, players on the server,
 anything other than this machine.
 
-## Rules this needs (owner's decision, not yet in AGENTS.md)
-
-1. A person runs one setup command on the device, once, as administrator. It creates the account,
-   its limits and nothing else. The agent never asks for these rights, and the command can remove
-   everything again.
-2. Workloads need `--allow-workloads` on the device. Only typed specifications, only templates at
-   first. Own images need an admin, the password and a second switch on the device.
-3. Management endpoints stay private. A workload may be opened to the home network or the public only
-   per service, by an admin with the password, and is listed under Security.
-
 ## Order
 
-1. Setup command, second identity, specification, Quadlet writer; Minecraft as the first template.
+1. **Built:** setup command, second identity, specification, Quadlet writer, private access, API, Minecraft as
+   the first template.
 2. Page for workloads: install, start, stop, logs, usage, health, push messages; shared budget with CI.
 3. Backups, verified restore, updates with rollback.
 4. Jellyfin and home network access. Then own images and several containers per workload.

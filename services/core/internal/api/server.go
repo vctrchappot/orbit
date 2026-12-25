@@ -49,6 +49,7 @@ type Server struct {
 	live       map[*liveUse]bool // guarded by liveMu
 	security   *securityState
 	energy     *energy.Tracker
+	workloads  *workloadState
 	sshTickets map[string]pendingSSHTicket
 	logger     *slog.Logger
 	mux        *http.ServeMux
@@ -84,6 +85,7 @@ func NewServer(cfg config.Config, st *store.Store, h *hub.Hub, aud *audit.Record
 		startUpdater: startUpdaterUnit,
 		live:         map[*liveUse]bool{},
 		security:     newSecurityState(cfg, logger),
+		workloads:    newWorkloadState(),
 
 		remoteTickets:    map[string]remoteTicket{},
 		passwordFailures: map[string][]time.Time{},
@@ -137,6 +139,7 @@ func (s *Server) routes() {
 	s.registerAccessRoutes()
 	s.registerSecurityRoutes()
 	s.registerEnergyRoutes()
+	s.registerWorkloadRoutes()
 
 	// Health
 	s.mux.HandleFunc("GET /healthz", s.handleHealthz)
@@ -177,8 +180,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/agent/install/{os}", s.handleInstallScript)
 	s.mux.HandleFunc("GET /api/v1/agent/install/files/{platform}/{name}", s.handleInstallFile)
 	s.mux.Handle("GET /api/v1/agent-releases", s.requireAuth(model.RoleViewer, http.HandlerFunc(s.handleAgentReleaseInfo)))
-	s.mux.HandleFunc("GET /api/v1/agent/releases/manifest", s.requireAgent(s.handleAgentReleaseManifest))
-	s.mux.HandleFunc("GET /api/v1/agent/releases/files/{platform}/{name}", s.requireAgent(s.handleAgentReleaseFile))
+	s.mux.HandleFunc("GET /api/v1/agent/releases/manifest", s.requireAnyAgent(s.handleAgentReleaseManifest))
+	s.mux.HandleFunc("GET /api/v1/agent/releases/files/{platform}/{name}", s.requireAnyAgent(s.handleAgentReleaseFile))
 
 	// Audit logs & history
 	s.mux.Handle("GET /api/v1/audit-logs", s.requireAuth(model.RoleViewer, http.HandlerFunc(s.handleListAuditLogs)))
@@ -827,6 +830,7 @@ func (s *Server) handleDeleteDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.hub.RevokeAndDisconnect(id)
+	s.hub.RevokeAndDisconnect(hub.WorkloadSlot(id))
 	s.tunnels.CloseDevice(id)
 	if err := s.store.DeleteDevice(r.Context(), id); err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to delete device")
@@ -1114,7 +1118,13 @@ func (s *Server) handleRevokeAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.hub.RevokeAndDisconnect(id)
+	s.hub.RevokeAndDisconnect(hub.WorkloadSlot(id))
 	s.tunnels.CloseDevice(id)
+	// Whoever does not trust the device any more means both of its identities.
+	if err := s.store.RevokeWorkloadAccount(r.Context(), id); err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to revoke agent")
+		return
+	}
 	dev, err := s.store.RevokeDeviceAgent(r.Context(), id)
 	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "not_found", "Device not found")
@@ -1431,6 +1441,7 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 	defer connCancel()
 	go hub.Keepalive(connCtx, conn, connCancel)
 
+	portsSynced := false // since this connection, with what the owner allows now
 	for {
 		_, data, err := conn.Read(connCtx)
 		if err != nil {
@@ -1455,6 +1466,10 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			s.hub.Broadcast("device.updated", updated)
+			if !portsSynced {
+				portsSynced = true
+				go s.openWorkloadPorts(context.WithoutCancel(r.Context()), dev.ID)
+			}
 			if c := updated.Capabilities.CI; c != nil {
 				s.ci.Reconcile(r.Context(), updated.ID, c.Running)
 			}

@@ -1,0 +1,7 @@
+# Written by Orbit. Changes are overwritten.
+[Unit]
+Description=Orbit network: Game night
+
+[Network]
+NetworkName=orbit-wl_0123456789ab
+Label=orbit.workload=wl_0123456789ab

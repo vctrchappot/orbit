@@ -1,0 +1,42 @@
+# Written by Orbit. Changes are overwritten.
+[Unit]
+Description=Orbit workload: Game night
+StartLimitIntervalSec=3600
+StartLimitBurst=5
+
+[Container]
+ContainerName=orbit-wl_0123456789ab-app-server
+Image=docker.io/itzg/minecraft-server@sha256:4444444444444444444444444444444444444444444444444444444444444444
+Label=orbit.workload=wl_0123456789ab
+Environment="EULA=TRUE"
+Environment="MOTD=Hello there; all"
+Environment="TYPE=VANILLA"
+Network=orbit-wl_0123456789ab.network
+NetworkAlias=server
+Volume=orbit-wl_0123456789ab-data-data.volume:/data:U
+PublishPort=127.0.0.1:21000:25565
+User=1000
+Group=1000
+ReadOnly=true
+DropCapability=all
+NoNewPrivileges=true
+Memory=3584m
+PidsLimit=512
+StopTimeout=60
+HealthCmd=mc-health
+HealthInterval=10s
+HealthTimeout=10s
+HealthRetries=3
+HealthStartPeriod=600s
+Notify=healthy
+
+[Service]
+CPUQuota=150%
+Restart=on-failure
+RestartSec=10
+SuccessExitStatus=143
+TimeoutStartSec=900
+TimeoutStopSec=90
+
+[Install]
+WantedBy=default.target

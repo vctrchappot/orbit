@@ -1,0 +1,721 @@
+package api
+
+// Workloads: containers that a person runs on a device with Orbit. The control
+// plane keeps what is wanted, the workload agent makes it so and reports what is
+// really there. The management agent of the same device only opens the ports.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/vctr/compute-hub/services/core/internal/audit"
+	"github.com/vctr/compute-hub/services/core/internal/auth"
+	"github.com/vctr/compute-hub/services/core/internal/hub"
+	"github.com/vctr/compute-hub/services/core/internal/model"
+	"github.com/vctr/compute-hub/services/core/internal/releases"
+	"github.com/vctr/compute-hub/services/core/internal/store"
+	"github.com/vctr/compute-hub/services/core/internal/workloads"
+)
+
+const workloadSetupTTL = 15 * time.Minute
+
+// workloadState holds only what devices said since the last start. It is not
+// saved: a state that nobody confirmed any more is "unknown", not the old one.
+type workloadState struct {
+	mu      sync.Mutex
+	reports map[string]workloads.Report
+	ports   map[string]devicePorts
+	updated map[string]string // device -> version it was asked to install
+
+	change  sync.Mutex // one change of the list at a time, so that ports stay unique
+	portsMu sync.Mutex // one request to open ports at a time, so that the last one wins
+}
+
+type devicePorts struct {
+	host   string
+	err    string
+	byPort map[int]string // error or ""
+}
+
+func newWorkloadState() *workloadState {
+	return &workloadState{reports: map[string]workloads.Report{}, ports: map[string]devicePorts{}, updated: map[string]string{}}
+}
+
+func (s *Server) registerWorkloadRoutes() {
+	handle := func(pattern string, role model.Role, fn http.HandlerFunc) {
+		s.mux.Handle(pattern, s.requireSession(role, fn))
+	}
+	handle("GET /api/v1/workload-templates", model.RoleViewer, s.handleWorkloadTemplates)
+	handle("GET /api/v1/devices/{id}/workloads", model.RoleViewer, s.handleListWorkloads)
+	handle("POST /api/v1/devices/{id}/workloads/setup", model.RoleAdmin, s.handleWorkloadSetup)
+	handle("POST /api/v1/devices/{id}/workloads/revoke", model.RoleAdmin, s.handleWorkloadRevoke)
+	handle("POST /api/v1/devices/{id}/workloads", model.RoleAdmin, s.handleInstallWorkload)
+	handle("PUT /api/v1/devices/{id}/workloads/{workload}/state", model.RoleOperator, s.handleWorkloadWanted)
+	handle("GET /api/v1/devices/{id}/workloads/{workload}/logs", model.RoleOperator, s.handleWorkloadLogs)
+	handle("DELETE /api/v1/devices/{id}/workloads/{workload}", model.RoleAdmin, s.handleRemoveWorkload)
+
+	// The setup command runs beside the management agent and needs its token too.
+	s.mux.HandleFunc("POST /api/v1/agent/workloads/enroll", s.requireAgent(s.handleEnrollWorkloads))
+	s.mux.HandleFunc("POST /api/v1/agent/workloads/removed", s.requireAgent(s.handleWorkloadsRemoved))
+	s.mux.HandleFunc("GET /api/v1/agent/workloads/ws", s.handleWorkloadWS)
+}
+
+// ---------- what people see ----------
+
+type workloadAccessView struct {
+	Name    string `json:"name"`
+	Port    int    `json:"port"`
+	Address string `json:"address,omitempty"`
+	Open    bool   `json:"open"`
+	Message string `json:"message,omitempty"`
+}
+
+type workloadView struct {
+	ID          string               `json:"id"`
+	Name        string               `json:"name"`
+	Template    string               `json:"template"`
+	Wanted      string               `json:"wanted"`
+	State       string               `json:"state"`
+	Message     string               `json:"message,omitempty"`
+	MemoryMB    int                  `json:"memory_mb"`
+	MemoryBytes int64                `json:"memory_bytes,omitempty"`
+	StartedAt   *time.Time           `json:"started_at,omitempty"`
+	CreatedAt   time.Time            `json:"created_at"`
+	Access      []workloadAccessView `json:"access"`
+}
+
+type workloadAccountView struct {
+	SetUp        bool   `json:"set_up"`
+	Allowed      bool   `json:"allowed"`
+	Online       bool   `json:"online"`
+	AgentVersion string `json:"agent_version,omitempty"`
+	Runtime      string `json:"runtime,omitempty"`
+	MemoryMB     int    `json:"memory_mb,omitempty"`
+	CPUs         int    `json:"cpus,omitempty"`
+	Problem      string `json:"problem,omitempty"`
+}
+
+func (s *Server) workloadAccount(ctx context.Context, dev model.Device) (workloadAccountView, error) {
+	ready, err := s.store.WorkloadAccountReady(ctx, dev.ID)
+	v := workloadAccountView{SetUp: ready, Allowed: dev.Capabilities.Workloads}
+	s.workloads.mu.Lock()
+	defer s.workloads.mu.Unlock()
+	if rep, ok := s.workloads.reports[dev.ID]; ok && s.hub.IsAgentConnected(hub.WorkloadSlot(dev.ID)) {
+		v.Online = true
+		v.AgentVersion, v.Runtime, v.MemoryMB, v.CPUs, v.Problem = rep.AgentVersion, rep.Runtime, rep.MemoryMB, rep.CPUs, rep.Problem
+	}
+	return v, err
+}
+
+func (s *Server) viewWorkload(w store.WorkloadRow) workloadView {
+	v := workloadView{ID: w.ID, Name: w.Name, Template: w.Template, Wanted: w.Wanted, State: "unknown",
+		MemoryMB: w.MemoryMB(), CreatedAt: w.CreatedAt, Access: []workloadAccessView{}}
+	s.workloads.mu.Lock()
+	defer s.workloads.mu.Unlock()
+	if rep, ok := s.workloads.reports[w.DeviceID]; !ok || !s.hub.IsAgentConnected(hub.WorkloadSlot(w.DeviceID)) {
+		v.Message = "The device does not report its containers right now"
+	} else {
+		v.State = "pending"
+		for _, r := range rep.Workloads {
+			if r.ID == w.ID && r.Revision == w.Revision {
+				v.State, v.Message, v.MemoryBytes, v.StartedAt = r.State, r.Message, r.MemoryBytes, r.StartedAt
+			}
+		}
+	}
+	ports := s.workloads.ports[w.DeviceID]
+	for _, a := range w.Access {
+		view := workloadAccessView{Name: a.Name, Port: a.Port, Address: ports.host, Message: ports.err}
+		if msg, known := ports.byPort[a.Port]; known {
+			view.Open, view.Message = msg == "", msg
+		}
+		v.Access = append(v.Access, view)
+	}
+	return v
+}
+
+func (s *Server) workloadsChanged(deviceID string) {
+	s.hub.Broadcast("workloads.updated", map[string]string{"device_id": deviceID})
+}
+
+func (s *Server) handleWorkloadTemplates(w http.ResponseWriter, _ *http.Request) {
+	type view struct {
+		ID          string             `json:"id"`
+		Name        string             `json:"name"`
+		Description string             `json:"description"`
+		License     *workloads.License `json:"license,omitempty"`
+		Options     []workloads.Option `json:"options"`
+	}
+	out := []view{}
+	for _, t := range workloads.Templates {
+		out = append(out, view{t.ID, t.Name, t.Description, t.License, t.Options})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"templates": out})
+}
+
+// workloadDevice loads the device of the request or answers for the caller.
+func (s *Server) workloadDevice(w http.ResponseWriter, r *http.Request) (model.Device, bool) {
+	dev, err := s.store.GetDevice(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, "not_found", "Device not found")
+		return model.Device{}, false
+	}
+	return dev, true
+}
+
+// workload loads the workload of the request or answers for the caller.
+func (s *Server) workload(w http.ResponseWriter, r *http.Request) (store.WorkloadRow, bool) {
+	list, err := s.store.ListWorkloads(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to load the workloads")
+		return store.WorkloadRow{}, false
+	}
+	i := slices.IndexFunc(list, func(row store.WorkloadRow) bool { return row.ID == r.PathValue("workload") })
+	if i < 0 {
+		writeError(w, http.StatusNotFound, "not_found", "Workload not found")
+		return store.WorkloadRow{}, false
+	}
+	return list[i], true
+}
+
+func (s *Server) handleListWorkloads(w http.ResponseWriter, r *http.Request) {
+	dev, ok := s.workloadDevice(w, r)
+	if !ok {
+		return
+	}
+	account, err := s.workloadAccount(r.Context(), dev)
+	list, listErr := s.store.ListWorkloads(r.Context(), dev.ID)
+	if err != nil || listErr != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to load the workloads")
+		return
+	}
+	views := []workloadView{}
+	for _, row := range list {
+		views = append(views, s.viewWorkload(row))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"account": account, "workloads": views})
+}
+
+// ---------- the account ----------
+
+func (s *Server) handleWorkloadSetup(w http.ResponseWriter, r *http.Request) {
+	dev, ok := s.workloadDevice(w, r)
+	if !ok {
+		return
+	}
+	if dev.OS != "linux" {
+		writeError(w, http.StatusBadRequest, "unsupported", "Workloads run on Linux devices only for now")
+		return
+	}
+	token, expires, err := s.store.CreateWorkloadSetup(r.Context(), dev.ID, workloadSetupTTL)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to create the setup token")
+		return
+	}
+	s.auditSecurity(r, dev.ID, "workloads.setup_started", "workload_account", dev.ID, nil)
+	writeJSON(w, http.StatusCreated, map[string]any{"token": token, "expires_at": expires,
+		"command": "compute-hub-agent workloads setup --token " + token})
+}
+
+func (s *Server) handleEnrollWorkloads(w http.ResponseWriter, r *http.Request) {
+	dev := agentFromCtx(r)
+	var req struct {
+		Token string `json:"token"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_body", "Invalid JSON payload")
+		return
+	}
+	entry := audit.Entry{ActorType: "agent", ActorEmail: dev.Name, DeviceID: &dev.ID, Action: "workloads.enrolled",
+		ResourceType: "workload_account", ResourceID: dev.ID, Outcome: "success", IPAddress: audit.ClientIP(r), UserAgent: r.UserAgent()}
+	token, err := s.store.EnrollWorkloads(r.Context(), dev.ID, strings.TrimSpace(req.Token))
+	if errors.Is(err, store.ErrInvalidToken) {
+		entry.Action, entry.Outcome = "workloads.enroll_failed", "denied"
+		s.audit.Record(r.Context(), entry)
+		writeError(w, http.StatusUnauthorized, "invalid_token", "The setup token is wrong, used, expired or for another device. Create a new one in Orbit.")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to set up the workload account")
+		return
+	}
+	s.hub.RevokeAndDisconnect(hub.WorkloadSlot(dev.ID)) // the old token is void
+	s.audit.Record(r.Context(), entry)
+	s.workloadsChanged(dev.ID)
+	writeJSON(w, http.StatusCreated, map[string]any{"agent_token": token, "device_id": dev.ID, "device_name": dev.Name})
+}
+
+func (s *Server) revokeWorkloads(ctx context.Context, deviceID string) error {
+	if err := s.store.RevokeWorkloadAccount(ctx, deviceID); err != nil {
+		return err
+	}
+	s.hub.RevokeAndDisconnect(hub.WorkloadSlot(deviceID))
+	s.workloadsChanged(deviceID)
+	return nil
+}
+
+// handleWorkloadRevoke takes the account's access to Orbit away. Its containers
+// keep running until somebody removes the account on the device.
+func (s *Server) handleWorkloadRevoke(w http.ResponseWriter, r *http.Request) {
+	dev, ok := s.workloadDevice(w, r)
+	if !ok || !confirmed(w, r, "Taking the workload account's access away") {
+		return
+	}
+	if err := s.revokeWorkloads(r.Context(), dev.ID); err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to revoke the workload account")
+		return
+	}
+	s.auditSecurity(r, dev.ID, "workloads.revoked", "workload_account", dev.ID, nil)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleWorkloadsRemoved is called after the account was deleted on the device.
+func (s *Server) handleWorkloadsRemoved(w http.ResponseWriter, r *http.Request) {
+	dev := agentFromCtx(r)
+	s.workloads.change.Lock()
+	err := errors.Join(s.revokeWorkloads(r.Context(), dev.ID), s.store.ForgetWorkloads(r.Context(), dev.ID))
+	s.workloads.change.Unlock()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to forget the workload account")
+		return
+	}
+	s.audit.Record(r.Context(), audit.Entry{ActorType: "agent", ActorEmail: dev.Name, DeviceID: &dev.ID, Action: "workloads.account_removed",
+		ResourceType: "workload_account", ResourceID: dev.ID, Outcome: "success", IPAddress: audit.ClientIP(r), UserAgent: r.UserAgent()})
+	s.workloadsChanged(dev.ID)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func confirmed(w http.ResponseWriter, r *http.Request, what string) bool {
+	var req struct {
+		Confirm bool `json:"confirm"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_body", "Invalid JSON payload")
+		return false
+	}
+	if !req.Confirm {
+		writeError(w, http.StatusBadRequest, "confirmation_required", what+" requires confirm=true")
+	}
+	return req.Confirm
+}
+
+// ---------- changes ----------
+
+func gigabytes(mb int) string { return strconv.FormatFloat(float64(mb)/1024, 'f', 1, 64) + " GB" }
+
+// room answers why no more memory can be given out, or nothing. The account's
+// limit on the device holds in any case; this only says so early and clearly.
+func room(account workloadAccountView, list []store.WorkloadRow, needMB int) string {
+	for _, row := range list {
+		if row.Wanted == workloads.Running {
+			needMB += row.MemoryMB()
+		}
+	}
+	if needMB > account.MemoryMB {
+		return "The running workloads would need " + gigabytes(needMB) + ", but this device gives them " + gigabytes(account.MemoryMB) + " in total. Stop one or choose less memory."
+	}
+	return ""
+}
+
+func (s *Server) handleInstallWorkload(w http.ResponseWriter, r *http.Request) {
+	dev, ok := s.workloadDevice(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Template      string            `json:"template"`
+		Name          string            `json:"name"`
+		Options       map[string]string `json:"options"`
+		AcceptLicense bool              `json:"accept_license"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_body", "Invalid JSON payload")
+		return
+	}
+	tpl, found := workloads.FindTemplate(req.Template)
+	if !found {
+		writeError(w, http.StatusBadRequest, "unknown_template", "This template does not exist")
+		return
+	}
+	if tpl.License != nil && !req.AcceptLicense {
+		writeError(w, http.StatusBadRequest, "license_required", "You have to accept the "+tpl.License.Name+" first: "+tpl.License.URL)
+		return
+	}
+	account, err := s.workloadAccount(r.Context(), dev)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to load the workload account")
+		return
+	}
+	switch {
+	case !account.SetUp:
+		writeError(w, http.StatusConflict, "not_set_up", "This device is not set up for workloads yet")
+		return
+	case !account.Allowed:
+		writeError(w, http.StatusConflict, "not_allowed", "Workloads are turned off on this device. Allow them there with: compute-hub-agent configure --allow-workloads, then restart the agent")
+		return
+	case !account.Online:
+		writeError(w, http.StatusConflict, "device_offline", "The workload agent of this device is offline")
+		return
+	case account.Problem != "":
+		writeError(w, http.StatusConflict, "not_ready", account.Problem)
+		return
+	}
+
+	s.workloads.change.Lock()
+	defer s.workloads.change.Unlock()
+	list, err := s.store.ListWorkloads(r.Context(), dev.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to load the workloads")
+		return
+	}
+	hosts, ports := map[int]bool{}, map[int]bool{}
+	for _, row := range list {
+		for _, c := range row.Containers {
+			for _, p := range c.Ports {
+				hosts[p.Host] = true
+			}
+		}
+		for _, a := range row.Access {
+			ports[a.Port] = true
+		}
+	}
+	containers, access, err := tpl.Build(req.Options, hosts, ports)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_options", err.Error())
+		return
+	}
+	row := store.WorkloadRow{
+		Workload: workloads.Workload{ID: auth.GenerateID("wl"), Name: strings.TrimSpace(req.Name), Revision: 1, Wanted: workloads.Running, Containers: containers},
+		DeviceID: dev.ID, Template: tpl.ID, Access: access, CreatedBy: userFromCtx(r).Email, CreatedAt: time.Now().UTC(),
+	}
+	if row.Name == "" {
+		row.Name = tpl.Name
+	}
+	if err := row.Validate(); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_workload", err.Error())
+		return
+	}
+	if msg := room(account, list, row.MemoryMB()); msg != "" {
+		writeError(w, http.StatusConflict, "no_room", msg)
+		return
+	}
+	if err := s.store.CreateWorkload(r.Context(), row); err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to save the workload")
+		return
+	}
+	details := map[string]any{"name": row.Name, "template": tpl.ID, "memory_mb": row.MemoryMB()}
+	if tpl.License != nil {
+		details["accepted_license"] = tpl.License.Name
+	}
+	s.auditSecurity(r, dev.ID, "workload.installed", "workload", row.ID, details)
+	s.pushWorkloads(r.Context(), dev.ID)
+	writeJSON(w, http.StatusAccepted, map[string]any{"workload": s.viewWorkload(row)})
+}
+
+func (s *Server) handleWorkloadWanted(w http.ResponseWriter, r *http.Request) {
+	dev, ok := s.workloadDevice(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Wanted  string `json:"wanted"`
+		Confirm bool   `json:"confirm"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_body", "Invalid JSON payload")
+		return
+	}
+	if req.Wanted != workloads.Running && req.Wanted != workloads.Stopped {
+		writeError(w, http.StatusBadRequest, "invalid_state", "Choose running or stopped")
+		return
+	}
+	if req.Wanted == workloads.Stopped && !req.Confirm {
+		writeError(w, http.StatusBadRequest, "confirmation_required", "Stopping a workload requires confirm=true")
+		return
+	}
+	s.workloads.change.Lock()
+	defer s.workloads.change.Unlock()
+	row, ok := s.workload(w, r)
+	if !ok {
+		return
+	}
+	account, err := s.workloadAccount(r.Context(), dev)
+	list, listErr := s.store.ListWorkloads(r.Context(), dev.ID)
+	if err != nil || listErr != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to load the workloads")
+		return
+	}
+	if req.Wanted == workloads.Running {
+		if !account.Allowed {
+			writeError(w, http.StatusConflict, "not_allowed", "Workloads are turned off on this device")
+			return
+		}
+		others := slices.DeleteFunc(list, func(o store.WorkloadRow) bool { return o.ID == row.ID })
+		if msg := room(account, others, row.MemoryMB()); account.Online && msg != "" {
+			writeError(w, http.StatusConflict, "no_room", msg)
+			return
+		}
+	}
+	s.setWanted(w, r, row, req.Wanted, false)
+}
+
+func (s *Server) handleRemoveWorkload(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Confirm    bool `json:"confirm"`
+		DeleteData bool `json:"delete_data"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_body", "Invalid JSON payload")
+		return
+	}
+	if !req.Confirm {
+		writeError(w, http.StatusBadRequest, "confirmation_required", "Removing a workload requires confirm=true")
+		return
+	}
+	s.workloads.change.Lock()
+	defer s.workloads.change.Unlock()
+	if row, ok := s.workload(w, r); ok {
+		s.setWanted(w, r, row, workloads.Removed, req.DeleteData)
+	}
+}
+
+// setWanted saves the change and passes it on. Without a connection the device
+// gets it as soon as it is back.
+func (s *Server) setWanted(w http.ResponseWriter, r *http.Request, row store.WorkloadRow, wanted string, deleteData bool) {
+	err := s.store.SetWorkloadWanted(r.Context(), row.DeviceID, row.ID, wanted, deleteData)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusConflict, "being_removed", "This workload is being removed")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to save the change")
+		return
+	}
+	action := map[string]string{workloads.Running: "workload.started", workloads.Stopped: "workload.stopped", workloads.Removed: "workload.removed"}[wanted]
+	s.auditSecurity(r, row.DeviceID, action, "workload", row.ID, map[string]any{"name": row.Name, "delete_data": deleteData})
+	s.pushWorkloads(r.Context(), row.DeviceID)
+	row.Wanted, row.Revision = wanted, row.Revision+1
+	writeJSON(w, http.StatusAccepted, map[string]any{"workload": s.viewWorkload(row)})
+}
+
+func (s *Server) handleWorkloadLogs(w http.ResponseWriter, r *http.Request) {
+	row, ok := s.workload(w, r)
+	if !ok {
+		return
+	}
+	container := r.URL.Query().Get("container")
+	if container == "" {
+		container = row.Containers[0].Name
+	}
+	if !slices.ContainsFunc(row.Containers, func(c workloads.Container) bool { return c.Name == container }) {
+		writeError(w, http.StatusNotFound, "not_found", "This workload has no such container")
+		return
+	}
+	raw, err := s.hub.Request(r.Context(), hub.WorkloadSlot(row.DeviceID), auth.GenerateID("inf"), "workload_logs",
+		map[string]string{"id": row.ID, "container": container}, 20*time.Second)
+	if errors.Is(err, hub.ErrAgentOffline) {
+		writeError(w, http.StatusConflict, "device_offline", "The workload agent of this device is offline")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusGatewayTimeout, "no_answer", "The device did not answer")
+		return
+	}
+	var res struct {
+		Lines []string `json:"lines"`
+		Error string   `json:"error"`
+	}
+	if json.Unmarshal(raw, &res) != nil || res.Error != "" {
+		writeError(w, http.StatusBadGateway, "no_logs", "The device could not read the log: "+res.Error)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"lines": append([]string{}, res.Lines...)})
+}
+
+// ---------- talking to the device ----------
+
+// pushWorkloads sends the whole list to the workload agent and opens the ports
+// that belong to it. Sending the same list twice changes nothing.
+func (s *Server) pushWorkloads(ctx context.Context, deviceID string) {
+	ctx = context.WithoutCancel(ctx)
+	list, err := s.store.ListWorkloads(ctx, deviceID)
+	if err != nil {
+		s.logger.Error("workloads could not be loaded", "device_id", deviceID, "error", err)
+		return
+	}
+	wanted := []workloads.Workload{}
+	for _, row := range list {
+		wanted = append(wanted, row.Workload)
+	}
+	if err := s.hub.SendToAgent(ctx, hub.WorkloadSlot(deviceID), map[string]any{
+		"type": "workloads", "timestamp": time.Now().UTC(), "payload": map[string]any{"workloads": wanted},
+	}); err != nil && !errors.Is(err, hub.ErrAgentOffline) {
+		s.logger.Warn("workloads could not be sent", "device_id", deviceID, "error", err)
+	}
+	s.workloadsChanged(deviceID)
+	go s.openWorkloadPorts(ctx, deviceID)
+}
+
+// openWorkloadPorts tells the management agent which ports the tailnet may
+// reach. It closes every port that it opened before and that is not in the list.
+func (s *Server) openWorkloadPorts(ctx context.Context, deviceID string) {
+	s.workloads.portsMu.Lock()
+	defer s.workloads.portsMu.Unlock()
+	dev, err := s.store.GetDevice(ctx, deviceID)
+	if err != nil || !s.hub.IsAgentConnected(deviceID) {
+		return
+	}
+	ready, err := s.store.WorkloadAccountReady(ctx, deviceID)
+	if err != nil || !ready && !dev.Capabilities.Workloads {
+		return // nothing to do with workloads
+	}
+	list, err := s.store.ListWorkloads(ctx, deviceID)
+	if err != nil {
+		return
+	}
+	if !dev.Capabilities.Workloads {
+		list = nil // the owner turned them off: close everything
+	}
+	ways := []workloads.Access{}
+	for _, row := range list {
+		if row.Wanted == workloads.Running {
+			ways = append(ways, row.Access...)
+		}
+	}
+	state := devicePorts{byPort: map[int]string{}}
+	raw, err := s.hub.Request(ctx, deviceID, auth.GenerateID("inf"), "workload_ports", map[string]any{"ports": ways}, 30*time.Second)
+	var res workloads.OpenPorts
+	switch {
+	case err != nil:
+		state.err = "The device did not confirm that the port is open"
+	case json.Unmarshal(raw, &res) != nil:
+		state.err = "The device gave no valid answer about the port"
+	default:
+		state.host, state.err = res.Host, res.Error
+		for _, p := range res.Ports {
+			state.byPort[p.Port] = p.Error
+		}
+	}
+	s.workloads.mu.Lock()
+	s.workloads.ports[deviceID] = state
+	s.workloads.mu.Unlock()
+	s.workloadsChanged(deviceID)
+}
+
+// workloadAgent is the device whose workload account sent the request.
+func (s *Server) workloadAgent(r *http.Request) (model.Device, bool) {
+	token, found := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if token = strings.TrimSpace(token); !found || token == "" {
+		return model.Device{}, false
+	}
+	dev, err := s.store.GetDeviceByWorkloadTokenHash(r.Context(), auth.HashToken(token))
+	return dev, err == nil
+}
+
+// handleWorkloadWS is the connection of the second identity. It understands the
+// messages below and nothing else: it cannot report for the device, answer for
+// the management agent, or be asked for a terminal, files, power or tunnels.
+func (s *Server) handleWorkloadWS(w http.ResponseWriter, r *http.Request) {
+	dev, ok := s.workloadAgent(r)
+	if !ok {
+		s.audit.Record(r.Context(), audit.Entry{ActorType: "agent", Action: "workloads.auth_failed", ResourceType: "agent_ws",
+			Outcome: "denied", IPAddress: audit.ClientIP(r), UserAgent: r.UserAgent()})
+		writeError(w, http.StatusUnauthorized, "invalid_agent_token", "Invalid or revoked workload token")
+		return
+	}
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true}) // no browser, bearer token
+	if err != nil {
+		return
+	}
+	conn.SetReadLimit(1 << 20)
+	slot := hub.WorkloadSlot(dev.ID)
+	ac := s.hub.RegisterAgent(slot, conn)
+	record := func(action string) {
+		s.audit.Record(context.WithoutCancel(r.Context()), audit.Entry{ActorType: "agent", ActorEmail: dev.Name, DeviceID: &dev.ID, Action: action,
+			ResourceType: "workload_account", ResourceID: dev.ID, Outcome: "success", IPAddress: audit.ClientIP(r)})
+	}
+	record("workloads.connected")
+	defer func() {
+		_ = conn.Close(websocket.StatusNormalClosure, "closing")
+		if s.hub.UnregisterAgent(ac) {
+			s.workloads.mu.Lock()
+			delete(s.workloads.reports, dev.ID)
+			s.workloads.mu.Unlock()
+			record("workloads.disconnected")
+			s.workloadsChanged(dev.ID)
+		}
+	}()
+	s.workloads.change.Lock() // the list sent last has to be the newest
+	s.pushWorkloads(r.Context(), dev.ID)
+	s.workloads.change.Unlock()
+
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	go hub.Keepalive(ctx, conn, cancel)
+	for {
+		_, data, err := conn.Read(ctx)
+		if err != nil {
+			return
+		}
+		var env model.AgentEnvelope
+		if json.Unmarshal(data, &env) != nil {
+			continue
+		}
+		switch env.Type {
+		case "workloads_state":
+			var rep workloads.Report
+			if json.Unmarshal(env.Payload, &rep) == nil {
+				s.recordWorkloads(ctx, dev.ID, rep)
+			}
+		case "info_response":
+			s.hub.ResolveInfo(slot, env.ID, env.Payload)
+		}
+	}
+}
+
+func (s *Server) recordWorkloads(ctx context.Context, deviceID string, rep workloads.Report) {
+	for i := range rep.Workloads {
+		w := &rep.Workloads[i]
+		if !slices.Contains(workloads.States, w.State) {
+			w.State = "unknown"
+		}
+		if w.State == workloads.Removed {
+			if _, err := s.store.FinishWorkloadRemoval(ctx, deviceID, w.ID, w.Revision); err != nil {
+				s.logger.Error("removed workload could not be deleted", "workload", w.ID, "error", err)
+			}
+		}
+	}
+	s.workloads.mu.Lock()
+	s.workloads.reports[deviceID] = rep
+	s.workloads.mu.Unlock()
+	s.workloadsChanged(deviceID)
+	s.updateWorkloadAgent(ctx, deviceID, rep.AgentVersion)
+}
+
+// updateWorkloadAgent keeps both agents of a device on the same version: when the
+// management agent was updated, the workload agent follows with the same signed
+// release. It is asked once for each version, so a failed update is not repeated.
+func (s *Server) updateWorkloadAgent(ctx context.Context, deviceID, version string) {
+	dev, err := s.store.GetDevice(ctx, deviceID)
+	if err != nil || !releases.Newer(dev.AgentVersion, version) {
+		return
+	}
+	rel, ok := releases.Load(s.cfg.ReleaseDir)
+	if !ok || rel.Version != dev.AgentVersion {
+		return
+	}
+	s.workloads.mu.Lock()
+	asked := s.workloads.updated[deviceID] == rel.Version
+	s.workloads.updated[deviceID] = rel.Version
+	s.workloads.mu.Unlock()
+	if !asked {
+		_ = s.hub.SendToAgent(ctx, hub.WorkloadSlot(deviceID), map[string]any{"type": "update", "timestamp": time.Now().UTC()})
+	}
+}

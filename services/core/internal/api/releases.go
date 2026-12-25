@@ -34,6 +34,19 @@ func (s *Server) requireAgent(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// requireAnyAgent also admits the workload account of a device: it runs the same
+// program and gets its updates from the same place.
+func (s *Server) requireAnyAgent(next http.HandlerFunc) http.HandlerFunc {
+	management := s.requireAgent(next)
+	return func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.workloadAgent(r); ok {
+			next(w, r)
+			return
+		}
+		management(w, r)
+	}
+}
+
 func (s *Server) handleAgentReleaseManifest(w http.ResponseWriter, _ *http.Request) {
 	rel, ok := releases.Load(s.cfg.ReleaseDir)
 	if !ok {

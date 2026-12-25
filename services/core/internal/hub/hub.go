@@ -112,7 +112,13 @@ func (h *Hub) IsAgentConnected(deviceID string) bool {
 func (h *Hub) ConnectedCount() int {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-	return len(h.agents)
+	n := 0
+	for key := range h.agents {
+		if !isWorkloadSlot(key) {
+			n++
+		}
+	}
+	return n
 }
 
 func (h *Hub) RevokeAndDisconnect(deviceID string) {

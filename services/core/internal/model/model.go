@@ -88,6 +88,9 @@ type DeviceCapabilities struct {
 	// keep a block of keys in the agent user's authorized_keys.
 	Security bool `json:"security,omitempty"`
 	SSHKeys  bool `json:"ssh_keys,omitempty"`
+	// Workloads means the owner allowed containers here (--allow-workloads) and
+	// this agent opens their ports to the tailnet.
+	Workloads bool `json:"workloads,omitempty"`
 	// CI is set when the agent was started with --allow-ci.
 	CI *CICapability `json:"ci,omitempty"`
 }

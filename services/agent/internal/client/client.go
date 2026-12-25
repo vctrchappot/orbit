@@ -31,6 +31,7 @@ import (
 	"github.com/vctr/compute-hub/services/agent/internal/services"
 	"github.com/vctr/compute-hub/services/agent/internal/update"
 	"github.com/vctr/compute-hub/services/agent/internal/wake"
+	"github.com/vctr/compute-hub/services/agent/internal/workloads"
 )
 
 // AgentVersion is a variable only so release tests can stamp another number
@@ -156,7 +157,7 @@ func Enroll(ctx context.Context, serverURL, token, deviceName string, allowPower
 	return res, nil
 }
 
-func wsEndpoint(serverURL string) (string, error) {
+func wsEndpoint(serverURL, path string) (string, error) {
 	u, err := url.Parse(strings.TrimRight(serverURL, "/"))
 	if err != nil {
 		return "", err
@@ -170,7 +171,7 @@ func wsEndpoint(serverURL string) (string, error) {
 	default:
 		return "", fmt.Errorf("unsupported server URL scheme %q", u.Scheme)
 	}
-	u.Path = strings.TrimRight(u.Path, "/") + "/api/v1/agent/ws"
+	u.Path = strings.TrimRight(u.Path, "/") + path
 	return u.String(), nil
 }
 
@@ -183,6 +184,10 @@ type Runner struct {
 	ci      *ci.Manager // outlives a connection: jobs keep running across one
 
 	security *security
+	// workloads is set in the workload account; this agent then does nothing else.
+	workloads *workloads.Manager
+	tailnet   workloads.Tailnet
+	portsMu   sync.Mutex
 }
 
 func NewRunner(cfg config.Config, logger *slog.Logger) *Runner {
@@ -190,6 +195,7 @@ func NewRunner(cfg config.Config, logger *slog.Logger) *Runner {
 	prober.SetApps(cfg.Apps)
 	return &Runner{
 		security: newSecurity(cfg, logger),
+		tailnet:  workloads.NewTailnet(),
 		cfg:      cfg,
 		logger:   logger,
 		prober:   prober,
@@ -204,6 +210,11 @@ func (r *Runner) Run(parent context.Context) error {
 	defer cancel()
 	r.upd.stop = cancel // ends the connection and any backoff wait for a restart
 	r.resumeUpdate()
+	once := r.runOnce
+	if r.workloads != nil {
+		once = r.runWorkloads
+		go r.workloads.Run(ctx) // with or without a connection
+	}
 	defer r.ci.Close() // also before an update restarts the agent
 	attempt := 0
 	for {
@@ -214,7 +225,7 @@ func (r *Runner) Run(parent context.Context) error {
 			return nil
 		}
 		started := time.Now()
-		err := r.runOnce(ctx)
+		err := once(ctx)
 		if r.restartRequested() {
 			return ErrRestart
 		}
@@ -261,10 +272,11 @@ type envelope struct {
 	Payload   json.RawMessage `json:"payload,omitempty"`
 }
 
-func (r *Runner) runOnce(ctx context.Context) error {
-	wsURL, err := wsEndpoint(r.cfg.ServerURL)
+// dial connects to the control plane. The returned function sends one message.
+func (r *Runner) dial(ctx context.Context, path string) (*websocket.Conn, func(context.Context, any) error, error) {
+	wsURL, err := wsEndpoint(r.cfg.ServerURL, path)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	dialCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	conn, resp, err := websocket.Dial(dialCtx, wsURL, &websocket.DialOptions{
@@ -275,15 +287,14 @@ func (r *Runner) runOnce(ctx context.Context) error {
 	cancel()
 	if err != nil {
 		if resp != nil && resp.StatusCode == http.StatusUnauthorized {
-			return ErrRevoked
+			return nil, nil, ErrRevoked
 		}
-		return err
+		return nil, nil, err
 	}
-	defer conn.Close(websocket.StatusNormalClosure, "shutdown")
 	conn.SetReadLimit(8 << 20)
 
 	var writeMu sync.Mutex
-	sendJSON := func(sendCtx context.Context, v any) error {
+	return conn, func(sendCtx context.Context, v any) error {
 		b, err := json.Marshal(v)
 		if err != nil {
 			return err
@@ -293,11 +304,19 @@ func (r *Runner) runOnce(ctx context.Context) error {
 		wctx, wcancel := context.WithTimeout(sendCtx, 15*time.Second)
 		defer wcancel()
 		return conn.Write(wctx, websocket.MessageText, b)
+	}, nil
+}
+
+func (r *Runner) runOnce(ctx context.Context) error {
+	conn, sendJSON, err := r.dial(ctx, "/api/v1/agent/ws")
+	if err != nil {
+		return err
 	}
+	defer conn.Close(websocket.StatusNormalClosure, "shutdown")
 
 	caps := r.capabilities()
 	caps.Terminal, caps.Tunnels = r.cfg.AllowTerminal, r.cfg.AllowTunnels
-	caps.Security, caps.SSHKeys = true, r.cfg.AllowSSHKeys
+	caps.Security, caps.SSHKeys, caps.Workloads = true, r.cfg.AllowSSHKeys, r.cfg.AllowWorkloads
 	screen := &screenProbe{address: vncAddress}
 	sendHeartbeatForce := func(hbCtx context.Context, force bool) error {
 		now := caps
@@ -517,10 +536,12 @@ func (r *Runner) runOnce(ctx context.Context) error {
 }
 
 // collectInfo answers the fixed set of questions the dashboard asks.
-func (r *Runner) collectInfo(ctx context.Context, kind string, params json.RawMessage) map[string]any {
+func (r *Runner) collectInfo(ctx context.Context, kind string, params json.RawMessage) any {
 	switch kind {
 	case "security", "reach", "helper", "helper_status", "ssh_keys":
 		return r.security.answer(ctx, kind, params)
+	case "workload_ports":
+		return r.openPorts(ctx, params)
 	case "processes":
 		procs, err := services.TopProcesses(ctx, 40)
 		if err != nil {

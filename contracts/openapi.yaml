@@ -26,6 +26,7 @@ tags:
   - name: Wake
   - name: Actions
   - name: Audit
+  - name: Workloads
   - name: System
 paths:
   /users:
@@ -583,6 +584,152 @@ paths:
         "200": { description: Binary }
         "401": { description: Token invalid, expired or used }
         "404": { description: No such release file }
+  /workload-templates:
+    get:
+      tags: [Workloads]
+      summary: Applications that can be installed, with their questions
+      responses:
+        "200": { description: Template list }
+  /devices/{id}/workloads:
+    get:
+      tags: [Workloads]
+      summary: Workload account of a device and its workloads (browser session)
+      description: >-
+        State and usage are only what the device reported last. Without a connection the state is "unknown",
+        and "pending" until the device has answered to the newest change.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Account and workloads
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  account: { $ref: "#/components/schemas/WorkloadAccount" }
+                  workloads: { type: array, items: { $ref: "#/components/schemas/Workload" } }
+    post:
+      tags: [Workloads]
+      summary: Install a template on a device (admin, browser session)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [template]
+              properties:
+                template: { type: string, example: minecraft }
+                name: { type: string, maxLength: 60 }
+                options: { type: object, additionalProperties: { type: string } }
+                accept_license: { type: boolean, description: Required when the template has a license }
+      responses:
+        "202": { description: Saved and sent to the device }
+        "400": { description: Unknown template, invalid answer or license not accepted }
+        "409": { description: "Not set up, turned off, offline, or not enough memory left" }
+  /devices/{id}/workloads/setup:
+    post:
+      tags: [Workloads]
+      summary: Create the single-use token for the setup command on the device (admin, browser session)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "201": { description: "Token (returned once), when it expires, and the command to run" }
+  /devices/{id}/workloads/revoke:
+    post:
+      tags: [Workloads]
+      summary: Take the workload account's access to Orbit away (admin, browser session, confirm)
+      description: Its containers keep running until the account is removed on the device.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [confirm], properties: { confirm: { type: boolean } } }
+      responses:
+        "204": { description: Revoked }
+  /devices/{id}/workloads/{workload}:
+    delete:
+      tags: [Workloads]
+      summary: Remove a workload (admin, browser session, confirm)
+      description: Its data stays on the device unless delete_data is set.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: workload, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirm]
+              properties:
+                confirm: { type: boolean }
+                delete_data: { type: boolean }
+      responses:
+        "202": { description: The device removes it as soon as it is connected }
+        "409": { description: It is already being removed }
+  /devices/{id}/workloads/{workload}/state:
+    put:
+      tags: [Workloads]
+      summary: Start or stop a workload (operator, browser session)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: workload, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [wanted]
+              properties:
+                wanted: { type: string, enum: [running, stopped] }
+                confirm: { type: boolean, description: Required to stop }
+      responses:
+        "202": { description: Saved and sent to the device }
+        "409": { description: "Being removed, turned off, or not enough memory left" }
+  /devices/{id}/workloads/{workload}/logs:
+    get:
+      tags: [Workloads]
+      summary: Last 200 log lines of a container (operator, browser session)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: workload, in: path, required: true, schema: { type: string } }
+        - { name: container, in: query, schema: { type: string }, description: Default is the first one }
+      responses:
+        "200": { description: Lines }
+        "409": { description: The workload agent is offline }
+  /agent/workloads/enroll:
+    post:
+      tags: [Workloads]
+      summary: Trade the setup token for the workload account's own token (management agent's bearer token)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [token], properties: { token: { type: string } } }
+      responses:
+        "201": { description: Token of the workload account }
+        "401": { description: "Setup token wrong, used, expired or for another device" }
+  /agent/workloads/removed:
+    post:
+      tags: [Workloads]
+      summary: The workload account was deleted on the device (management agent's bearer token)
+      responses:
+        "204": { description: Token revoked and workloads forgotten }
+  /agent/workloads/ws:
+    get:
+      tags: [Workloads]
+      summary: Connection of the workload agent (bearer token of the workload account)
+      description: See contracts/agent-protocol.md. It accepts no message of the management agent.
+      responses:
+        "101": { description: Switching protocols }
+        "401": { description: Unknown or revoked token }
   /agent/enroll:
     post:
       tags: [Agent]
@@ -1187,3 +1334,41 @@ paths:
       responses:
         "200": { description: 'File' }
         "404": { description: 'Unknown file' }
+components:
+  schemas:
+    WorkloadAccount:
+      type: object
+      properties:
+        set_up: { type: boolean }
+        allowed: { type: boolean, description: The device allows workloads (--allow-workloads) }
+        online: { type: boolean }
+        agent_version: { type: string }
+        runtime: { type: string, example: podman 5.7.0 }
+        memory_mb: { type: integer, description: Most memory that all workloads together may use }
+        cpus: { type: integer }
+        problem: { type: string, description: Why nothing can run }
+    Workload:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        template: { type: string }
+        wanted: { type: string, enum: [running, stopped, removed] }
+        state:
+          type: string
+          enum: [unknown, pending, downloading, starting, running, unhealthy, stopping, stopped, failed, removed]
+        message: { type: string }
+        memory_mb: { type: integer }
+        memory_bytes: { type: integer, format: int64 }
+        started_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        access:
+          type: array
+          items:
+            type: object
+            properties:
+              name: { type: string }
+              port: { type: integer }
+              address: { type: string }
+              open: { type: boolean }
+              message: { type: string }

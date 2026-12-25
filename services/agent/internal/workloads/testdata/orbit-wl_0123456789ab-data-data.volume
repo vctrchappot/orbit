@@ -1,0 +1,7 @@
+# Written by Orbit. Changes are overwritten.
+[Unit]
+Description=Orbit data: Game night
+
+[Volume]
+VolumeName=orbit-wl_0123456789ab-data-data
+Label=orbit.workload=wl_0123456789ab

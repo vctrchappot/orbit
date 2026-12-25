@@ -37,6 +37,12 @@ type Config struct {
 	CIMaxJobs   int    `json:"ci_max_jobs,omitempty"`
 	CIImage     string `json:"ci_image,omitempty"`
 	CIAllowSudo bool   `json:"ci_allow_sudo,omitempty"`
+	// AllowWorkloads permits opening the ports of containers that Orbit runs in the
+	// separate workload account of this device. "workloads setup" turns it on.
+	AllowWorkloads bool `json:"allow_workloads,omitempty"`
+	// WorkloadAgent marks the config of the agent inside that account. It does
+	// nothing but run workloads, whatever else is allowed above.
+	WorkloadAgent bool `json:"workload_agent,omitempty"`
 	// Apps are programs and services that may be started and stopped by id.
 	Apps []services.App `json:"apps,omitempty"`
 }

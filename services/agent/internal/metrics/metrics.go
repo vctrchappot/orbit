@@ -35,6 +35,8 @@ type Capabilities struct {
 	Security bool `json:"security,omitempty"`
 	// SSHKeys means Orbit may keep a block of keys in this user's authorized_keys.
 	SSHKeys bool `json:"ssh_keys,omitempty"`
+	// Workloads means this agent may open ports of the device's workload account.
+	Workloads bool `json:"workloads,omitempty"`
 }
 
 // CICapability is what this device grants to CI right now.
