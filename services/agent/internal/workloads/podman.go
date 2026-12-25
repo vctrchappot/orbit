@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -384,7 +385,7 @@ var folderMode = regexp.MustCompile(`^[0-7]{3,4}$`)
 // containers, so only commands inside "podman unshare" can read them.
 func (p *podman) folder(ctx context.Context, name string) (string, error) {
 	dir, err := p.run(ctx, 30*time.Second, "podman", "volume", "inspect", "--format", "{{.Mountpoint}}", name)
-	if err == nil && !filepath.IsAbs(dir) {
+	if err == nil && !path.IsAbs(dir) {
 		err = errors.New("podman did not say where it is")
 	}
 	if err != nil {
