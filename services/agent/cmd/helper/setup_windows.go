@@ -105,13 +105,37 @@ func stopService() error {
 	return powershell(`$t=Get-ScheduledTask -TaskName '` + taskName + `' -ErrorAction SilentlyContinue; if ($t) { Stop-ScheduledTask -InputObject $t; Unregister-ScheduledTask -InputObject $t -Confirm:$false; Start-Sleep -Milliseconds 500 }`)
 }
 
+// removeRunning takes a program out of the way that Windows cannot delete yet
+// because it is this very process. The rest goes at the next restart. The file
+// stays in its protected directory, so nobody can swap it until then.
+func removeRunning(program string) error {
+	old := strings.TrimSuffix(program, ".exe") + ".removed.exe"
+	if err := os.Rename(program, old); err != nil {
+		return err
+	}
+	for _, path := range []string{old, filepath.Dir(program)} {
+		p, err := windows.UTF16PtrFromString(path)
+		if err != nil {
+			return err
+		}
+		if err := windows.MoveFileEx(p, nil, windows.MOVEFILE_DELAY_UNTIL_REBOOT); err != nil {
+			return err
+		}
+	}
+	fmt.Println("Windows deletes the program file at the next restart.")
+	return nil
+}
+
 func removeFiles(purge bool) error {
 	dirs := helper.DefaultDirs()
 	var errs []error
-	for _, f := range []string{dirs.Socket, dirs.Config, helper.Program()} {
+	for _, f := range []string{dirs.Socket, dirs.Config} {
 		if err := os.Remove(f); err != nil && !errors.Is(err, os.ErrNotExist) {
 			errs = append(errs, err)
 		}
+	}
+	if err := os.Remove(helper.Program()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		errs = append(errs, removeRunning(helper.Program()))
 	}
 	_ = os.Remove(filepath.Dir(helper.Program()))
 	if purge {

@@ -195,7 +195,7 @@ def mac_firewall(dev):
 def windows_firewall(dev):
     def rule_there():
         return "18443" in admin("powershell", "-NoProfile", "-Command",
-                                "Get-NetFirewallRule -Group Orbit -ErrorAction SilentlyContinue | Get-NetFirewallPortFilter | Out-String")
+                                "Get-NetFirewallRule -Group Orbit -ErrorAction SilentlyContinue | Get-NetFirewallPortFilter | Out-String; exit 0")
 
     change = {"firewall": {"rules": [{"id": "web", "action": "allow", "protocol": "tcp", "port": 18443, "source": "100.64.0.0/10", "label": "Web"}]}}
     plan = dev.plan(change)
@@ -276,8 +276,8 @@ def scenario(api, work, start_agent, update_key):
     admin(HELPER, "enable")
     wait("only the device turns it on again", lambda: helper_on() and helper_on()["enabled"], 60)
     if SYSTEM == "Windows":
-        # A running program cannot delete itself there; a second try is fine.
         admin(HELPER, "uninstall", "--purge")
+        check(not os.path.exists(HELPER), "helper removed")
     else:
         code, out = answer([str(work / "agent"), "helper", "remove", "--purge", "--config", str(config)], [])
         check(code == 0 and not os.path.exists(HELPER), f"helper removed\n{out}")
