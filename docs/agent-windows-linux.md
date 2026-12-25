@@ -8,6 +8,8 @@ In the dashboard choose **Enroll a device**, pick the system and the access leve
 command on the device. It downloads the agent from your own server with the enrollment token, so
 no checkout, Go or file copying is needed.
 
+SSH keys from the dashboard are not part of it: add `--allow-ssh-keys` / `-AllowSshKeys`.
+
 **Full access** (`--full-access` / `-FullAccess`) switches on terminal, port and screen access,
 service and power actions, signed self-updates and a shared `~/Orbit` folder. It is meant for your
 own devices; without it the agent only reports status. CI stays separate (`--allow-ci`, Linux).

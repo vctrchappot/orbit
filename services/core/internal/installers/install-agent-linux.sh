@@ -13,6 +13,7 @@ ALLOW_POWER=""
 ALLOW_SERVICE=""
 ALLOW_TERMINAL=""
 ALLOW_TUNNELS=""
+ALLOW_SSH_KEYS=""
 UPDATE_KEY=""
 SERVER_UPDATE_KEY="" # filled in when the control plane serves this script
 FULL_ACCESS=0
@@ -34,11 +35,13 @@ fi
 
 usage() {
   cat >&2 <<USAGE
-Usage: $0 --server <URL> --token <ENROLLMENT_TOKEN> [--name <NAME>] [--allow-power-actions] [--allow-service-control] [--allow-terminal] [--allow-tunnels] [--allow-ci] [--update-key <KEY>] [--binary <path>] [--linger] [--full-access]
+Usage: $0 --server <URL> --token <ENROLLMENT_TOKEN> [--name <NAME>] [--allow-power-actions] [--allow-service-control] [--allow-terminal] [--allow-tunnels] [--allow-ssh-keys] [--allow-ci] [--update-key <KEY>] [--binary <path>] [--linger] [--full-access]
        $0 --uninstall
 
   --full-access  Terminal, screen and port access, service and power actions,
                  self-update, a shared ~/Orbit folder and --linger.
+  --allow-ssh-keys  Let the dashboard add and remove SSH keys for your account.
+                 Not part of --full-access.
   --linger   Start the agent at boot before you log in (runs 'loginctl enable-linger' for your user).
 USAGE
 }
@@ -58,6 +61,7 @@ while [[ $# -gt 0 ]]; do
     --allow-service-control) ALLOW_SERVICE="--allow-service-control"; shift ;;
     --allow-terminal) ALLOW_TERMINAL="--allow-terminal"; shift ;;
     --allow-tunnels) ALLOW_TUNNELS="--allow-tunnels"; shift ;;
+    --allow-ssh-keys) ALLOW_SSH_KEYS="--allow-ssh-keys"; shift ;;
     --allow-ci) ALLOW_CI="--allow-ci"; NO_NEW_PRIVILEGES=no; shift ;;
     --update-key) UPDATE_KEY="$2"; shift 2 ;;
     --linger) LINGER=1; shift ;;
@@ -139,6 +143,7 @@ echo "Enrolling agent with ${SERVER}..."
   ${ALLOW_SERVICE} \
   ${ALLOW_TERMINAL} \
   ${ALLOW_TUNNELS} \
+  ${ALLOW_SSH_KEYS} \
   ${ALLOW_CI} \
   ${FILE_ARGS[@]+"${FILE_ARGS[@]}"} \
   --update-key "${UPDATE_KEY}"

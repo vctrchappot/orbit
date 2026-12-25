@@ -48,6 +48,19 @@ func TestKeysNeedTheOptIn(t *testing.T) {
 	}
 }
 
+func TestOwnKeysAreNoBackup(t *testing.T) {
+	s, f := testSecurity(true)
+	delete(f.Files, keysPath)
+	for _, grants := range []string{`[{"id":"k1","public_key":"` + key1 + `","label":"laptop"}]`, `[]`} {
+		if res := s.answer(context.Background(), "ssh_keys", json.RawMessage(`{"grants":`+grants+`}`)); res["error"] != nil {
+			t.Fatal(res)
+		}
+	}
+	if old, ok := f.Files[keysPath+".before-orbit"]; ok {
+		t.Fatalf("Orbit kept its own key as the file from before: %q", old)
+	}
+}
+
 func TestCommandsPassUnchanged(t *testing.T) {
 	s, _ := testSecurity(false)
 	var got helper.Request

@@ -27,7 +27,8 @@ Program versions live in `~/.local/share/orbit/versions`, `app` links to the run
 beside the backups. An admin can also download a copy under **Settings → Updates and backup**.
 A backup holds accounts and device token hashes: a restored server keeps its devices.
 Not included and worth keeping separately: `~/.config/orbit/orbit.env`, `data/update.pub`,
-and on your build machine the release signing key.
+`data/helper.key` (signs changes for the [privileged helper](security.md); without it every
+helper has to be set up again), and on your build machine the release signing key.
 
 To move to a new server: install the bundle there, copy a backup over, run `restore.sh`,
 and keep the Tailscale name, or re-point the agents.

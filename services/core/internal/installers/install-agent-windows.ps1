@@ -28,6 +28,7 @@ param(
   [Parameter(ParameterSetName = 'Install')][switch]$AllowServiceControl,
   [Parameter(ParameterSetName = 'Install')][switch]$AllowTerminal,
   [Parameter(ParameterSetName = 'Install')][switch]$AllowTunnels,
+  [Parameter(ParameterSetName = 'Install')][switch]$AllowSshKeys,
   [Parameter(ParameterSetName = 'Install')][string]$UpdateKey,
   [Parameter(ParameterSetName = 'Install')][string]$BinaryDir = '',
   [Parameter(ParameterSetName = 'Install')][switch]$FullAccess,
@@ -119,6 +120,7 @@ if ($AllowPowerActions -or $FullAccess) { $enrollArgs += '--allow-power-actions'
 if ($AllowServiceControl -or $FullAccess) { $enrollArgs += '--allow-service-control' }
 if ($AllowTerminal -or $FullAccess) { $enrollArgs += '--allow-terminal' }
 if ($AllowTunnels -or $FullAccess) { $enrollArgs += '--allow-tunnels' }
+if ($AllowSshKeys) { $enrollArgs += '--allow-ssh-keys' }
 if ($FullAccess) {
   if (-not $UpdateKey) { $UpdateKey = $ServerUpdateKey }
   New-Item -ItemType Directory -Force -Path $SharedFolder | Out-Null

@@ -12,6 +12,7 @@ ALLOW_POWER=""
 ALLOW_SERVICE=""
 ALLOW_TERMINAL=""
 ALLOW_TUNNELS=""
+ALLOW_SSH_KEYS=""
 UPDATE_KEY=""
 SERVER_UPDATE_KEY="" # filled in when the control plane serves this script
 FULL_ACCESS=0
@@ -34,6 +35,7 @@ while [[ $# -gt 0 ]]; do
     --allow-service-control) ALLOW_SERVICE="--allow-service-control"; shift ;;
     --allow-terminal) ALLOW_TERMINAL="--allow-terminal"; shift ;;
     --allow-tunnels) ALLOW_TUNNELS="--allow-tunnels"; shift ;;
+    --allow-ssh-keys) ALLOW_SSH_KEYS="--allow-ssh-keys"; shift ;;
     --update-key) UPDATE_KEY="$2"; shift 2 ;;
     --binary) BINARY="$2"; shift 2 ;;
     --full-access) FULL_ACCESS=1; shift ;;
@@ -42,7 +44,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ -z "${SERVER}" || -z "${TOKEN}" ]]; then
-  echo "Usage: $0 --server <URL> --token <ENROLLMENT_TOKEN> [--name <NAME>] [--allow-power-actions] [--allow-service-control] [--allow-terminal] [--allow-tunnels] [--update-key <KEY>] [--full-access] [--binary <path>]" >&2
+  echo "Usage: $0 --server <URL> --token <ENROLLMENT_TOKEN> [--name <NAME>] [--allow-power-actions] [--allow-service-control] [--allow-terminal] [--allow-tunnels] [--allow-ssh-keys] [--update-key <KEY>] [--full-access] [--binary <path>]" >&2
   exit 2
 fi
 
@@ -89,6 +91,7 @@ echo "Enrolling agent with ${SERVER}..."
   ${ALLOW_SERVICE} \
   ${ALLOW_TERMINAL} \
   ${ALLOW_TUNNELS} \
+  ${ALLOW_SSH_KEYS} \
   ${FILE_ARGS[@]+"${FILE_ARGS[@]}"} \
   --update-key "${UPDATE_KEY}"
 

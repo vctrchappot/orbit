@@ -46,6 +46,7 @@ Or run manually — see [docs/local-development.md](docs/local-development.md).
 - [Onboarding Windows & Linux devices](docs/agent-windows-linux.md)
 - [Services & GPU telemetry](docs/services-and-telemetry.md)
 - [VIVO quick start (German)](docs/vivo-schnellstart.md)
+- [Security & access](docs/security.md)
 - [Deployment reference](docs/deployment.md)
 - [Sessions & files](docs/sessions-and-files.md)
 - [On-demand sessions & automations](docs/sessions-and-automations.md)
@@ -66,6 +67,7 @@ Or run manually — see [docs/local-development.md](docs/local-development.md).
 - CI jobs (opt-in per device, private repositories only) run in limited, unprivileged, single-use containers.
 - Tailscale-only remote access recommended (loopback bind by default).
 - FileVault, SIP, BitLocker, UAC, and OS firewalls are never weakened; agents run per-user, never as root/SYSTEM.
+- Changing SSH or firewall settings needs a separate, optional helper that you install and limit on the device ([how it works](docs/security.md)).
 - Clearly labeled demo devices (`is_demo: true`) — real hardware status is never simulated.
 
 ## License

@@ -214,7 +214,7 @@ whether a VNC server answers on `127.0.0.1:5900`).
 | --- | --- | --- |
 | `stream_open` (envelope `id` = stream id) | `kind` terminal\|tcp\|file_get\|file_put, `cols`, `rows`, `port`, `root_id`, `path`, `overwrite` | Open a second WebSocket to `/api/v1/agent/streams/{id}`. The agent answers there with `{"type":"ready"}` or `{"type":"error","message"}`. It checks its own opt-in again; `tcp` connects to loopback only. |
 | `wake_relay` | `mac`, `broadcasts[]`, `port` | Send a Wake-on-LAN packet for a neighbour on this LAN. |
-| `info_request` (envelope `id`) | `kind` processes\|logs | Answer with `info_response` carrying the same `id`. |
+| `info_request` (envelope `id`) | `kind` processes\|logs, and since 0.12 the kinds below | Answer with `info_response` carrying the same `id`. |
 
 ### Agent → control plane
 
@@ -238,6 +238,45 @@ schedules within these; the agent enforces them again.
 
 Containers survive a dropped connection and are removed when the agent stops. An agent with
 running jobs refuses `update_agent`.
+
+## Added in 0.12 (security)
+
+Capabilities add `security` (the agent answers the kinds below) and `ssh_keys` (the owner
+allowed `--allow-ssh-keys`). Older agents have neither and are never asked.
+
+`info_request` gets these kinds. `params` is an object; the answer is an `info_response`
+with the same `id` and either the fields below or `error`.
+
+| `kind` | `params` | Answer |
+| --- | --- | --- |
+| `security` | – | `report`: what the agent sees without extra rights (SSH, firewall, ports, Tailscale, updates, logins, sessions, accounts, protection, helper). Parts it cannot read are listed in `unknown` with the reason. |
+| `reach` | – | Opens a **new** connection to `/healthz`. `ok`, or `error`. |
+| `helper_status` | – | `response` of the helper to `status`. |
+| `helper` | `envelope` | Passes a signed command to the helper unchanged. `response`: `ok`, `code`, `message`, `plan`, `status`. |
+| `ssh_keys` | `grants[]` (`id`, `public_key`, `label`, `expires_at`, `from[]`, `probe`) | Replaces Orbit's block in this account's `authorized_keys`; other lines stay. `keys[]`, `user`. An empty list works even without the opt-in. |
+
+### Signed commands
+
+`envelope` is `{payload, signature}`, both base64. `signature` is Ed25519 over
+`"orbit-helper-v1\n" + payload bytes`. The payload is JSON with no unknown fields allowed:
+`v` 1, `device_id`, `nonce` (single use), `issued_at` (valid for 5 minutes), `action`,
+`change_id`, `backup_id`, `change`, `keep_within_seconds`, `actor`.
+
+`action` is one of `plan`, `apply`, `keep`, `rollback`, `restore`, `disable`.
+`change` has only these typed fields:
+- `ssh`: `password_auth`, `root_login`, `pubkey_auth`, `ports[]`, `allow_users[]`, `max_auth_tries`, `x11_forwarding`
+- `firewall`: `enabled`, `default_inbound`, `stealth`, `rules[]` (`id`, `action`, `protocol`, `port`, `port_end`, `source`, `interface`, `label`)
+
+After `apply` and `restore` the change is pending. Without `keep` for the same `change_id`
+before the deadline the helper undoes it, also after a crash or a restart.
+
+### Applying by hand
+
+`compute-hub-agent security apply <change id>` uses the agent's token:
+`GET /api/v1/agent/security` (the server's key), `POST …/security/changes/{id}/claim` (the signed
+command, once) and `POST …/security/changes/{id}/result` (`state` applied|kept|undone|refused|failed).
+The helper program itself comes from `/api/v1/agent/helper/…` and is checked against the
+release key the device trusts.
 
 ## Reconnect Policy
 

@@ -88,6 +88,15 @@
 - [ ] Verified on a real iPhone
 - [ ] Another device notices that the server itself is down
 
+## Next — Security and access
+- [x] Security state, rating and advice per device, checked every 15 minutes
+- [x] SSH server and firewall settings through an optional privileged helper, or by hand without it
+- [x] SSH keys: made in the browser, spread, rotated, revoked, with an end date
+- [x] Access rules per role, person and device; people and passwords in the dashboard
+- [x] Security profiles and drift
+- [ ] Helper verified in CI on real Linux, macOS and Windows machines (`scripts/e2e_helper.py`)
+- [ ] Helper verified on own hardware
+
 ## Open
 - [ ] Terminal, wake and sleep verified on real Windows and Linux hardware
 - [ ] Code-signed Windows binaries

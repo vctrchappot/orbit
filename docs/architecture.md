@@ -48,6 +48,14 @@ Cross-platform Go binary with build-tagged platform collectors/executors:
 - Process model: macOS per-user LaunchAgent; Windows per-user Scheduled Task at sign-in running a windowless (`-H=windowsgui`) build with a file log; Linux systemd `--user` service (optional linger). Never root/SYSTEM.
 - `internal/client`: Enrollment client (`POST /api/v1/agent/enroll`) and resilient WebSocket loop with exponential backoff + jitter, periodic heartbeats, clean disconnect signals, and graceful shutdown.
 
+#### Privileged helper (optional, `cmd/helper`)
+A separate program for SSH server and firewall settings, installed by a person on the device.
+The agent only passes signed commands on to its local socket. `internal/posture` (what the
+agent can see without rights), `internal/sshconf`, `internal/firewall` and `internal/authkeys`
+hold the parsing and rendering, `internal/helper` the policy, backups and undo.
+On the server, `internal/security` holds the rating, profiles, comparison and signing.
+See [Security and access](security.md).
+
 ### 3. Web Dashboard (`apps/web`)
 Next.js App Router app with strict TypeScript, Tailwind CSS, its own graphite-blue design built around a 24-hour track per device, Inter typography, light/dark themes, command palette (`Cmd+K` / `Ctrl+K`), a bottom tab bar with safe-area layouts for iPhone, and PWA manifest + service worker (static shell caching only—never caches authenticated API responses).
 
@@ -67,5 +75,8 @@ Next.js App Router app with strict TypeScript, Tailwind CSS, its own graphite-bl
 | Agent Auth | Single-use, expiring enrollment token (hashed in DB) exchanged for a device-scoped bearer token (hashed in DB, revocable instantly). |
 | Actions | Fixed allowlist only; no shell strings accepted; RBAC + explicit `confirm: true` for destructive ops; opt-in local flag on agent for power actions. |
 | OS Security | macOS agent runs as user LaunchAgent without root. Never modifies FileVault, SIP, Gatekeeper, or firewall settings. |
+| Privileged changes | Only through the optional helper: typed, signed, single-use commands over a local socket, a policy on the device, dry run, backup, checks and automatic undo. See [security.md](security.md). |
+| Access rules | Rules take permissions away from roles or people, per device. They never grant more than the role. |
+| SSH keys | The server stores public keys only. Private keys are made in the browser and encrypted before they are saved. |
 | Auditing | Every login, logout, failed auth, token creation, enrollment, revocation, device mutation, wake request, and action execution writes an audit record. |
 | Honesty | Seeded demo devices carry `is_demo: true` and are labeled `DEMO` across API and UI. Demo devices reject WoL/actions rather than faking success. |

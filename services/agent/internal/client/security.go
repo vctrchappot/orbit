@@ -137,8 +137,10 @@ func (s *security) syncKeys(grants []authkeys.Grant) ([]authkeys.Key, error) {
 				}
 			}
 		}
-		// The file as it was before Orbit first touched it stays beside it.
-		if first := path + ".before-orbit"; len(raw) > 0 && !s.collector.Sys.Exists(first) {
+		// The file as it was before Orbit first touched it stays beside it. With
+		// a block of Orbit's inside, it is not that file any more.
+		untouched, _ := authkeys.Update(string(raw), nil, s.collector.Now(), time.Local)
+		if first := path + ".before-orbit"; len(raw) > 0 && untouched == string(raw) && !s.collector.Sys.Exists(first) {
 			if err := s.collector.Sys.WriteFile(first, raw, 0o600); err != nil {
 				return nil, err
 			}

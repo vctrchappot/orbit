@@ -44,6 +44,28 @@ jobs:
         if: runner.os != 'Windows'
         run: python3 scripts/e2e_update.py
 
+  # Changes the SSH server and the firewall of the machine it runs on, so it
+  # only makes sense on GitHub's throwaway machines.
+  helper:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: services/agent/go.mod
+          cache-dependency-path: "**/go.sum"
+      - name: Privileged helper on a real SSH server and firewall
+        shell: bash
+        env:
+          ORBIT_HELPER_E2E: throwaway
+          PYTHONIOENCODING: utf-8
+        run: $(command -v python3 || command -v python) scripts/e2e_helper.py
+
   core:
     runs-on: ubuntu-latest
     steps:

@@ -17,6 +17,7 @@ Orbit is a self-hosted, personal, on-demand infrastructure management platform.
 - `packages/api-client`: Typed REST and WebSocket client (`@compute-hub/api-client`).
 - `services/core`: Go control plane backend, SQLite (pure Go via `modernc.org/sqlite`), embedded migrations, REST + WebSockets.
 - `services/agent`: Cross-platform Go node agent. Platform code is build-tagged (`*_darwin.go`, `*_windows.go`, `*_linux.go`); keep pure parsing logic in untagged files so it is tested on every OS.
+- `services/agent/cmd/helper` + `internal/helper`: The optional privileged helper (`orbit-helper`), a separate program. See [docs/security.md](docs/security.md).
 - `services/mcp`: Stdio MCP server that talks to core only over its REST API.
 - `contracts`: OpenAPI 3.1 specification and agent WebSocket protocol documentation.
 - `deploy`: Docker Compose, Dockerfiles, Tailscale Serve guidance, `.env.example`.
@@ -30,7 +31,17 @@ Orbit is a self-hosted, personal, on-demand infrastructure management platform.
 3. **No unrestricted shell execution API.** Management actions must be registered in the explicit allowlist both server-side and agent-side.
    - The one deliberate exception is the interactive browser terminal. It exists only on devices that opted in with `--allow-terminal`, only for an `admin` with a browser session who re-enters their password, and is audited. Never make it reachable with API tokens, MCP, workflows or automations.
 4. **Never weaken OS security.** Do not disable or modify FileVault, SIP, Gatekeeper, BitLocker, UAC, Defender, polkit, or firewall defaults to enable remote access. Installers may *report* WoL/NIC settings but must not change them.
-5. **Least privilege.** Run agents per-user: macOS LaunchAgent, Windows Scheduled Task (never a SYSTEM service), Linux systemd `--user` unit (never root/sudo). Gate power actions (`sleep`, `restart`, `shutdown`) behind explicit opt-in (`--allow-power-actions`), terminals behind `--allow-terminal` and port tunnels (localhost on the device only) behind `--allow-tunnels` and only advertise actions the hardware genuinely supports.
+   - SSH server and firewall settings may change only through the helper exception below, only at an administrator's explicit request, and never as a side effect of enabling remote access.
+5. **Least privilege.** Run agents per-user: macOS LaunchAgent, Windows Scheduled Task (never a SYSTEM service), Linux systemd `--user` unit (never root/sudo). Gate power actions (`sleep`, `restart`, `shutdown`) behind explicit opt-in (`--allow-power-actions`), terminals behind `--allow-terminal` and port tunnels (localhost on the device only) behind `--allow-tunnels` and only advertise actions the hardware genuinely supports. SSH keys for the agent's own account need `--allow-ssh-keys`.
+   - **The one exception is `orbit-helper`**, and it applies to that program alone. The agent, core, web app, MCP server and installers stay unprivileged without exception and must never ask for, store or pass on administrator rights. The helper may run as root/SYSTEM only while all of this holds:
+     - A person installs it on the device, separately, and grants the rights there. No installer, update, workflow or remote request installs, updates, enables or widens it. It can be turned off from the dashboard but only turned on again on the device, and it can be removed completely.
+     - It does only the typed changes in `internal/helper` (SSH server and firewall settings). No shell strings, no free-form paths, arguments or configuration text, no generic "run" or "write file".
+     - It listens on a local socket for the agent's account only and opens no network port. Every command is signed by the control plane for that one device, expires and works once.
+     - The policy on the device has the last word. It limits the areas and refuses changes that lower the protection unless the owner allowed that on the device.
+     - Every change has a dry run, a backup, a check of the ways in with new connections, and is undone automatically unless it is confirmed in time.
+     - Both the control plane and the device keep a log of it.
+     - A new kind of change needs its own type, validation, plan, undo and tests, and its own area in the policy. Anything outside this list needs the owner's decision first.
+   - Without the helper, the same signed change is applied once by a person at the device (`compute-hub-agent security apply`). Nothing stays installed.
 6. **Authenticate and authorize everything.** Every management endpoint enforces session auth and RBAC (`admin`, `operator`, `viewer`). Agent connections use unique, revocable, scoped bearer tokens.
 7. **Audit security-sensitive events.** Log auth events, enrollment, revocation, wake requests, device actions, and device registry mutations to `audit_logs`.
 8. **Require confirmation for destructive operations.** Enforce `confirm: true` on the API and explicit confirmation dialogs in the UI.
