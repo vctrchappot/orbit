@@ -774,6 +774,92 @@ paths:
       responses:
         "202": { description: The device removes it as soon as it is connected }
         "409": { description: It is already being removed }
+  /devices/{id}/workloads/{workload}/backups:
+    get:
+      tags: [Workloads]
+      summary: Backups of a workload, as the device lists them (operator, browser session)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: workload, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The newest first
+          content:
+            application/json:
+              schema: { type: object, properties: { backups: { type: array, items: { $ref: "#/components/schemas/WorkloadBackup" } } } }
+        "409": { description: "Offline, busy, or not possible now; the message says why" }
+    put:
+      tags: [Workloads]
+      summary: Plan the daily backup (admin, browser session)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: workload, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, properties: { hour: { type: integer, nullable: true, minimum: 0, maximum: 23, description: In the time of the device; null for none } } }
+      responses:
+        "200": { description: Saved and sent to the device }
+    post:
+      tags: [Workloads]
+      summary: Make a backup now (operator, browser session, confirm)
+      description: The workload is off while its data is read. The answer comes as soon as the backup has started.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: workload, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [confirm], properties: { confirm: { type: boolean } } }
+      responses:
+        "202": { description: Started }
+        "409": { description: "Offline, busy, or not possible now; the message says why" }
+  /devices/{id}/workloads/{workload}/backups/{backup}:
+    delete:
+      tags: [Workloads]
+      summary: Delete a backup (admin, browser session, confirm)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: workload, in: path, required: true, schema: { type: string } }
+        - { name: backup, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [confirm], properties: { confirm: { type: boolean } } }
+      responses:
+        "202": { description: Deleted }
+        "409": { description: "Offline, busy, or not possible now; the message says why" }
+  /devices/{id}/workloads/{workload}/backups/{backup}/restore:
+    post:
+      tags: [Workloads]
+      summary: Replace the data with a backup (admin, browser session, confirm)
+      description: The present data becomes a backup first. When the restore fails, it comes back.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: workload, in: path, required: true, schema: { type: string } }
+        - { name: backup, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [confirm], properties: { confirm: { type: boolean } } }
+      responses:
+        "202": { description: Started }
+        "409": { description: "Offline, busy, or not possible now; the message says why" }
+  /devices/{id}/workloads/{workload}/backups/{backup}/test:
+    post:
+      tags: [Workloads]
+      summary: Start a copy of the workload from a backup, without network, and remove it again (operator, browser session)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: workload, in: path, required: true, schema: { type: string } }
+        - { name: backup, in: path, required: true, schema: { type: string } }
+      responses:
+        "202": { description: "Started; the backup then says when it was tested and what went wrong" }
+        "409": { description: "Offline, busy, or not possible now; the message says why" }
   /devices/{id}/workloads/{workload}/state:
     put:
       tags: [Workloads]
@@ -1459,6 +1545,17 @@ components:
         volumes: { type: array, items: { type: string }, description: Folders that the image wants to keep }
         health: { type: array, items: { type: string } }
         download_mb: { type: integer }
+    WorkloadBackup:
+      type: object
+      properties:
+        id: { type: string }
+        created_at: { type: string, format: date-time }
+        kind: { type: string, enum: [daily, manual, before_restore] }
+        bytes: { type: integer }
+        images: { type: object, additionalProperties: { type: string }, description: What ran then, by container }
+        volumes: { type: array, items: { type: object } }
+        tested_at: { type: string, format: date-time }
+        test_problem: { type: string }
     WorkloadContainer:
       type: object
       required: [name, image]
@@ -1503,12 +1600,17 @@ components:
         wanted: { type: string, enum: [running, stopped, removed] }
         state:
           type: string
-          enum: [unknown, pending, downloading, starting, running, unhealthy, stopping, stopped, failed, removed]
+          enum: [unknown, pending, downloading, starting, backing_up, restoring, running, unhealthy, stopping, stopped, failed, removed]
         message: { type: string }
         memory_mb: { type: integer }
         memory_bytes: { type: integer, format: int64 }
         started_at: { type: string, format: date-time }
         created_at: { type: string, format: date-time }
+        has_data: { type: boolean, description: "False when no folder is kept, so that there is nothing to back up" }
+        backup_hour: { type: integer, nullable: true }
+        last_backup: { type: string, format: date-time }
+        backup_problem: { type: string, description: "Why the last attempt to make, restore or test a backup failed" }
+        testing: { type: string, description: Id of the backup that is being tested }
         access:
           type: array
           items:

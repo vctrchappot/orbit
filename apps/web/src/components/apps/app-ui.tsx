@@ -15,6 +15,8 @@ const STATES: Record<WorkloadState, { label: string; dot: string; busy?: boolean
   pending: { label: "Waiting for the device", dot: "bg-success", busy: true },
   downloading: { label: "Downloading", dot: "bg-success", busy: true },
   starting: { label: "Starting", dot: "bg-success", busy: true },
+  backing_up: { label: "Off while its data is copied", dot: "bg-success", busy: true },
+  restoring: { label: "Restoring a backup", dot: "bg-success", busy: true },
   running: { label: "Running", dot: "bg-success" },
   unhealthy: { label: "Not answering", dot: "bg-warning" },
   stopping: { label: "Stopping", dot: "bg-subtle-foreground/50", busy: true },

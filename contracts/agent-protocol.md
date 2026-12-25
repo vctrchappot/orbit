@@ -304,6 +304,8 @@ same file in core and agent.
 | core → workload agent | `info_request` | `kind: "workload_logs"`, `params: {id, container}` → `info_response` with `{lines}` or `{error}` |
 | core → workload agent | `info_request` | `kind: "image_info"`, `params: {image}` → `ImageInfo` or `{error}`. The agent asks the registry over HTTPS; addresses on private networks and the device itself are refused |
 | core → workload agent | `info_request` | `kind: "workload_secrets"`, `params: {id, secrets: {name: value}}` → `{}` or `{error}`. Sent once, before the workload that uses them. Core does not store or log the values |
+| core → workload agent | `info_request` | `kind: "workload_backups"`, `params: {id}` → `{backups: Backup[]}` or `{error}`. The device keeps them; core has no list of its own |
+| core → workload agent | `info_request` | `kind: "workload_backup"`, `params: {id, action, backup}` with `action` create\|restore\|test\|delete → `{}` once it has started, or `{error}`. The state (`backing_up`, `restoring`), `testing`, `last_backup` and `backup_problem` then come with the reports |
 | core → workload agent | `update` | None. Install the published signed release, sent once per version after the ordinary agent was updated |
 | core → workload agent | `ping`, `revoked` | As for the ordinary agent |
 | workload agent → core | `workloads_state` | `Report`: limits of the account, a problem if nothing can run, and the state of each workload with the revision it answers. After every change and every 15 seconds |

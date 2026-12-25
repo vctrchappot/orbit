@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/vctr/compute-hub/services/core/internal/notify"
 	"github.com/vctr/compute-hub/services/core/internal/selfupdate"
 	"github.com/vctr/compute-hub/services/core/internal/store"
+	"github.com/vctr/compute-hub/services/core/internal/workloads"
 )
 
 const (
@@ -162,6 +164,21 @@ func (s *Server) clearedMessage(ctx context.Context, key string) (notify.Message
 			m.Title = dev.Name + " matches its security profile again"
 		}
 		return m, true
+	case "app", "app-backup":
+		dev, err := s.store.GetDevice(ctx, parts[1])
+		if err != nil {
+			return m, false
+		}
+		list, err := s.store.ListWorkloads(ctx, dev.ID)
+		i := slices.IndexFunc(list, func(w store.WorkloadRow) bool { return w.ID == parts[2] })
+		if err != nil || i < 0 || list[i].Wanted != workloads.Running {
+			return m, false
+		}
+		m.Kind, m.Title, m.URL = model.NotifyService, list[i].Name+" runs again on "+dev.Name, "/services/"+dev.ID+"/"+parts[2]
+		if parts[0] == "app-backup" {
+			m.Title = "Backups of " + list[i].Name + " work again"
+		}
+		return m, true
 	case "disk", "service":
 		dev, err := s.store.GetDevice(ctx, parts[1])
 		if err != nil {
@@ -196,6 +213,9 @@ func (s *Server) findProblems(ctx context.Context, now, started time.Time, state
 			return out, err
 		}
 		if err := s.securityProblems(ctx, out, d); err != nil {
+			return out, err
+		}
+		if err := s.workloadProblems(ctx, out, d); err != nil {
 			return out, err
 		}
 	}

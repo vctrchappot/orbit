@@ -485,6 +485,8 @@ export type WorkloadState =
   | "pending"
   | "downloading"
   | "starting"
+  | "backing_up"
+  | "restoring"
   | "running"
   | "unhealthy"
   | "stopping"
@@ -517,6 +519,27 @@ export interface Workload {
   created_at: string;
   access: WorkloadAccess[];
   containers: { name: string; image: string; memory_mb: number; root?: boolean }[];
+  /** False when no folder is kept, so that there is nothing to back up. */
+  has_data: boolean;
+  /** Hour of the daily backup in the device's own time. */
+  backup_hour: number | null;
+  last_backup?: string;
+  /** Why the last attempt to make, restore or test a backup failed. */
+  backup_problem?: string;
+  /** Id of the backup that is being tested. */
+  testing?: string;
+}
+
+export interface WorkloadBackup {
+  id: string;
+  created_at: string;
+  /** "before_restore" is what a restore replaced. */
+  kind: "daily" | "manual" | "before_restore";
+  bytes: number;
+  /** What ran then, by container. */
+  images: Record<string, string>;
+  tested_at?: string;
+  test_problem?: string;
 }
 
 /** What a registry says about an image. Nothing was downloaded yet. */
@@ -1454,6 +1477,37 @@ export class ComputeHubClient {
   getWorkloadLogs(deviceId: string, id: string, container?: string) {
     const query = container ? `?container=${encodeURIComponent(container)}` : "";
     return this.request<{ lines: string[] }>(`${this.workloadsPath(deviceId, id)}/logs${query}`);
+  }
+
+  listWorkloadBackups(deviceId: string, id: string) {
+    return this.request<{ backups: WorkloadBackup[] }>(`${this.workloadsPath(deviceId, id)}/backups`);
+  }
+
+  /** The app is off while its data is read. Resolves as soon as it has started. */
+  backUpWorkload(deviceId: string, id: string) {
+    return this.request<void>(`${this.workloadsPath(deviceId, id)}/backups`, { method: "POST", body: JSON.stringify({ confirm: true }) });
+  }
+
+  planWorkloadBackup(deviceId: string, id: string, hour: number | null) {
+    return this.request<{ workload: Workload }>(`${this.workloadsPath(deviceId, id)}/backups`, { method: "PUT", body: JSON.stringify({ hour }) });
+  }
+
+  testWorkloadBackup(deviceId: string, id: string, backup: string) {
+    return this.request<void>(`${this.workloadsPath(deviceId, id)}/backups/${encodeURIComponent(backup)}/test`, { method: "POST" });
+  }
+
+  restoreWorkloadBackup(deviceId: string, id: string, backup: string) {
+    return this.request<void>(`${this.workloadsPath(deviceId, id)}/backups/${encodeURIComponent(backup)}/restore`, {
+      method: "POST",
+      body: JSON.stringify({ confirm: true }),
+    });
+  }
+
+  deleteWorkloadBackup(deviceId: string, id: string, backup: string) {
+    return this.request<void>(`${this.workloadsPath(deviceId, id)}/backups/${encodeURIComponent(backup)}`, {
+      method: "DELETE",
+      body: JSON.stringify({ confirm: true }),
+    });
   }
 
   private workloadsPath(deviceId: string, id?: string) {

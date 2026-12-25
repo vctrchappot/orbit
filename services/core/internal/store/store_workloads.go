@@ -102,9 +102,9 @@ func (s *Store) CreateWorkload(ctx context.Context, w WorkloadRow) error {
 	}
 	now := formatTime(w.CreatedAt)
 	_, err = s.db.ExecContext(ctx, `
-		INSERT INTO workloads (id, device_id, name, template, wanted, revision, containers_json, access_json, created_by, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, w.ID, w.DeviceID, w.Name, w.Template, w.Wanted, w.Revision, string(containers), string(access), w.CreatedBy, now, now)
+		INSERT INTO workloads (id, device_id, name, template, wanted, revision, containers_json, access_json, backup_hour, created_by, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, w.ID, w.DeviceID, w.Name, w.Template, w.Wanted, w.Revision, string(containers), string(access), w.BackupHour, w.CreatedBy, now, now)
 	return err
 }
 
@@ -133,7 +133,7 @@ func (s *Store) ChangeWorkload(ctx context.Context, w WorkloadRow) error {
 
 func (s *Store) ListWorkloads(ctx context.Context, deviceID string) ([]WorkloadRow, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, device_id, name, template, wanted, delete_data, revision, edited, containers_json, access_json, created_by, created_at
+		SELECT id, device_id, name, template, wanted, delete_data, revision, edited, backup_hour, containers_json, access_json, created_by, created_at
 		FROM workloads WHERE device_id = ? ORDER BY created_at, id
 	`, deviceID)
 	if err != nil {
@@ -144,7 +144,7 @@ func (s *Store) ListWorkloads(ctx context.Context, deviceID string) ([]WorkloadR
 	for rows.Next() {
 		var w WorkloadRow
 		var containers, access, created string
-		if err := rows.Scan(&w.ID, &w.DeviceID, &w.Name, &w.Template, &w.Wanted, &w.DeleteData, &w.Revision, &w.Edited, &containers, &access, &w.CreatedBy, &created); err != nil {
+		if err := rows.Scan(&w.ID, &w.DeviceID, &w.Name, &w.Template, &w.Wanted, &w.DeleteData, &w.Revision, &w.Edited, &w.BackupHour, &containers, &access, &w.CreatedBy, &created); err != nil {
 			return nil, err
 		}
 		if err := errors.Join(json.Unmarshal([]byte(containers), &w.Containers), json.Unmarshal([]byte(access), &w.Access)); err != nil {
@@ -163,6 +163,21 @@ func (s *Store) SetWorkloadWanted(ctx context.Context, deviceID, id, wanted stri
 		UPDATE workloads SET wanted = ?, delete_data = ?, revision = revision + 1, updated_at = ?
 		WHERE id = ? AND device_id = ? AND wanted != 'removed'
 	`, wanted, deleteData, formatTime(time.Now().UTC()), id, deviceID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// SetWorkloadBackupHour plans the daily backup; nil turns it off.
+func (s *Store) SetWorkloadBackupHour(ctx context.Context, deviceID, id string, hour *int) error {
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE workloads SET backup_hour = ?, revision = revision + 1, updated_at = ?
+		WHERE id = ? AND device_id = ? AND wanted != 'removed'
+	`, hour, formatTime(time.Now().UTC()), id, deviceID)
 	if err != nil {
 		return err
 	}

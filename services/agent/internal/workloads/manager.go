@@ -23,22 +23,32 @@ const (
 type Manager struct {
 	engine  engine
 	path    string // the saved list
+	backups string // the folder with a folder for every workload
 	version string
 	logger  *slog.Logger
 	now     func() time.Time
+	free    func(dir string) (int64, error)
+
+	trialRuns time.Duration
 
 	wake chan struct{}
 	mu   sync.Mutex
 	list []Workload
 	jobs map[string]*job
 	send func(Report) error
+	ctx  context.Context // of Run, for work that outlives a request
+	// copying is true while the data of any workload is copied.
+	copying bool
+	daily   map[string]time.Time // the last try of the daily backup
 }
 
 // job is what this program is doing or tried last for one workload.
 type job struct {
 	done     int64  // the revision that was carried out
 	revision int64  // the one that it works on or that failed
-	state    string // while it works
+	state    string // while it works; empty for work beside the running workload
+	testing  string // the backup that it tries out
+	alone    bool   // a newer wish waits for the end
 	err      string
 	cancel   context.CancelFunc // set while it works
 	tries    int
@@ -48,12 +58,13 @@ type job struct {
 // NewManager runs the workloads of this account. path is where the wanted list
 // is kept between starts.
 func NewManager(home, path, version string, logger *slog.Logger) *Manager {
-	return newManager(newPodman(home), path, version, logger)
+	return newManager(newPodman(home), path, filepath.Join(home, "backups"), version, logger)
 }
 
-func newManager(e engine, path, version string, logger *slog.Logger) *Manager {
-	m := &Manager{engine: e, path: path, version: version, logger: logger, now: time.Now,
-		wake: make(chan struct{}, 1), jobs: map[string]*job{}}
+func newManager(e engine, path, backups, version string, logger *slog.Logger) *Manager {
+	m := &Manager{engine: e, path: path, backups: backups, version: version, logger: logger, now: time.Now, free: freeSpace, trialRuns: trialRuns,
+		wake: make(chan struct{}, 1), jobs: map[string]*job{}, daily: map[string]time.Time{}}
+	m.tidy()
 	if raw, err := os.ReadFile(path); err == nil {
 		var saved []Workload
 		if err := json.Unmarshal(raw, &saved); err != nil {
@@ -100,7 +111,7 @@ func (m *Manager) Set(list []Workload) error {
 		// A newer wish ends the work on the older one, such as a long download.
 		if j := m.jobs[w.ID]; j != nil && j.revision != w.Revision {
 			j.tries, j.retryAt = 0, time.Time{}
-			if j.cancel != nil {
+			if j.cancel != nil && !j.alone {
 				j.cancel()
 			}
 		}
@@ -129,6 +140,9 @@ func (m *Manager) poke() {
 
 // Run checks and reports until the context ends. The containers keep running.
 func (m *Manager) Run(ctx context.Context) {
+	m.mu.Lock()
+	m.ctx = ctx
+	m.mu.Unlock()
 	tick := time.NewTicker(checkEvery)
 	defer tick.Stop()
 	for {
@@ -182,13 +196,22 @@ func (m *Manager) check(ctx context.Context) {
 
 func (m *Manager) look(ctx context.Context, w Workload, infoErr error, fits bool) Entry {
 	entry := Entry{ID: w.ID, Revision: w.Revision}
+	backups, _ := m.Backups(w.ID)
+	if len(backups) > 0 {
+		entry.LastBackup = &backups[0].CreatedAt
+	}
+	if raw, err := os.ReadFile(m.folder(w.ID, problemFile)); err == nil {
+		entry.BackupProblem = string(raw)
+	}
 	m.mu.Lock()
 	j := m.jobs[w.ID]
 	if j == nil {
 		j = &job{}
 		m.jobs[w.ID] = j
 	}
-	if j.cancel != nil { // busy
+	entry.Testing = j.testing
+	beside := j.cancel != nil && j.state == ""
+	if j.cancel != nil && !beside {
 		entry.State = j.state
 		m.mu.Unlock()
 		return entry
@@ -208,6 +231,16 @@ func (m *Manager) look(ctx context.Context, w Workload, infoErr error, fits bool
 		entry.State = Removed
 		return entry
 	}
+	if todo, found := m.journal(w.ID); found && !beside {
+		if state, ok := m.finish(w, todo); ok {
+			entry.State = state
+			return entry
+		}
+		if todo.Restore != "" && w.Wanted != Removed {
+			entry.State, entry.Message = "failed", "A backup is only half restored. Orbit tries again. "+entry.BackupProblem
+			return entry
+		}
+	}
 	if w.Wanted == Running && !fits {
 		entry.State, entry.Message = "failed", "All workloads together would need more memory than this account may use"
 		return entry
@@ -223,12 +256,31 @@ func (m *Manager) look(ctx context.Context, w Workload, infoErr error, fits bool
 	// systemd gave up on stays that way until a person asks again.
 	work := !done || w.Wanted == Running && st.State == "stopped" || w.Wanted == Stopped && st.State != "stopped" && st.State != "stopping"
 	switch {
+	case beside:
 	case work && due:
 		entry.State, entry.Message = m.work(ctx, w, j), ""
 	case failed != "":
 		entry.State, entry.Message = "failed", failed
+	case m.due(w, st.State, backups) && m.startDaily(w):
+		entry.State, entry.Message = "backing_up", ""
 	}
 	return entry
+}
+
+// finish takes up what the journal of a workload says, and reports false while
+// it cannot. A workload that goes away needs its data no more.
+func (m *Manager) finish(w Workload, todo journal) (string, bool) {
+	m.mu.Lock()
+	early := m.now().Before(m.jobs[w.ID].retryAt)
+	m.mu.Unlock()
+	if early || w.Wanted == Removed && !todo.Test {
+		return "", false
+	}
+	state, do := "restoring", func(ctx context.Context, j *job) error { return m.finishRestore(ctx, w, j) }
+	if todo.Test {
+		state, do = "stopping", func(ctx context.Context, _ *job) error { return m.endTrial(ctx, w) }
+	}
+	return state, m.start(w, state, true, do) == nil
 }
 
 // work carries out one workload in the background and returns what to call it.
@@ -259,6 +311,9 @@ func (m *Manager) work(parent context.Context, w Workload, j *job) string {
 			err = m.engine.Stop(ctx, w)
 		case Removed:
 			err = m.engine.Remove(ctx, w)
+			if err == nil && w.DeleteData {
+				err = os.RemoveAll(m.folder(w.ID))
+			}
 		default:
 			err = errors.New("unknown wish")
 		}

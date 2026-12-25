@@ -55,7 +55,7 @@ Health    command[], interval, start time   (templates always have one)
 
 - The specification is one file, `internal/workloads/spec.go`, that is the same in core and agent. A test
   compares them.
-- Not in it yet: folders of the device, UDP ports, and commands before and after a backup.
+- Not in it yet: folders of the device and UDP ports.
 - A workload has a list of containers from the start; they share one private network,
   reach each other by name and start in the order of the list.
 - A template (Minecraft, Jellyfin) is data that fills in this specification. Nothing in core or the
@@ -131,13 +131,34 @@ The containers of one workload reach each other by name. Different workloads do 
 
 Relays hide the client's address from the application, so IP bans do not work.
 
-## Data (later)
+## Backups
 
-Backup: run the hook, export the volumes, run the hook, note the checksum and image digest.
-Verify: import into a new volume and start it without network until it is healthy.
-Update: back up, pull the new digest, start, wait for healthy. If it fails, bring back the old image
+The device makes and keeps them (`internal/workloads/backup.go` in the agent), so the daily one also works while
+core is off. They are in the account's home, one folder for each: a `tar.gz` for every volume and `backup.json`
+with checksums, images, the reason and the last test.
+
+- **Consistent for every application.** The workload is stopped, its volumes are read, and it starts again. No
+  application needs its own commands for this, and a database has everything in its files. The price is a break
+  as long as the copy takes. Afterwards every archive is read back and compared.
+- **When.** Every day at an hour in the device's time (04:00 for new workloads), or when somebody asks. A
+  device that was off then makes it up after 36 hours without one. A workload that a person stopped is left alone.
+- **How many.** The last 7 daily ones and the last 2 from before a restore. Those made by hand stay. An old one
+  goes only after a new one is complete. 2 GB of the disk stay free.
+- **Restore.** The backup is checked first, then the present data becomes a backup, then the volumes are
+  replaced. If that fails, the present data comes back. A journal on the disk makes sure that an interrupted
+  restore is finished before the workload starts again: never with half of its data. Settings, images and
+  secrets stay as they are now.
+- **Test.** A second copy starts from the backup beside the running workload, with the same secrets, on an
+  internal network without a way out and without ports. When it is healthy, or without a health check has run
+  for 30 seconds, the backup counts as tested. The copy is deleted again. It needs as much memory as the
+  workload, on top of what is already given out.
+- **Secrets** are not in a backup. They stay on the device as long as the data does.
+- **Same disk.** A backup helps after a mistake or a bad update, not when the disk breaks. The page says so.
+  Copies on another device are the next step.
+- Failed backups, restores and tests, and applications that fail, become a notification.
+
+Later, for updates: back up, pull the new digest, start, wait for healthy. If it fails, bring back the old image
 **and** the old data, because a new version may have converted the data.
-A backup on the same disk is marked as such.
 
 ## Tried on the server
 
@@ -219,7 +240,7 @@ anything other than this machine.
 1. **Built:** setup command, second identity, specification, Quadlet writer, private access, API, Minecraft as
    the first template.
 2. **Built:** any image, several containers, secrets, the owner's permission.
-3. **Built:** page: add from an image, a Compose file or a template; change, start, stop, log, open. Push
-   messages are missing.
-4. Backups, verified restore, updates with rollback.
-5. Shared budget with CI, folders of the device, home network access, UDP.
+3. **Built:** page: add from an image, a Compose file or a template; change, start, stop, log, open.
+4. **Built:** backups, restore, tests of backups, notifications.
+5. Updates with rollback, copies of backups on another device.
+6. Shared budget with CI, folders of the device, home network access, UDP.

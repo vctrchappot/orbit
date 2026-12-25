@@ -12,6 +12,7 @@ import { useApps } from "@/lib/use-apps";
 import { errorText } from "@/lib/use-automations";
 import { useApp } from "@/components/app-provider";
 import { OpenButton, PowerButton, StateDot, removing, stateLabel, webAddress } from "@/components/apps/app-ui";
+import { Backups } from "@/components/apps/backups";
 import { ConfirmModal } from "@/components/modal";
 import { LOG_BOX } from "@/components/runner-log";
 
@@ -196,6 +197,8 @@ export default function AppPage() {
         </dl>
       </Section>
 
+      {operate && !removing(app) && app.has_data && <Backups device={device} app={app} admin={admin} />}
+
       {operate && !removing(app) && <Log deviceId={device.id} app={app} />}
 
       <ConfirmModal
@@ -210,8 +213,8 @@ export default function AppPage() {
         <label className="flex cursor-pointer items-start gap-2.5 text-sm text-foreground">
           <input type="checkbox" checked={deleteData} onChange={(e) => setDeleteData(e.target.checked)} className="mt-0.5" />
           <span>
-            Also delete its data for good
-            <span className="block text-muted-foreground">Otherwise the data stays on the device and takes up space. Orbit cannot connect it to a new app yet.</span>
+            Also delete its data and backups for good
+            <span className="block text-muted-foreground">Otherwise both stay on the device and take up space. Orbit cannot connect them to a new app yet.</span>
           </span>
         </label>
       </ConfirmModal>

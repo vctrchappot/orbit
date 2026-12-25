@@ -50,6 +50,12 @@ type engine interface {
 	Logs(ctx context.Context, w Workload, container string) ([]string, error)
 	// Secrets stores values for a workload that Start then uses by name.
 	Secrets(ctx context.Context, id string, values map[string]string) error
+	// Size is how much space the data takes at most in a backup.
+	Size(ctx context.Context, w Workload) (int64, error)
+	// Export writes a volume as a tar archive and returns the folder's permissions.
+	Export(ctx context.Context, w Workload, volume string, to io.Writer) (mode string, err error)
+	// Import replaces a volume with what Export wrote.
+	Import(ctx context.Context, w Workload, volume, mode string, from io.Reader) error
 }
 
 // podman writes Quadlet files and lets the account's systemd run them, so that
@@ -60,6 +66,7 @@ type podman struct {
 	ownAt    string // exists when images of one's own are allowed
 	run      func(ctx context.Context, timeout time.Duration, program string, args ...string) (string, error)
 	feed     func(ctx context.Context, timeout time.Duration, stdin, program string, args ...string) (string, error)
+	pipe     func(ctx context.Context, timeout time.Duration, stdin io.Reader, stdout io.Writer, program string, args ...string) error
 }
 
 func newPodman(home string) *podman {
@@ -69,6 +76,7 @@ func newPodman(home string) *podman {
 		ownAt:    ownPath,
 		run:      sysexec.Output,
 		feed:     sysexec.Feed,
+		pipe:     sysexec.Pipe,
 	}
 }
 
@@ -160,7 +168,7 @@ func (p *podman) Start(ctx context.Context, w Workload, progress func(string)) e
 		return err
 	}
 	for _, name := range w.SecretNames() {
-		if _, err := p.run(ctx, 30*time.Second, "podman", "secret", "exists", secretName(w.ID, name)); err != nil {
+		if _, err := p.run(ctx, 30*time.Second, "podman", "secret", "exists", secretName(w.secretOwner(), name)); err != nil {
 			return errors.New("the secret " + name + " is not on this device; install the workload again")
 		}
 	}
@@ -357,11 +365,89 @@ func (p *podman) Remove(ctx context.Context, w Workload) error {
 			}
 		}
 	}
+	if w.TrialOf != "" {
+		return nil // the images belong to the workload that it copied
+	}
 	for _, c := range w.Containers {
 		// Fails while another workload uses the image, which is just right.
 		_, _ = p.run(ctx, 5*time.Minute, "podman", "image", "rm", c.Image)
 	}
 	return nil
+}
+
+// copyLimit is how long one volume may take, on a slow disk too.
+const copyLimit = 6 * time.Hour
+
+var folderMode = regexp.MustCompile(`^[0-7]{3,4}$`)
+
+// folder is where a volume lies. Its files belong to the user ids of the
+// containers, so only commands inside "podman unshare" can read them.
+func (p *podman) folder(ctx context.Context, name string) (string, error) {
+	dir, err := p.run(ctx, 30*time.Second, "podman", "volume", "inspect", "--format", "{{.Mountpoint}}", name)
+	if err == nil && !filepath.IsAbs(dir) {
+		err = errors.New("podman did not say where it is")
+	}
+	if err != nil {
+		return "", fmt.Errorf("the data %s was not found: %w", name, err)
+	}
+	return dir, nil
+}
+
+func (p *podman) Size(ctx context.Context, w Workload) (sum int64, err error) {
+	for _, v := range w.volumes() {
+		dir, err := p.folder(ctx, volumeName(w.ID, v))
+		if err != nil {
+			return 0, err
+		}
+		out, err := p.run(ctx, 10*time.Minute, "podman", "unshare", "du", "-sk", dir)
+		kb, parseErr := strconv.ParseInt(strings.SplitN(out, "\t", 2)[0], 10, 64)
+		if err = errors.Join(err, parseErr); err != nil {
+			return 0, fmt.Errorf("the size of the data could not be read: %w", err)
+		}
+		sum += kb << 10
+	}
+	return sum, nil
+}
+
+func (p *podman) Export(ctx context.Context, w Workload, volume string, to io.Writer) (string, error) {
+	name := volumeName(w.ID, volume)
+	dir, err := p.folder(ctx, name)
+	if err != nil {
+		return "", err
+	}
+	mode, err := p.run(ctx, 30*time.Second, "podman", "unshare", "stat", "--format", "%a", dir)
+	if err == nil && !folderMode.MatchString(mode) {
+		err = errors.New("unexpected permissions " + mode)
+	}
+	if err != nil {
+		return "", fmt.Errorf("the data could not be read: %w", err)
+	}
+	return mode, p.pipe(ctx, copyLimit, nil, to, "podman", "volume", "export", name)
+}
+
+func (p *podman) Import(ctx context.Context, w Workload, volume, mode string, from io.Reader) error {
+	if !folderMode.MatchString(mode) {
+		return errors.New("the backup has no valid permissions")
+	}
+	name := volumeName(w.ID, volume)
+	// Importing only adds files, so it starts with an empty volume.
+	if _, err := p.run(ctx, 30*time.Second, "podman", "volume", "exists", name); err == nil {
+		if _, err := p.run(ctx, 10*time.Minute, "podman", "volume", "rm", name); err != nil {
+			return fmt.Errorf("the old data could not be replaced: %w", err)
+		}
+	}
+	if _, err := p.run(ctx, time.Minute, "podman", "volume", "create", "--label", labelKey+"="+w.ID, name); err != nil {
+		return err
+	}
+	if err := p.pipe(ctx, copyLimit, from, nil, "podman", "volume", "import", name, "-"); err != nil {
+		return err
+	}
+	dir, err := p.folder(ctx, name)
+	if err != nil {
+		return err
+	}
+	_, err = p.run(ctx, time.Minute, "podman", "unshare", "chmod", mode, dir)
+	return err
 }
 
 type podmanContainer struct {

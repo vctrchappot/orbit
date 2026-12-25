@@ -94,6 +94,8 @@ func (r *Runner) workloadInfo(ctx context.Context, payload json.RawMessage) any 
 			Container string            `json:"container"`
 			Image     string            `json:"image"`
 			Secrets   map[string]string `json:"secrets"`
+			Action    string            `json:"action"`
+			Backup    string            `json:"backup"`
 		} `json:"params"`
 	}
 	if json.Unmarshal(payload, &req) != nil {
@@ -108,6 +110,13 @@ func (r *Runner) workloadInfo(ctx context.Context, payload json.RawMessage) any 
 		out = map[string]any{"lines": lines}
 	case "workload_secrets":
 		err = r.workloads.Secrets(ctx, req.Params.ID, req.Params.Secrets)
+		out = map[string]any{}
+	case "workload_backups":
+		var list []workloads.Backup
+		list, err = r.workloads.Backups(req.Params.ID)
+		out = map[string]any{"backups": list}
+	case "workload_backup":
+		err = r.workloads.Do(ctx, req.Params.ID, req.Params.Action, req.Params.Backup)
 		out = map[string]any{}
 	case "image_info":
 		out, err = r.workloads.Image(ctx, req.Params.Image)

@@ -16,6 +16,14 @@ func networkUnit(id string) string              { return baseName(id) + "-networ
 func volumeUnit(id, volume string) string       { return volumeName(id, volume) + "-volume.service" }
 func volumeName(id, volume string) string       { return baseName(id) + "-data-" + volume }
 
+// secretOwner is the workload whose secrets this one uses.
+func (w Workload) secretOwner() string {
+	if w.TrialOf != "" {
+		return w.TrialOf
+	}
+	return w.ID
+}
+
 func secretName(id, secret string) string { return baseName(id) + "-secret-" + secret }
 
 // units are the services that run the containers.
@@ -47,6 +55,10 @@ func Files(w Workload) (map[string]string, error) {
 	files := map[string]string{
 		// Without "isolate", networks of different workloads reach each other.
 		base + ".network": header + "[Unit]\nDescription=Orbit network: " + w.Name + "\n\n[Network]\nNetworkName=" + base + "\nOptions=isolate=true\nLabel=" + labelKey + "=" + w.ID + "\n",
+	}
+	if w.TrialOf != "" {
+		// A copy of real data must not send mail or talk to other servers.
+		files[base+".network"] += "Internal=true\n"
 	}
 	for _, v := range w.volumes() {
 		files[volumeName(w.ID, v)+".volume"] = header + "[Unit]\nDescription=Orbit data: " + w.Name + "\n\n[Volume]\nVolumeName=" + volumeName(w.ID, v) + "\nLabel=" + labelKey + "=" + w.ID + "\n"
@@ -85,7 +97,7 @@ func containerFile(w Workload, c Container, before []Container) string {
 		line(`Environment="%s=%s"`, k, c.Env[k])
 	}
 	for _, s := range c.Secrets {
-		line("Secret=%s,type=env,target=%s", secretName(w.ID, s.Name), s.Env)
+		line("Secret=%s,type=env,target=%s", secretName(w.secretOwner(), s.Name), s.Env)
 	}
 	line("Network=%s.network", baseName(w.ID))
 	line("NetworkAlias=%s", c.Name)
@@ -135,7 +147,7 @@ func containerFile(w Workload, c Container, before []Container) string {
 	line("SuccessExitStatus=143") // ended by the signal that asks it to
 	line("TimeoutStartSec=%d", c.Health.StartSeconds+300)
 	line("TimeoutStopSec=%d", c.StopSeconds+30)
-	if w.Wanted == Running {
+	if w.Wanted == Running && w.TrialOf == "" {
 		line("")
 		line("[Install]")
 		line("WantedBy=default.target")

@@ -42,8 +42,15 @@ type Workload struct {
 	DeleteData bool `json:"delete_data,omitempty"`
 	// Edited is the revision of the last change of the settings. It makes the
 	// containers start again, also when only the value of a secret changed.
-	Edited     int64       `json:"edited,omitempty"`
+	Edited int64 `json:"edited,omitempty"`
+	// BackupHour is when the device copies the data every day, in its own time.
+	// Without one it only does so when asked.
+	BackupHour *int        `json:"backup_hour,omitempty"`
 	Containers []Container `json:"containers"`
+	// TrialOf makes this a copy that tries out a backup of the named workload: it
+	// uses that one's secrets, has no way out and does not come back after a
+	// restart. Nobody can ask for it; only the agent makes one.
+	TrialOf string `json:"-"`
 }
 
 type Container struct {
@@ -173,10 +180,57 @@ type Entry struct {
 	Message     string     `json:"message,omitempty"`
 	MemoryBytes int64      `json:"memory_bytes,omitempty"`
 	StartedAt   *time.Time `json:"started_at,omitempty"`
+	// LastBackup is the newest copy of the data. BackupProblem says why the last
+	// attempt to make, restore or test one failed.
+	LastBackup    *time.Time `json:"last_backup,omitempty"`
+	BackupProblem string     `json:"backup_problem,omitempty"`
+	// Testing is the id of the backup that is being tried out right now.
+	Testing string `json:"testing,omitempty"`
+}
+
+// Why a backup was made.
+const (
+	BackupDaily  = "daily"
+	BackupManual = "manual"
+	// BackupBefore keeps what a restore replaces.
+	BackupBefore = "before_restore"
+)
+
+// Backup is a copy of all volumes of a workload, made while it was stopped.
+type Backup struct {
+	ID        string    `json:"id"`
+	CreatedAt time.Time `json:"created_at"`
+	Kind      string    `json:"kind"`
+	Bytes     int64     `json:"bytes"`
+	// Images are what ran then, by container. Older data in a newer version works
+	// more often than the other way around.
+	Images  map[string]string `json:"images"`
+	Volumes []BackupVolume    `json:"volumes"`
+	// TestedAt is when a copy last started from it; TestProblem why it did not.
+	TestedAt    *time.Time `json:"tested_at,omitempty"`
+	TestProblem string     `json:"test_problem,omitempty"`
+}
+
+type BackupVolume struct {
+	Name   string `json:"name"`
+	Bytes  int64  `json:"bytes"`
+	SHA256 string `json:"sha256"`
+	// Mode are the permissions of the folder itself, which the archive lacks.
+	Mode string `json:"mode"`
+}
+
+var backupRE = regexp.MustCompile(`^[0-9]{8}-[0-9]{6}$`)
+
+// ValidBackupID reports whether id can name a backup and its folder.
+func ValidBackupID(id string) bool { return backupRE.MatchString(id) }
+
+// HasData reports whether there is anything to back up.
+func (w Workload) HasData() bool {
+	return slices.ContainsFunc(w.Containers, func(c Container) bool { return len(c.Volumes) > 0 })
 }
 
 // States are the values of Entry.State. "running" means running and healthy.
-var States = []string{"downloading", "starting", Running, "unhealthy", "stopping", Stopped, "failed", Removed}
+var States = []string{"downloading", "starting", "backing_up", "restoring", Running, "unhealthy", "stopping", Stopped, "failed", Removed}
 
 // Access is a way in: Port is the one people use, Host the loopback port behind it.
 type Access struct {
@@ -249,6 +303,8 @@ func (w Workload) Validate() error {
 		return errors.New("the revision is missing")
 	case w.Wanted != Running && w.Wanted != Stopped && w.Wanted != Removed:
 		return errors.New("the wanted state is unknown")
+	case w.BackupHour != nil && !between(*w.BackupHour, 0, 23):
+		return errors.New("the hour of the backup must be 0 to 23")
 	case !between(len(w.Containers), 1, 8):
 		return errors.New("a workload has 1 to 8 containers")
 	}

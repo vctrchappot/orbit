@@ -65,6 +65,12 @@ func (s *Server) registerWorkloadRoutes() {
 	handle("PUT /api/v1/devices/{id}/workloads/{workload}/state", model.RoleOperator, s.handleWorkloadWanted)
 	handle("GET /api/v1/devices/{id}/workloads/{workload}/logs", model.RoleOperator, s.handleWorkloadLogs)
 	handle("DELETE /api/v1/devices/{id}/workloads/{workload}", model.RoleAdmin, s.handleRemoveWorkload)
+	handle("GET /api/v1/devices/{id}/workloads/{workload}/backups", model.RoleOperator, s.handleListBackups)
+	handle("PUT /api/v1/devices/{id}/workloads/{workload}/backups", model.RoleAdmin, s.handleBackupPlan)
+	handle("POST /api/v1/devices/{id}/workloads/{workload}/backups", model.RoleOperator, s.backupAction("create", "workload.backup_made", "A backup stops the workload for a moment and"))
+	handle("POST /api/v1/devices/{id}/workloads/{workload}/backups/{backup}/test", model.RoleOperator, s.backupAction("test", "workload.backup_tested", ""))
+	handle("POST /api/v1/devices/{id}/workloads/{workload}/backups/{backup}/restore", model.RoleAdmin, s.backupAction("restore", "workload.restored", "Replacing the data with a backup"))
+	handle("DELETE /api/v1/devices/{id}/workloads/{workload}/backups/{backup}", model.RoleAdmin, s.backupAction("delete", "workload.backup_deleted", "Deleting a backup"))
 
 	// The setup command runs beside the management agent and needs its token too.
 	s.mux.HandleFunc("POST /api/v1/agent/workloads/enroll", s.requireAgent(s.handleEnrollWorkloads))
@@ -96,6 +102,12 @@ type workloadView struct {
 	CreatedAt   time.Time            `json:"created_at"`
 	Access      []workloadAccessView `json:"access"`
 	Containers  []containerView      `json:"containers"`
+	// HasData is false when no folder is kept: then there is nothing to back up.
+	HasData       bool       `json:"has_data"`
+	BackupHour    *int       `json:"backup_hour"`
+	LastBackup    *time.Time `json:"last_backup,omitempty"`
+	BackupProblem string     `json:"backup_problem,omitempty"`
+	Testing       string     `json:"testing,omitempty"`
 }
 
 // containerView leaves the settings out: not everybody who sees the workload
@@ -134,7 +146,7 @@ func (s *Server) workloadAccount(ctx context.Context, dev model.Device) (workloa
 
 func (s *Server) viewWorkload(w store.WorkloadRow) workloadView {
 	v := workloadView{ID: w.ID, Name: w.Name, Template: w.Template, Wanted: w.Wanted, State: "unknown",
-		MemoryMB: w.MemoryMB(), CreatedAt: w.CreatedAt, Access: []workloadAccessView{}}
+		MemoryMB: w.MemoryMB(), CreatedAt: w.CreatedAt, Access: []workloadAccessView{}, HasData: w.HasData(), BackupHour: w.BackupHour}
 	for _, c := range w.Containers {
 		v.Containers = append(v.Containers, containerView{c.Name, c.Image, c.MemoryMB, c.Root})
 	}
@@ -147,6 +159,10 @@ func (s *Server) viewWorkload(w store.WorkloadRow) workloadView {
 		for _, r := range rep.Workloads {
 			if r.ID == w.ID && r.Revision == w.Revision {
 				v.State, v.Message, v.MemoryBytes, v.StartedAt = r.State, r.Message, r.MemoryBytes, r.StartedAt
+				v.Testing = r.Testing
+			}
+			if r.ID == w.ID { // true whatever was asked for since
+				v.LastBackup, v.BackupProblem = r.LastBackup, r.BackupProblem
 			}
 		}
 	}
@@ -425,8 +441,9 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request, dev model.Devic
 		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to load the workloads")
 		return
 	}
+	hour := defaultBackupHour
 	row := store.WorkloadRow{
-		Workload: workloads.Workload{ID: auth.GenerateID("wl"), Revision: 1, Wanted: workloads.Running},
+		Workload: workloads.Workload{ID: auth.GenerateID("wl"), Revision: 1, Wanted: workloads.Running, BackupHour: &hour},
 		DeviceID: dev.ID, Template: in.template, CreatedBy: userFromCtx(r).Email, CreatedAt: time.Now().UTC(),
 	}
 	if in.change != "" {

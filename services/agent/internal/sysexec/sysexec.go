@@ -6,6 +6,7 @@ package sysexec
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -51,6 +52,26 @@ func Feed(ctx context.Context, timeout time.Duration, stdin, name string, args .
 		return strings.TrimSpace(string(out)), errors.New(firstLine(msg))
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+// Pipe runs the command with a stream on either side, for data that does not fit
+// into memory. Either stream may be nil.
+func Pipe(ctx context.Context, timeout time.Duration, stdin io.Reader, stdout io.Writer, name string, args ...string) error {
+	c, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	cmd := Command(c, name, args...)
+	var stderr strings.Builder
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		if errors.Is(c.Err(), context.DeadlineExceeded) {
+			return errors.New("timed out after " + timeout.String())
+		}
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			return errors.New(firstLine(msg))
+		}
+		return err
+	}
+	return nil
 }
 
 // FindExe resolves a program on PATH, then in well-known per-OS install

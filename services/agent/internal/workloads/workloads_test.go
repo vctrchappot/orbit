@@ -214,6 +214,11 @@ type fakeEngine struct {
 	removed []bool // with data?
 	fail    error
 	hold    chan struct{} // Start waits for it or for its end
+	// data has the content of volumes by their full name.
+	data    map[string]string
+	reading chan struct{} // Export waits for it or for its end
+	broken  string        // Import fails for this content
+	seen    []Workload    // everything that was started
 }
 
 func (f *fakeEngine) Info(context.Context) (Info, error) {
@@ -232,6 +237,7 @@ func (f *fakeEngine) set(id, state string) {
 func (f *fakeEngine) Start(ctx context.Context, w Workload, progress func(string)) error {
 	f.mu.Lock()
 	f.starts++
+	f.seen = append(f.seen, w)
 	hold, fail := f.hold, f.fail
 	f.mu.Unlock()
 	if hold != nil {
@@ -253,6 +259,11 @@ func (f *fakeEngine) Remove(_ context.Context, w Workload) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.removed = append(f.removed, w.DeleteData)
+	for _, v := range w.volumes() {
+		if w.DeleteData {
+			delete(f.data, volumeName(w.ID, v))
+		}
+	}
 	return nil
 }
 func (f *fakeEngine) State(_ context.Context, w Workload) (State, error) {
@@ -282,7 +293,7 @@ type managerBench struct {
 
 func newManagerBench(t *testing.T, e *fakeEngine, path string) *managerBench {
 	b := &managerBench{T: t, engine: e, clock: time.Now()}
-	b.Manager = newManager(e, path, "test", slog.New(slog.NewTextHandler(io.Discard, nil)))
+	b.Manager = newManager(e, path, filepath.Join(t.TempDir(), "backups"), "test", slog.New(slog.NewTextHandler(io.Discard, nil)))
 	b.now = func() time.Time { b.mu.Lock(); defer b.mu.Unlock(); return b.clock }
 	b.SetSender(func(r Report) error { b.mu.Lock(); defer b.mu.Unlock(); b.last = r; return nil })
 	ctx, cancel := context.WithCancel(context.Background())
