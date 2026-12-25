@@ -676,6 +676,15 @@ export function SegmentedControl<T extends string>({
   );
 }
 
+/** Text that keeps the width of its bold form, so that selecting it does not push its neighbours. */
+export function SteadyLabel({ children }: { children: string }) {
+  return (
+    <span data-label={children} className="inline-flex flex-col after:invisible after:h-0 after:overflow-hidden after:font-medium after:content-[attr(data-label)/'']">
+      {children}
+    </span>
+  );
+}
+
 export interface TabOption<T extends string> {
   value: T;
   label: string;
@@ -738,7 +747,7 @@ export function Tabs<T extends string>({
                 : "border-transparent text-muted-foreground hover:text-foreground"
             )}
           >
-            {o.label}
+            <SteadyLabel>{o.label}</SteadyLabel>
             {o.count != null && (
               <span className="rounded-full bg-muted px-1.5 text-xs leading-4 tabular-nums text-muted-foreground">{o.count}</span>
             )}

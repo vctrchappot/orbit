@@ -4,7 +4,7 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { LogOut, Moon, Search, Settings, Sun } from "lucide-react";
-import { Button, Kbd, cn } from "@compute-hub/ui";
+import { Button, Kbd, SteadyLabel, cn } from "@compute-hub/ui";
 import { useApp } from "@/components/app-provider";
 import { AuthScreen } from "@/components/auth-screen";
 import { CommandPalette } from "@/components/command-palette";
@@ -169,7 +169,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     active ? "font-medium text-foreground" : "text-muted-foreground hover:text-foreground"
                   )}
                 >
-                  {s.label}
+                  <SteadyLabel>{s.label}</SteadyLabel>
                 </Link>
               );
             })}

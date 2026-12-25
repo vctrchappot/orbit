@@ -119,6 +119,12 @@
   color-scheme: dark;
 }
 
+/* The scrollbar keeps its room on short pages too, so that nothing moves between pages
+   and tabs. Its track is transparent. (scrollbar-gutter has no effect on styled scrollbars.) */
+html {
+  overflow-y: scroll;
+}
+
 html,
 body {
   background-color: var(--bg);
