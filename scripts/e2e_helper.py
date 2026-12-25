@@ -152,6 +152,7 @@ def linux_ssh(dev):
     for _ in dev.apply("undo", change=off):
         check(sshd("passwordauthentication") == "no", "password login is off for now")
     check(sshd("passwordauthentication") == "yes", "undo brought password login back")
+    check("signed-in" in subprocess.run(login, capture_output=True, text=True).stdout, "SSH answers after the undo")
     for _ in dev.apply("keep", change=off):
         pass
     check((sshd("passwordauthentication"), sshd("permitrootlogin"), sshd("maxauthtries")) == ("no", "no", "4"), "the change stays")

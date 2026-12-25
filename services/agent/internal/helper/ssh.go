@@ -308,21 +308,86 @@ func (s *sshServer) reload(ctx context.Context) error {
 		_, err := s.sys.Run(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "if ((Get-Service sshd).Status -eq 'Running') { Restart-Service sshd }")
 		return err
 	}
-	unit := "ssh"
-	if _, err := s.sys.Run(ctx, "systemctl", "cat", "ssh.service"); err != nil {
-		unit = "sshd"
-	}
-	// With socket activation the port belongs to the socket unit.
-	if out, err := s.sys.Run(ctx, "systemctl", "is-active", "ssh.socket"); err == nil && strings.TrimSpace(out) == "active" {
+	unit := s.unit(ctx)
+	s.resetLimits(ctx, unit)
+	// With socket activation the port belongs to the socket unit. A socket that
+	// failed before counts too: without it nothing listens.
+	out, _ := s.sys.Run(ctx, "systemctl", "is-active", "ssh.socket")
+	if state := strings.TrimSpace(out); state == "active" || state == "failed" {
 		if _, err := s.sys.Run(ctx, "systemctl", "daemon-reload"); err != nil {
 			return err
 		}
 		if _, err := s.sys.Run(ctx, "systemctl", "restart", "ssh.socket"); err != nil {
-			return err
+			return s.revive(ctx)
 		}
 	}
 	_, err := s.sys.Run(ctx, "systemctl", "try-reload-or-restart", unit)
 	return err
+}
+
+func (s *sshServer) unit(ctx context.Context) string {
+	if _, err := s.sys.Run(ctx, "systemctl", "cat", "ssh.service"); err != nil {
+		return "sshd"
+	}
+	return "ssh"
+}
+
+// resetLimits lets the next start through. systemd refuses the sixth start of
+// a unit within ten seconds, and a refused socket stays closed.
+func (s *sshServer) resetLimits(ctx context.Context, unit string) {
+	for _, u := range []string{"ssh.socket", unit + ".service"} {
+		_, _ = s.sys.Run(ctx, "systemctl", "reset-failed", u) // fails when the unit does not exist
+	}
+}
+
+// revive starts the SSH server from scratch when a reload was not enough.
+func (s *sshServer) revive(ctx context.Context) error {
+	if s.sys.OS() != "linux" {
+		return s.reload(ctx)
+	}
+	unit := s.unit(ctx)
+	s.resetLimits(ctx, unit)
+	if _, err := s.sys.Run(ctx, "systemctl", "is-enabled", "ssh.socket"); err != nil {
+		_, err := s.sys.Run(ctx, "systemctl", "restart", unit)
+		return err
+	}
+	// A socket cannot open while its service still runs. Sessions stay.
+	_, _ = s.sys.Run(ctx, "systemctl", "stop", unit+".service")
+	_, err := s.sys.Run(ctx, "systemctl", "restart", "ssh.socket")
+	return err
+}
+
+// comeBack makes sure that SSH answers again after a change was undone.
+func (s *sshServer) comeBack(ctx context.Context) error {
+	now, err := s.effective(ctx)
+	if err != nil {
+		return fmt.Errorf("the SSH server cannot read its configuration: %w", err)
+	}
+	if s.silentPort(ctx, now.Ports) == 0 {
+		return nil
+	}
+	err = s.revive(ctx)
+	if p := s.silentPort(ctx, now.Ports); p != 0 {
+		return errors.Join(fmt.Errorf("the SSH server does not answer on port %d", p), err)
+	}
+	return nil
+}
+
+// silentPort waits a moment for every port and returns one that stays silent, or 0.
+func (s *sshServer) silentPort(ctx context.Context, ports []int) int {
+	for _, p := range ports {
+		ok := false
+		for range 20 {
+			if ok = s.dial(ctx, p); ok || ctx.Err() != nil {
+				break
+			}
+			time.Sleep(s.pause)
+		}
+		if !ok {
+			return p
+		}
+	}
+	return 0
 }
 
 func (s *sshServer) apply(ctx context.Context, want sshconf.Settings) error {
@@ -352,17 +417,8 @@ func (s *sshServer) verify(ctx context.Context, want sshconf.Settings, wasAnswer
 	if !wasAnswering {
 		return nil
 	}
-	for _, p := range now.Ports {
-		ok := false
-		for range 20 {
-			if ok = s.dial(ctx, p); ok || ctx.Err() != nil {
-				break
-			}
-			time.Sleep(s.pause)
-		}
-		if !ok {
-			return fmt.Errorf("the SSH server does not answer on port %d", p)
-		}
+	if p := s.silentPort(ctx, now.Ports); p != 0 {
+		return fmt.Errorf("the SSH server does not answer on port %d", p)
 	}
 	return nil
 }

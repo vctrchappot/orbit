@@ -233,6 +233,54 @@ func TestBrokenServerUndoes(t *testing.T) {
 	}
 }
 
+// systemd refuses to start a unit too often, and then nothing listens.
+func TestUndoBringsSSHBack(t *testing.T) {
+	r := newRig(t, nil)
+	socket, starts, stuck := "active", 0, true
+	other := r.m.Commands
+	r.m.Commands = func(line string) (string, error) {
+		switch line {
+		case "systemctl is-active ssh.socket":
+			if socket != "active" {
+				return socket + "\n", errors.New("exit status 3")
+			}
+			return socket + "\n", nil
+		case "systemctl reset-failed ssh.socket":
+			starts = 0
+			return "", nil
+		case "systemctl stop ssh.service":
+			stuck = false
+			return "", nil
+		case "systemctl restart ssh.socket":
+			if starts++; starts > 5 || stuck && r.m.Files[dropIn] == "" {
+				socket = "inactive"
+				return "", errors.New("Job failed")
+			}
+			socket = "active"
+			return "", nil
+		}
+		return other(line)
+	}
+	r.e.ssh.dial = func(context.Context, int) bool { return socket == "active" }
+	for i := range 8 {
+		stuck = true
+		r.want("", r.send(r.command(ActionApply, sshOff())))
+		if i%2 == 0 {
+			socket = "failed" // it broke while waiting for the confirmation
+		}
+		r.want("", r.send(r.command(ActionRollback, nil)))
+		if socket != "active" || !r.passwordLogin() {
+			t.Fatalf("round %d: SSH is %s after the change was undone", i, socket)
+		}
+	}
+	// An undo that leaves SSH dead must not look like a success.
+	r.want("", r.send(r.command(ActionApply, sshOff())))
+	r.e.ssh.dial = func(context.Context, int) bool { return false }
+	if res := r.send(r.command(ActionRollback, nil)); res.OK || r.e.PendingChange() == nil {
+		t.Fatal("a dead SSH server was reported as undone")
+	}
+}
+
 func TestNobodyIsLockedOut(t *testing.T) {
 	for name, c := range map[string]struct {
 		prepare func(*rig)

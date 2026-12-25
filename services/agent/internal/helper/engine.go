@@ -40,6 +40,8 @@ type state struct {
 type pendingState struct {
 	Pending
 	RulesBefore []firewall.Rule `json:"rules_before"`
+	// SSHAnswered: SSH must answer again after the way back.
+	SSHAnswered bool `json:"ssh_answered,omitempty"`
 }
 
 // Engine carries out commands, one at a time.
@@ -378,12 +380,6 @@ func (e *Engine) apply(ctx context.Context, cmd Command) (*Plan, error) {
 }
 
 func (e *Engine) carryOut(ctx context.Context, c Change, areas []string) error {
-	wasUp := false
-	if e.ssh.installed() {
-		if now, err := e.ssh.effective(ctx); err == nil {
-			wasUp = e.ssh.answering(ctx, now.Ports)
-		}
-	}
 	// The firewall opens a new SSH port before the SSH server moves to it.
 	if slices.Contains(areas, "firewall") {
 		if err := e.fw.Apply(ctx, *c.Firewall, e.st.Rules); err != nil {
@@ -402,9 +398,17 @@ func (e *Engine) carryOut(ctx context.Context, c Change, areas []string) error {
 		if err := e.ssh.apply(ctx, *c.SSH); err != nil {
 			return err
 		}
-		return e.ssh.verify(ctx, *c.SSH, wasUp)
+		return e.ssh.verify(ctx, *c.SSH, e.st.Pending.SSHAnswered)
 	}
 	return nil
+}
+
+func (e *Engine) sshAnswers(ctx context.Context) bool {
+	if !e.ssh.installed() {
+		return false
+	}
+	now, err := e.ssh.effective(ctx)
+	return err == nil && e.ssh.answering(ctx, now.Ports)
 }
 
 // begin saves the current files and notes the change as unconfirmed before the
@@ -435,7 +439,7 @@ func (e *Engine) begin(ctx context.Context, cmd Command, areas []string, summary
 		}
 		e.st.Backups = e.st.Backups[1:]
 	}
-	e.st.Pending = &pendingState{Pending: Pending{ChangeID: cmd.ChangeID, BackupID: id, Deadline: e.now().Add(maxKeep).UTC()}, RulesBefore: slices.Clone(e.st.Rules)}
+	e.st.Pending = &pendingState{Pending: Pending{ChangeID: cmd.ChangeID, BackupID: id, Deadline: e.now().Add(maxKeep).UTC()}, RulesBefore: slices.Clone(e.st.Rules), SSHAnswered: e.sshAnswers(ctx)}
 	if err := e.save(); err != nil {
 		e.st.Pending = nil
 		return err
@@ -487,6 +491,9 @@ func (e *Engine) rollback(ctx context.Context, reason string) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 	defer cancel()
 	err := e.restoreFiles(ctx, p.BackupID)
+	if p.SSHAnswered {
+		err = errors.Join(err, e.ssh.comeBack(ctx))
+	}
 	entry := logEntry{Action: "rolled_back", ChangeID: p.ChangeID, Outcome: "ok", Detail: reason}
 	if err != nil {
 		entry.Outcome, entry.Detail = "failed", reason+": "+err.Error()
@@ -555,6 +562,11 @@ func (e *Engine) restore(ctx context.Context, cmd Command) error {
 			return e.undoAfter(ctx, err)
 		} else if !now.PasswordAuth && !now.PubkeyAuth {
 			return e.undoAfter(ctx, errors.New("nobody could sign in with that state"))
+		}
+		if e.st.Pending.SSHAnswered {
+			if err := e.ssh.comeBack(ctx); err != nil {
+				return e.undoAfter(ctx, err)
+			}
 		}
 	}
 	e.arm(cmd.KeepAfter)
