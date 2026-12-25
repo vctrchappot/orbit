@@ -458,18 +458,29 @@ type podmanContainer struct {
 }
 
 func (p *podman) containers(ctx context.Context, id string) ([]podmanContainer, error) {
-	out, err := p.run(ctx, time.Minute, "podman", "ps", "--all", "--filter", "label="+labelKey+"="+id, "--format", "json")
+	list := func() (string, error) {
+		return p.run(ctx, time.Minute, "podman", "ps", "--all", "--filter", "label="+labelKey+"="+id, "--format", "json")
+	}
+	out, err := list()
+	if err != nil && strings.Contains(err.Error(), "podman system migrate") {
+		// When all processes of the account were killed at once, Podman waits for
+		// one that is gone. It names this command, which starts it anew.
+		if _, err := p.run(ctx, time.Minute, "podman", "system", "migrate"); err != nil {
+			return nil, errors.New("podman could not recover: " + err.Error())
+		}
+		out, err = list()
+	}
 	if err != nil {
 		return nil, errors.New("podman did not answer: " + err.Error())
 	}
-	var list []podmanContainer
+	var found []podmanContainer
 	if out == "" {
 		return nil, nil
 	}
-	if err := json.Unmarshal([]byte(out), &list); err != nil {
+	if err := json.Unmarshal([]byte(out), &found); err != nil {
 		return nil, errors.New("podman's answer was not readable")
 	}
-	return list, nil
+	return found, nil
 }
 
 func (p *podman) State(ctx context.Context, w Workload) (State, error) {

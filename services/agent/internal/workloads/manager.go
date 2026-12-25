@@ -211,6 +211,7 @@ func (m *Manager) look(ctx context.Context, w Workload, infoErr error, fits bool
 	}
 	entry.Testing = j.testing
 	beside := j.cancel != nil && j.state == ""
+	entry.Checking = beside && j.testing == ""
 	if j.cancel != nil && !beside {
 		entry.State = j.state
 		m.mu.Unlock()

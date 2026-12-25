@@ -107,10 +107,9 @@ func containerFile(w Workload, c Container, before []Container) string {
 	for _, p := range c.Ports {
 		line("PublishPort=127.0.0.1:%d:%d", p.Host, p.Container)
 	}
-	if slices.ContainsFunc(c.Ports, func(p Port) bool { return p.Container < 1024 }) {
-		// Only inside the container's own network: port 80 without root.
-		line("Sysctl=net.ipv4.ip_unprivileged_port_start=0")
-	}
+	// Port 80 without root, only inside the container's own network. Always, since
+	// a port that nobody opened may still be for the other containers.
+	line("Sysctl=net.ipv4.ip_unprivileged_port_start=0")
 	if c.Root || c.User != 0 { // otherwise the image's own, which Start has checked
 		line("User=%d", c.User)
 		line("Group=%d", c.User)

@@ -216,9 +216,10 @@ type fakeEngine struct {
 	hold    chan struct{} // Start waits for it or for its end
 	// data has the content of volumes by their full name.
 	data    map[string]string
-	reading chan struct{} // Export waits for it or for its end
-	broken  string        // Import fails for this content
-	seen    []Workload    // everything that was started
+	reading chan struct{}   // Export waits for it or for its end
+	broken  string          // Import fails for this content
+	seen    []Workload      // everything that was started
+	boots   map[string]bool // what systemd would start by itself
 }
 
 func (f *fakeEngine) Info(context.Context) (Info, error) {
@@ -250,10 +251,23 @@ func (f *fakeEngine) Start(ctx context.Context, w Workload, progress func(string
 	}
 	if fail == nil {
 		f.set(w.ID, "running")
+		f.boot(w)
 	}
 	return fail
 }
-func (f *fakeEngine) Stop(_ context.Context, w Workload) error { f.set(w.ID, "stopped"); return nil }
+func (f *fakeEngine) Stop(_ context.Context, w Workload) error {
+	f.set(w.ID, "stopped")
+	f.boot(w)
+	return nil
+}
+func (f *fakeEngine) boot(w Workload) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.boots == nil {
+		f.boots = map[string]bool{}
+	}
+	f.boots[w.ID] = w.Wanted == Running && w.TrialOf == ""
+}
 func (f *fakeEngine) Remove(_ context.Context, w Workload) error {
 	f.set(w.ID, "stopped")
 	f.mu.Lock()
@@ -274,7 +288,9 @@ func (f *fakeEngine) State(_ context.Context, w Workload) (State, error) {
 	}
 	return State{State: "stopped"}, nil
 }
-func (f *fakeEngine) Logs(context.Context, Workload, string) ([]string, error) { return nil, nil }
+func (f *fakeEngine) Logs(_ context.Context, w Workload, _ string) ([]string, error) {
+	return []string{"cannot open port 80", baseName(w.ID) + ".service: Failed"}, nil
+}
 func (f *fakeEngine) Secrets(context.Context, string, map[string]string) error { return nil }
 func (f *fakeEngine) count() int {
 	f.mu.Lock()

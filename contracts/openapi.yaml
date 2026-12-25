@@ -1611,6 +1611,7 @@ components:
         last_backup: { type: string, format: date-time }
         backup_problem: { type: string, description: "Why the last attempt to make, restore or test a backup failed" }
         testing: { type: string, description: Id of the backup that is being tested }
+        checking: { type: boolean, description: A backup is being read back while the workload runs }
         access:
           type: array
           items:

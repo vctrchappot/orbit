@@ -26,7 +26,7 @@ export function Backups({ device, app, admin }: { device: Device; app: Workload;
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [ask, setAsk] = useState<{ what: "make" } | { what: "restore" | "delete"; backup: WorkloadBackup } | null>(null);
-  const working = busy || !!app.testing || app.state === "backing_up" || app.state === "restoring";
+  const working = busy || !!app.testing || !!app.checking || app.state === "backing_up" || app.state === "restoring";
 
   const load = useCallback(async () => {
     try {
@@ -38,7 +38,7 @@ export function Backups({ device, app, admin }: { device: Device; app: Workload;
   }, [device.id, app.id]);
   useEffect(() => {
     void load();
-  }, [load, app.last_backup, app.state, app.testing, app.backup_problem]);
+  }, [load, app.last_backup, app.state, app.testing, app.checking, app.backup_problem]);
 
   const run = async (action: () => Promise<unknown>, done: string) => {
     setBusy(true);
@@ -103,6 +103,11 @@ export function Backups({ device, app, admin }: { device: Device; app: Workload;
             In the time of {device.name}. The app is off while its data is copied. Orbit keeps the last 7 daily backups, on the same disk as the app: they help after a mistake, not when the disk breaks.
           </p>
         </div>
+        {app.checking && (
+          <p role="status" className="text-sm text-foreground">
+            Checking that the backup can be read. The app is running.
+          </p>
+        )}
         {error ? (
           <p className="text-sm text-muted-foreground">{error}</p>
         ) : list === null ? (

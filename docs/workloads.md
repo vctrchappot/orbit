@@ -146,7 +146,8 @@ with checksums, images, the reason and the last test.
   goes only after a new one is complete. 2 GB of the disk stay free.
 - **Restore.** The backup is checked first, then the present data becomes a backup, then the volumes are
   replaced. If that fails, the present data comes back. A journal on the disk makes sure that an interrupted
-  restore is finished before the workload starts again: never with half of its data. Settings, images and
+  restore is finished before the workload starts again: never with half of its data. Meanwhile systemd does
+  not start it with the device either. Settings, images and
   secrets stay as they are now.
 - **Test.** A second copy starts from the backup beside the running workload, with the same secrets, on an
   internal network without a way out and without ports. When it is healthy, or without a health check has run
@@ -231,6 +232,20 @@ PostgreSQL, unchanged and without choosing a user.
 | Reach | Internet only; home network, tailnet, Orbit and another application's database blocked |
 | Stop and start | Stopped within 8 s, data still there |
 | Root taken away | Refused with the reason without a user; Vaultwarden runs on as user 1000 with the same folder, and back |
+
+Backups, on the same machine: Gitea with PostgreSQL, and Vaultwarden with root inside its container. "Cut" means
+that every process of the account was killed at once and the account started again; the machine itself kept its power.
+
+| Check | Result |
+| --- | --- |
+| Backup | 9 MB of Gitea and its database: 8 to 23 s off. 1.5 GB: 38 s off |
+| Restore | Later changes gone, earlier data back, owners and modes as before, same checksum of 1.5 GB |
+| Test of a backup | 48 s beside the running workload; the copy reaches neither internet, router, Orbit nor other workloads, and leaves nothing behind |
+| Damaged backup | Refused before the workload is stopped |
+| Cut in the middle of a restore | Orbit finishes it by itself in half a minute, nothing starts before, same checksum |
+| Cut during the backup before a restore | Workload back with its data unchanged; the restore has to be asked for again |
+| Podman stuck after a cut | Repaired by the agent, all containers back in 20 s |
+| Daily backup | Made at the chosen hour |
 
 Not tried: Jellyfin, `/dev/dri`, several workloads under load, players on the server,
 anything other than this machine.

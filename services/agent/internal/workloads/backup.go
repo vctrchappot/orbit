@@ -518,14 +518,19 @@ func (m *Manager) finishRestore(ctx context.Context, w Workload, j *job) error {
 	defer m.again(j)
 	m.step(j, "restoring")
 	attempt := func(name string) error {
+		// As if nobody wanted it to run: otherwise systemd would start it by itself
+		// after a power cut, before this program can finish. First of all,
+		// because reading a large backup takes a while.
+		off := w
+		off.Wanted = Stopped
+		if err := m.engine.Stop(ctx, off); err != nil {
+			return err
+		}
 		b, err := m.backup(w.ID, name)
 		if err != nil {
 			return err
 		}
 		if err := verify(ctx, m.folder(w.ID, name), b); err != nil {
-			return err
-		}
-		if err := m.engine.Stop(ctx, w); err != nil {
 			return err
 		}
 		return m.fill(ctx, w, w.ID, b)
@@ -593,12 +598,37 @@ func (m *Manager) try(ctx context.Context, w Workload, b Backup, j *job) error {
 		err = m.engine.Start(ctx, t, func(string) {})
 	}
 	if err == nil {
-		err = m.settle(ctx, t)
+		if err = m.settle(ctx, t); err != nil {
+			err = errors.New(err.Error() + m.lastWords(ctx, t))
+		}
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
 	return m.tested(w.ID, b, err)
+}
+
+// lastWords is how the logs of a trial end, because they go away with it.
+func (m *Manager) lastWords(ctx context.Context, w Workload) string {
+	var out strings.Builder
+	for _, c := range w.Containers {
+		lines, err := m.engine.Logs(ctx, w, c.Name)
+		if err != nil {
+			continue
+		}
+		for _, line := range slices.Backward(lines) {
+			// systemd writes about the unit into the same log.
+			if strings.Contains(line, baseName(w.ID)) || strings.TrimSpace(line) == "" {
+				continue
+			}
+			if r := []rune(line); len(r) > 200 {
+				line = string(r[:200]) + "…"
+			}
+			fmt.Fprintf(&out, ". Last line of %s: %s", c.Name, line)
+			break
+		}
+	}
+	return out.String()
 }
 
 func (m *Manager) endTrial(ctx context.Context, w Workload) error {

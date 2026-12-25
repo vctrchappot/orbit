@@ -186,6 +186,9 @@ type Entry struct {
 	BackupProblem string     `json:"backup_problem,omitempty"`
 	// Testing is the id of the backup that is being tried out right now.
 	Testing string `json:"testing,omitempty"`
+	// Checking means that a copy was made and is being read back, or that a backup
+	// is being read before it replaces the data. The application runs meanwhile.
+	Checking bool `json:"checking,omitempty"`
 }
 
 // Why a backup was made.

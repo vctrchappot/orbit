@@ -528,6 +528,8 @@ export interface Workload {
   backup_problem?: string;
   /** Id of the backup that is being tested. */
   testing?: string;
+  /** A backup is being read back while the app runs. */
+  checking?: boolean;
 }
 
 export interface WorkloadBackup {

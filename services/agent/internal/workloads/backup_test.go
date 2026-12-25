@@ -44,7 +44,7 @@ func (f *fakeEngine) Import(_ context.Context, w Workload, volume, mode string, 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.data[volumeName(w.ID, volume)] = "half"
-	if err != nil || mode != "700" || f.state[w.ID] == "running" || string(raw) == f.broken {
+	if err != nil || mode != "700" || f.state[w.ID] == "running" || f.boots[w.ID] || string(raw) == f.broken {
 		return errors.New("the import failed")
 	}
 	f.data[volumeName(w.ID, volume)] = string(raw)
@@ -122,6 +122,11 @@ func TestBackupAndRestore(t *testing.T) {
 	if got := e.content(w.ID, "db"); got != "one" {
 		t.Fatalf("the data is %q", got)
 	}
+	e.mu.Lock()
+	if !e.boots[w.ID] {
+		t.Error("it would not start with the device any more")
+	}
+	e.mu.Unlock()
 	if len(list) != 2 || list[0].Kind != BackupBefore {
 		t.Fatalf("%+v", list)
 	}
@@ -322,7 +327,7 @@ func TestTryingABackup(t *testing.T) {
 			}
 		}
 	}), "")
-	for _, part := range []string{"Internal=true", "Secret=orbit-" + w.ID + "-secret-dbpass"} {
+	for _, part := range []string{"Internal=true", "Sysctl=net.ipv4.ip_unprivileged_port_start=0", "Secret=orbit-" + w.ID + "-secret-dbpass"} {
 		if !strings.Contains(all, part) {
 			t.Errorf("the copy lacks %q", part)
 		}
@@ -342,6 +347,9 @@ func TestTryingABackup(t *testing.T) {
 	}
 	if e := b.wait("running"); !strings.Contains(e.BackupProblem, "failed its test") {
 		t.Fatalf("%+v", e)
+	}
+	if got := b.lastWords(context.Background(), w); !strings.Contains(got, "Last line of app: cannot open port 80") || strings.Contains(got, ".service") {
+		t.Error(got)
 	}
 	b.engine.memory = 800
 	if err := b.Do(context.Background(), w.ID, "test", name); err == nil || !strings.Contains(err.Error(), "memory") {
@@ -415,5 +423,45 @@ func TestPodmanCopiesVolumes(t *testing.T) {
 		if i >= len(m.calls) || !strings.Contains(m.calls[i], part) {
 			t.Fatalf("call %d is not %q: %q", i, part, m.calls)
 		}
+	}
+}
+
+func TestPodmanRecoversAfterAKill(t *testing.T) {
+	broken := true
+	m := &machine{answer: func(line string) (string, error) {
+		switch {
+		case strings.Contains(line, "system migrate"):
+			broken = false
+		case strings.Contains(line, "podman ps") && broken:
+			return "", errors.New(`invalid internal status, try resetting the pause process with "podman system migrate": could not find any running process`)
+		case strings.Contains(line, "podman ps"):
+			return "[]", nil
+		}
+		return "", nil
+	}}
+	if _, err := (&podman{run: m.run}).containers(context.Background(), "wl_0123456789ab"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Reading a large backup takes a while; a power cut meanwhile must not make
+// systemd start the workload before the restore is finished.
+func TestRestoreFirstKeepsTheWorkloadFromStartingWithTheDevice(t *testing.T) {
+	b, e, w := newBackupBench(t)
+	b.do(w.ID, "create", "")
+	name := b.idle(w.ID)[0].ID
+	if err := writeJSON(b.folder(w.ID, journalFile), journal{Restore: name}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(b.folder(w.ID, name, "db.tar.gz"), 3); err != nil {
+		t.Fatal(err) // stops the restore while it reads the backup
+	}
+	if err := b.finishRestore(context.Background(), w, &job{}); err == nil {
+		t.Fatal("a damaged backup was restored")
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.boots[w.ID] {
+		t.Error("it would start with the device in the middle of a restore")
 	}
 }

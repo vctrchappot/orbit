@@ -108,6 +108,7 @@ type workloadView struct {
 	LastBackup    *time.Time `json:"last_backup,omitempty"`
 	BackupProblem string     `json:"backup_problem,omitempty"`
 	Testing       string     `json:"testing,omitempty"`
+	Checking      bool       `json:"checking,omitempty"`
 }
 
 // containerView leaves the settings out: not everybody who sees the workload
@@ -159,7 +160,7 @@ func (s *Server) viewWorkload(w store.WorkloadRow) workloadView {
 		for _, r := range rep.Workloads {
 			if r.ID == w.ID && r.Revision == w.Revision {
 				v.State, v.Message, v.MemoryBytes, v.StartedAt = r.State, r.Message, r.MemoryBytes, r.StartedAt
-				v.Testing = r.Testing
+				v.Testing, v.Checking = r.Testing, r.Checking
 			}
 			if r.ID == w.ID { // true whatever was asked for since
 				v.LastBackup, v.BackupProblem = r.LastBackup, r.BackupProblem
