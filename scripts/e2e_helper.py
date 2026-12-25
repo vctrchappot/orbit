@@ -127,10 +127,15 @@ def prepare_linux():
 def linux_ssh(dev):
     off = {"ssh": {"password_auth": False, "root_login": "no", "max_auth_tries": 4}}
     check(sshd("passwordauthentication") == "yes", "password login is on at first")
-    refused = dev.plan({"ssh": {"password_auth": False, "pubkey_auth": False}})
-    check((refused["refusal"] or {}).get("code") == "lockout", "a change that locks everybody out is refused")
+    status, body = dev.api.call(f"/devices/{dev.id}/security/plan", {"change": {"ssh": {"password_auth": False, "pubkey_auth": False}}})
+    check(status == 400 and body["error"]["code"] == "invalid_change", "turning off every way to sign in is refused at once")
 
     # Without a key of a person the helper must refuse to turn passwords off.
+    if "ssh-" in admin("sh", "-c", "cat /home/*/.ssh/authorized_keys /root/.ssh/authorized_keys 2>/dev/null; true"):
+        print("  - this image already has a key, so nobody would be locked out")
+    else:
+        refused = dev.plan({"ssh": {"password_auth": False}})
+        check((refused["refusal"] or {}).get("code") == "lockout", "password login stays on while nobody has a key")
     key = dev.work / "id"
     subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True)
     status, body = dev.api.call("/security/keys", {"label": "e2e", "public_key": key.with_suffix(".pub").read_text().strip(),
@@ -157,7 +162,10 @@ def linux_ssh(dev):
 
 
 def linux_firewall(dev):
-    ssh_rule = {"id": "ssh", "action": "allow", "protocol": "tcp", "port": 22, "label": "SSH"}
+    ssh_rule = {"id": "ssh", "action": "allow", "protocol": "tcp", "port": 22, "source": "10.0.0.0/8", "label": "SSH"}
+    # The strict policy does not let a port be opened to everybody.
+    public = dev.plan({"firewall": {"rules": [{**ssh_rule, "source": ""}]}})
+    check((public["refusal"] or {}).get("code") == "weakens", "a rule for everybody is refused")
     closed = dev.plan({"firewall": {"enabled": True, "default_inbound": "deny", "rules": []}})
     check((closed["refusal"] or {}).get("code") == "lockout", "a firewall that blocks SSH is refused")
     for _ in dev.apply("keep", change={"firewall": {"enabled": True, "default_inbound": "deny", "rules": [ssh_rule]}}):
