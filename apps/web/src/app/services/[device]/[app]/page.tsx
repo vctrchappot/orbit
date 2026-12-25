@@ -169,11 +169,13 @@ export default function AppPage() {
             const value = webAddress(a) || (a.address ? `${a.address}:${a.port}` : `Port ${a.port}`);
             return (
               <DataRow key={a.port} label={a.name}>
-                <span className="flex min-w-0 items-center gap-1">
-                  <span className="min-w-0 break-all">{value}</span>
-                  <CopyButton value={value} label={`Copy address of ${a.name}`} />
-                </span>
-                {!a.open && a.message && app.wanted === "running" && <span className="block text-warning">{a.message}</span>}
+                <div className="min-w-0">
+                  <span className="flex min-w-0 items-center justify-end gap-1">
+                    <span className="min-w-0 break-all">{value}</span>
+                    <CopyButton value={value} label={`Copy address of ${a.name}`} />
+                  </span>
+                  {!a.open && a.message && app.wanted === "running" && <span className="block text-warning">{a.message}</span>}
+                </div>
               </DataRow>
             );
           })}
@@ -183,9 +185,12 @@ export default function AppPage() {
           </DataRow>
           {app.containers.map((c) => (
             <DataRow key={c.name} label={app.containers.length > 1 ? c.name : "Image"}>
-              <span className="break-all" title={c.image}>
-                {c.image.split("@")[0]}
-              </span>
+              <div className="min-w-0">
+                <span className="break-all" title={c.image}>
+                  {c.image.split("@")[0]}
+                </span>
+                {c.root && <span className="block text-warning">Runs as root inside its container</span>}
+              </div>
             </DataRow>
           ))}
         </dl>

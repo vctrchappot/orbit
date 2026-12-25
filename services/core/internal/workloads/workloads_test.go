@@ -57,7 +57,7 @@ func TestEveryTemplateIsValid(t *testing.T) {
 			t.Errorf("%s: its image is missing in ShippedImages, so devices would refuse it", tpl.ID)
 		}
 		for _, c := range containers {
-			if c.User == 0 || c.Writable || len(c.Health.Command) == 0 {
+			if c.User == 0 || c.Root || c.Writable || len(c.Health.Command) == 0 {
 				t.Errorf("%s: %s needs a fixed user, a read-only system and a health check", tpl.ID, c.Name)
 			}
 		}
@@ -124,6 +124,7 @@ func TestValidateRefuses(t *testing.T) {
 		"image from a file":    func(_ *Workload, c *Container) { c.Image = "dir:/etc" + digest },
 		"negative user":        func(_ *Workload, c *Container) { c.User = -1 },
 		"huge user":            func(_ *Workload, c *Container) { c.User = 65536 },
+		"root and a user":      func(_ *Workload, c *Container) { c.Root = true },
 		"no memory limit":      func(_ *Workload, c *Container) { c.MemoryMB = 0 },
 		"no CPU limit":         func(_ *Workload, c *Container) { c.CPUs = 0 },
 		"no process limit":     func(_ *Workload, c *Container) { c.PIDs = 0 },

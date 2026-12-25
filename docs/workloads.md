@@ -63,7 +63,7 @@ Health    command[], interval, start time   (templates always have one)
 - Core and agent both validate. Each value becomes one checked Quadlet field; raw Podman options,
   line breaks, quotes, `$` and systemd `%` specifiers are refused.
 - Cannot be expressed: privileged mode, host network or PID, added capabilities, the runtime
-  socket, host folders, running as root in the container.
+  socket, host folders. Root inside the container has to be asked for and gets a fixed list of rights.
 - The agent sits behind a small interface (`Info`, `Start`, `Stop`, `Remove`, `State`, `Logs`).
   Podman is the only implementation until a second one is needed.
 
@@ -85,12 +85,20 @@ A Compose file is read in the browser (`apps/web/src/lib/compose.ts`) and only f
 agent know nothing about Compose. Things that Orbit does differently or never does, such as folders of the
 device, privileged mode or the Docker socket, are listed before anything is installed.
 
-It then runs under the same rules as a template: limits, no capabilities, no root, private by default, no home
-network.
+It then runs under the same rules as a template: limits, no capabilities, no root unless allowed, private by
+default, no home network.
 
 - **User.** Without one, the image's own user counts. Images that run as root are refused, also when root has
   another name in them; choose a user such as 1000. That works for many images, but not for those that insist
   on starting as root.
+- **Root inside the container** can be allowed for one container at a time (`root: true`). It then has the
+  capabilities `CHOWN DAC_OVERRIDE FOWNER KILL SETGID SETUID` and no others, still `NoNewPrivileges`, and may run
+  programs from `/run`. It is not root on the device: outside, it is the workload account. That is weaker than
+  without it, because a program that breaks out of its container is then that account and reaches the data and
+  secrets of all applications. Without root it would be a user id that at most shares folders with applications
+  that have the same user number. Core's files, sudo
+  and the account's limits stay out of reach. The page says so before, and the app shows it afterwards. Not
+  tried on a device yet.
 - **`/run`** is an empty folder in memory that every user may write to, because many programs leave a file there.
 - **Folders** belong to the container's user. Some images that expect root work once the folder that their log
   names is kept: nginx needs `/var/cache/nginx`.

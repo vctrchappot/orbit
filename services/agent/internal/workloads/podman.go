@@ -177,7 +177,7 @@ func (p *podman) Start(ctx context.Context, w Workload, progress func(string)) e
 	}
 	progress("starting")
 	for _, c := range w.Containers {
-		if c.User == 0 {
+		if c.User == 0 && !c.Root {
 			if err := p.notRoot(ctx, w, c); err != nil {
 				return err
 			}
@@ -209,7 +209,7 @@ func (p *podman) notRoot(ctx context.Context, w Workload, c Container) error {
 	if err != nil {
 		return errors.New("the user of the image could not be read: " + err.Error())
 	}
-	refused := errors.New("the image of " + c.Name + " runs as root; choose a user for it, such as 1000")
+	refused := errors.New("the image of " + c.Name + " runs as root; choose a user for it, such as 1000, or allow root for it")
 	if isRoot(user) {
 		return refused
 	}

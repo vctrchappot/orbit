@@ -95,6 +95,41 @@ func TestImagesThatRunAsRootAreRefused(t *testing.T) {
 	}
 }
 
+func TestRootNeedsToBeAskedFor(t *testing.T) {
+	w := notes()
+	w.Containers[1].Root = true
+	m := &machine{answer: func(line string) (string, error) {
+		if strings.Contains(line, "LoadState") {
+			return "loaded", nil
+		}
+		return "", nil // the image names no user, so it is root
+	}}
+	p := &podman{dir: t.TempDir(), run: m.run}
+	if err := p.Start(context.Background(), w, func(string) {}); err != nil || !m.called("restart") {
+		t.Fatal("refused although it is allowed:", err)
+	}
+	files, err := Files(w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := files["orbit-wl_aaaaaaaaaaaa-app-app.container"]
+	for _, line := range []string{"User=0", "Group=0", "DropCapability=all", "AddCapability=CHOWN DAC_OVERRIDE FOWNER KILL SETGID SETUID", "NoNewPrivileges=true", "Tmpfs=/run:rw,exec,nosuid,nodev,mode=755"} {
+		if !strings.Contains(app, line+"\n") {
+			t.Errorf("the application lacks %q", line)
+		}
+	}
+	if strings.Contains(files["orbit-wl_aaaaaaaaaaaa-app-db.container"], "AddCapability") {
+		t.Error("the other container got capabilities too")
+	}
+	shipped := sample()
+	if shipped.Own() {
+		t.Error("a template needs the owner's permission")
+	}
+	if shipped.Containers[0].User, shipped.Containers[0].Root = 0, true; !shipped.Own() {
+		t.Error("a shipped image as root does not need the owner's permission")
+	}
+}
+
 func TestSecretsStayOutOfArgumentsAndFiles(t *testing.T) {
 	const value = "pass word\n$%\""
 	ctx, w := context.Background(), notes()

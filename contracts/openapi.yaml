@@ -1454,7 +1454,7 @@ components:
       properties:
         image: { type: string, description: Full name with digest }
         user: { type: string }
-        root: { type: boolean, description: The image runs as root by itself and needs another user }
+        root: { type: boolean, description: "The image runs as root by itself, so the container needs another user or `root: true`" }
         ports: { type: array, items: { type: integer } }
         volumes: { type: array, items: { type: string }, description: Folders that the image wants to keep }
         health: { type: array, items: { type: string } }
@@ -1471,6 +1471,11 @@ components:
           type: array
           items: { type: object, properties: { env: { type: string }, name: { type: string } } }
         user: { type: integer, minimum: 0, maximum: 65535, description: "0: the image's own user, which must not be root" }
+        root:
+          type: boolean
+          description: >-
+            Run as root inside the container, with a fixed short list of capabilities. Not together with user.
+            On the device it is the workload account, never root.
         writable: { type: boolean, description: The program may change its own files; they are lost when it ends }
         memory_mb: { type: integer, default: 512 }
         cpus: { type: number, default: 2 }
@@ -1517,4 +1522,4 @@ components:
               message: { type: string }
         containers:
           type: array
-          items: { type: object, properties: { name: { type: string }, image: { type: string }, memory_mb: { type: integer } } }
+          items: { type: object, properties: { name: { type: string }, image: { type: string }, memory_mb: { type: integer }, root: { type: boolean } } }

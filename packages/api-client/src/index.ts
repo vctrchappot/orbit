@@ -516,7 +516,7 @@ export interface Workload {
   started_at?: string;
   created_at: string;
   access: WorkloadAccess[];
-  containers: { name: string; image: string; memory_mb: number }[];
+  containers: { name: string; image: string; memory_mb: number; root?: boolean }[];
 }
 
 /** What a registry says about an image. Nothing was downloaded yet. */
@@ -524,7 +524,7 @@ export interface WorkloadImage {
   /** Full name with digest, as a container needs it. */
   image: string;
   user: string;
-  /** It runs as root by itself, so the container needs another user. */
+  /** It runs as root by itself, so the container needs another user or `root`. */
   root: boolean;
   ports: number[];
   volumes: string[];
@@ -541,6 +541,8 @@ export interface WorkloadContainer {
   secrets?: { env: string; name: string }[];
   /** Without one, the image's own user, which must not be root. */
   user?: number;
+  /** Root inside the container, with a short list of rights. Not together with `user`. */
+  root?: boolean;
   /** The program may change its own files. They are lost when it ends. */
   writable?: boolean;
   memory_mb?: number;

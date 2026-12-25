@@ -110,6 +110,20 @@ function ContainerFields({
   const replace = <T,>(list: T[], i: number, item: T) => list.map((x, n) => (n === i ? item : x));
   const without = <T,>(list: T[], i: number) => list.filter((_, n) => n !== i);
 
+  // Next to the reason when there is one, otherwise with the other limits.
+  const prominent = c.root || c.asRoot;
+  const rootChoice = (
+    <label className="flex max-w-prose cursor-pointer items-start gap-2 text-sm text-foreground">
+      <input type="checkbox" className="mt-0.5" checked={c.asRoot} onChange={(e) => onChange({ asRoot: e.target.checked, user: !e.target.checked && c.root && !c.user ? "1000" : c.user })} />
+      <span>
+        Let it run as root inside its container
+        <span className="block text-muted-foreground">
+          Only for images that do not work otherwise. It is not root on your device, but the protection is weaker: if it breaks out of its container, it can reach the data of all your apps.
+        </span>
+      </span>
+    </label>
+  );
+
   const body = (
     <div className="space-y-6 pt-4 pb-6">
       <Field
@@ -145,11 +159,16 @@ function ContainerFields({
           }}
         />
       </Field>
-      {c.root && (
-        <p className="flex max-w-prose items-start gap-3 text-sm text-foreground">
-          <span aria-hidden className="mt-1.5 h-2 w-2 shrink-0 rounded-[2px] bg-warning" />
-          This image wants to run as root. Orbit starts it as user {c.user || "1000"} instead. Many apps accept that, some do not start. If it does not, its log often names a folder that has to be kept below.
-        </p>
+      {prominent && (
+        <div className="space-y-3">
+          {c.root && !c.asRoot && (
+            <p className="flex max-w-prose items-start gap-3 text-sm text-foreground">
+              <span aria-hidden className="mt-1.5 h-2 w-2 shrink-0 rounded-[2px] bg-warning" />
+              This image wants to run as root. Orbit starts it as user {c.user || "1000"} instead. Many apps accept that, some do not start. If it does not, its log often names a folder that has to be kept below.
+            </p>
+          )}
+          {rootChoice}
+        </div>
       )}
 
       <Group title="Who can reach it" hint={hint("Open ports are for your own devices on Tailscale only, never for your home network or the internet.")}>
@@ -218,7 +237,7 @@ function ContainerFields({
                 <Input id={id("cpus")} inputMode="decimal" value={c.cpus} onChange={(e) => onChange({ cpus: e.target.value })} />
               </Field>
               <Field label="User number" htmlFor={id("user")}>
-                <Input id={id("user")} inputMode="numeric" placeholder="From the image" value={c.user} onChange={(e) => onChange({ user: e.target.value })} />
+                <Input id={id("user")} inputMode="numeric" disabled={c.asRoot} placeholder={c.asRoot ? "root" : "From the image"} value={c.asRoot ? "" : c.user} onChange={(e) => onChange({ user: e.target.value })} />
               </Field>
               <Field label="Name" htmlFor={id("name")}>
                 <Input id={id("name")} {...plain} value={c.name} onChange={(e) => onChange({ name: e.target.value })} onBlur={() => onChange({ name: slug(c.name) || "app" })} />
@@ -235,6 +254,7 @@ function ContainerFields({
               <input type="checkbox" checked={!c.writable} onChange={(e) => onChange({ writable: !e.target.checked })} />
               It may not change its own program files
             </label>
+            {!prominent && rootChoice}
           </div>
         )}
       </div>

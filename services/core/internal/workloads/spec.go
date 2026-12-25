@@ -57,6 +57,9 @@ type Container struct {
 	// User is the user id inside the container. 0 means the one that the image
 	// names; the agent refuses to start an image that names root or nobody.
 	User int `json:"user"`
+	// Root runs the program as root inside its container, with RootCapabilities.
+	// Outside it is the account of the workloads, never root of the device.
+	Root bool `json:"root,omitempty"`
 	// Writable lets the program change its own files until the container ends.
 	// Only volumes are kept.
 	Writable bool `json:"writable,omitempty"`
@@ -100,15 +103,21 @@ type ImageInfo struct {
 	Error      string `json:"error,omitempty"`
 }
 
+// RootCapabilities are all that root has inside a container: enough to hand
+// folders to other users and to continue as one of them, as many images do. The
+// list is fixed on purpose. Containers without Root have none.
+var RootCapabilities = []string{"CHOWN", "DAC_OVERRIDE", "FOWNER", "KILL", "SETGID", "SETUID"}
+
 // ShippedImages are the images of the built-in templates. All others need the
 // owner's permission on the device.
 var ShippedImages = []string{"docker.io/itzg/minecraft-server"}
 
-// Own reports whether the workload has an image that Orbit does not ship.
+// Own reports whether the workload needs the owner's permission on the device: it
+// has an image that Orbit does not ship, or runs one as root, which no template does.
 func (w Workload) Own() bool {
 	for _, c := range w.Containers {
 		name, _, _ := strings.Cut(c.Image, "@")
-		if !slices.Contains(ShippedImages, name) {
+		if c.Root || !slices.Contains(ShippedImages, name) {
 			return true
 		}
 	}
@@ -270,6 +279,8 @@ func (c Container) validate() error {
 		return errors.New("the image needs a registry and a sha256 digest")
 	case !between(c.User, 0, 65535):
 		return errors.New("the user is not valid")
+	case c.Root && c.User != 0:
+		return errors.New("it runs either as root or as another user")
 	case !between(c.MemoryMB, 32, 1<<20):
 		return errors.New("a memory limit is required")
 	case !(c.CPUs >= 0.1 && c.CPUs <= 256):

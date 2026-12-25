@@ -99,14 +99,22 @@ func containerFile(w Workload, c Container, before []Container) string {
 		// Only inside the container's own network: port 80 without root.
 		line("Sysctl=net.ipv4.ip_unprivileged_port_start=0")
 	}
-	if c.User != 0 { // otherwise the image's own, which Start has checked
+	if c.Root || c.User != 0 { // otherwise the image's own, which Start has checked
 		line("User=%d", c.User)
 		line("Group=%d", c.User)
 	}
 	line("ReadOnly=%t", !c.Writable)
-	// Many programs that do not run as root want to leave a file there.
-	line("Tmpfs=/run:rw,nosuid,nodev,mode=1777")
+	if c.Root {
+		// Images that start as root often keep the scripts of their services there.
+		line("Tmpfs=/run:rw,exec,nosuid,nodev,mode=755")
+	} else {
+		// Many programs that do not run as root want to leave a file there.
+		line("Tmpfs=/run:rw,nosuid,nodev,mode=1777")
+	}
 	line("DropCapability=all")
+	if c.Root {
+		line("AddCapability=%s", strings.Join(RootCapabilities, " "))
+	}
 	line("NoNewPrivileges=true")
 	line("Memory=%dm", c.MemoryMB)
 	line("PidsLimit=%d", c.PIDs)

@@ -104,6 +104,7 @@ type containerView struct {
 	Name     string `json:"name"`
 	Image    string `json:"image"`
 	MemoryMB int    `json:"memory_mb"`
+	Root     bool   `json:"root,omitempty"`
 }
 
 type workloadAccountView struct {
@@ -135,7 +136,7 @@ func (s *Server) viewWorkload(w store.WorkloadRow) workloadView {
 	v := workloadView{ID: w.ID, Name: w.Name, Template: w.Template, Wanted: w.Wanted, State: "unknown",
 		MemoryMB: w.MemoryMB(), CreatedAt: w.CreatedAt, Access: []workloadAccessView{}}
 	for _, c := range w.Containers {
-		v.Containers = append(v.Containers, containerView{c.Name, c.Image, c.MemoryMB})
+		v.Containers = append(v.Containers, containerView{c.Name, c.Image, c.MemoryMB, c.Root})
 	}
 	s.workloads.mu.Lock()
 	defer s.workloads.mu.Unlock()

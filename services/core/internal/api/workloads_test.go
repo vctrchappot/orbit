@@ -522,6 +522,7 @@ func TestOwnApplication(t *testing.T) {
 		t.Fatalf("%+v", full)
 	}
 	full.Containers[1]["memory_mb"] = 1024
+	full.Containers[1]["root"] = true
 	change := map[string]any{"password": "wrong", "name": "Notes 2", "containers": full.Containers, "access": full.Access, "secrets": map[string]string{"key": "another value"}}
 	decodeBody(t, sendAs(t, b.client, "PUT", one, "", change), http.StatusForbidden, nil)
 	change["password"] = "a-very-strong-password-123"
@@ -532,5 +533,15 @@ func TestOwnApplication(t *testing.T) {
 	defer mu.Unlock()
 	if w.Edited != 2 || w.Name != "Notes 2" || w.Containers[1].MemoryMB != 1024 || w.Containers[1].Ports[0].Host != workloads.PortMin || len(stored) != 1 || stored["key"] != "another value" {
 		t.Fatalf("%+v %+v", w, stored)
+	}
+	if list := b.list().Workloads[0].Containers; !w.Containers[1].Root || w.Containers[0].Root || !list[1].Root || list[0].Root {
+		t.Errorf("root is not where it was allowed: %+v", list)
+	}
+	audit = sendAs(t, b.client, "GET", b.ts.URL+"/api/v1/audit-logs", "", nil)
+	log.Reset()
+	_, _ = log.ReadFrom(audit.Body)
+	audit.Body.Close()
+	if !strings.Contains(log.String(), "root_in_container") {
+		t.Error("the audit log does not say which containers are root")
 	}
 }

@@ -163,6 +163,7 @@ export function readCompose(source: string, values: Record<string, string> = {})
     const user = text(s.user).split(":")[0];
     if (/^\d+$/.test(user) && user !== "0") c.user = user;
     else if (user && user !== "0" && user !== "root") note(`choose a number for its user "${user}" below, or leave it empty.`);
+    else if (user) note("it asks to run as root. Orbit does not do that by itself; you can allow it below.");
     if (s.read_only === true) c.writable = false;
     const resources = isDict(s.deploy) && isDict(s.deploy.resources) && isDict(s.deploy.resources.limits) ? s.deploy.resources.limits : {};
     c.memory = megabytes(s.mem_limit ?? resources.memory) || c.memory;

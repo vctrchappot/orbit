@@ -94,10 +94,13 @@ func (s *Server) saveOwn(w http.ResponseWriter, r *http.Request, old *store.Work
 	if !s.confirmPassword(w, r, req.Password) {
 		return
 	}
-	images := []string{}
+	images, root := []string{}, []string{}
 	for i := range req.Containers {
 		withDefaults(&req.Containers[i])
 		images = append(images, req.Containers[i].Image)
+		if req.Containers[i].Root {
+			root = append(root, req.Containers[i].Name)
+		}
 	}
 	in := installation{name: req.Name}
 	var present []string
@@ -110,7 +113,7 @@ func (s *Server) saveOwn(w http.ResponseWriter, r *http.Request, old *store.Work
 		return
 	}
 	in.secrets = secrets
-	in.details = map[string]any{"images": images, "secrets": slices.Sorted(maps.Keys(secrets))}
+	in.details = map[string]any{"images": images, "secrets": slices.Sorted(maps.Keys(secrets)), "root_in_container": root}
 	in.build = func(hosts, ports map[int]bool) ([]workloads.Container, []workloads.Access, error) {
 		access, err := workloads.Connect(req.Containers, req.Access, hosts, ports)
 		return req.Containers, access, err

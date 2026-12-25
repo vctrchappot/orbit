@@ -38,7 +38,10 @@ export interface ContainerDraft {
   typed: string;
   /** Full name with digest, once the device has looked it up. */
   image: string;
+  /** The image starts as root by itself. */
   root: boolean;
+  /** The person lets it be root inside its container. */
+  asRoot: boolean;
   user: string;
   memory: string;
   cpus: string;
@@ -87,7 +90,7 @@ export const opening = (container: number): Opening => ({
 
 export function emptyContainer(name = ""): ContainerDraft {
   return {
-    id: newId(), name, typed: "", image: "", root: false, user: "", memory: "512", cpus: "2", args: "", health: "", writable: true,
+    id: newId(), name, typed: "", image: "", root: false, asRoot: false, user: "", memory: "512", cpus: "2", args: "", health: "", writable: true,
     settings: [], folders: [], openings: [],
   };
 }
@@ -118,7 +121,7 @@ export function withImage(draft: AppDraft, id: string, info: WorkloadImage, sugg
         ...c,
         image: info.image,
         root: info.root,
-        user: c.user || (info.root ? "1000" : ""),
+        user: c.user || (info.root && !c.asRoot ? "1000" : ""),
         health: c.health || (info.health ?? []).join(" "),
         folders,
         openings,
@@ -205,7 +208,8 @@ export function toRequest(draft: AppDraft, password: string): OwnApplication {
       args: splitWords(c.args),
       env,
       secrets: refs,
-      user: c.user.trim() ? whole(c.user, `${label}: the user`, 1, 65535) : 0,
+      ...(c.asRoot ? { root: true } : {}),
+      user: !c.asRoot && c.user.trim() ? whole(c.user, `${label}: the user`, 1, 65535) : 0,
       writable: c.writable,
       memory_mb: whole(c.memory, `${label}: the memory`, 32, 1 << 20),
       cpus: number(c.cpus, `${label}: the processor cores`, 0.1, 64),
@@ -228,6 +232,7 @@ export function fromInstalled(name: string, containers: WorkloadContainer[], acc
       typed: c.image,
       image: c.image,
       root: false,
+      asRoot: c.root ?? false,
       user: c.user ? String(c.user) : "",
       memory: String(c.memory_mb ?? 512),
       cpus: String(c.cpus ?? 2),

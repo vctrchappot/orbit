@@ -100,6 +100,18 @@ test("changing keeps secrets, names and folders", () => {
   assert.ok(!Object.keys(first.secrets!).includes(Object.keys(more.secrets!)[0]));
 });
 
+test("root is only used when a person allows it", () => {
+  const { draft, notes } = readCompose("services: { a: { image: a, user: root } }");
+  assert.match(notes[0], /allow it below/);
+  const ready = looked(draft);
+  assert.equal(toRequest(ready, "pw").containers[0].root, undefined);
+  ready.containers[0].asRoot = true;
+  ready.containers[0].user = "1000";
+  const [c] = toRequest(ready, "pw").containers;
+  assert.deepEqual([c.root, c.user], [true, 0]);
+  assert.equal(fromInstalled("A", [c], []).containers[0].asRoot, true);
+});
+
 test("words", () => {
   for (const words of [["a", "b c", ""], ['say "hi"', "it's", "\\ \"x"], []]) assert.deepEqual(splitWords(joinWords(words)), words);
   assert.deepEqual(splitWords(`a 'b "c' d\\ e`), ["a", 'b "c', "d e"]);
