@@ -4,4 +4,5 @@ Description=Orbit network: Game night
 
 [Network]
 NetworkName=orbit-wl_0123456789ab
+Options=isolate=true
 Label=orbit.workload=wl_0123456789ab

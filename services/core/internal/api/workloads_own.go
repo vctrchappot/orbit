@@ -14,6 +14,7 @@ import (
 
 	"github.com/vctr/compute-hub/services/core/internal/auth"
 	"github.com/vctr/compute-hub/services/core/internal/hub"
+	"github.com/vctr/compute-hub/services/core/internal/store"
 	"github.com/vctr/compute-hub/services/core/internal/workloads"
 )
 
@@ -51,7 +52,29 @@ func (s *Server) handleWorkloadImage(w http.ResponseWriter, r *http.Request) {
 
 // handleInstallOwn needs the password: whoever chooses the image chooses what
 // program runs on the device.
-func (s *Server) handleInstallOwn(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleInstallOwn(w http.ResponseWriter, r *http.Request) { s.saveOwn(w, r, nil) }
+
+// handleGetWorkload returns the settings, for changing them. Secrets are only
+// names here, as everywhere.
+func (s *Server) handleGetWorkload(w http.ResponseWriter, r *http.Request) {
+	if row, ok := s.workload(w, r); ok {
+		writeJSON(w, http.StatusOK, map[string]any{"workload": s.viewWorkload(row), "containers": row.Containers, "access": workloads.Ways(row.Containers, row.Access)})
+	}
+}
+
+func (s *Server) handleEditOwn(w http.ResponseWriter, r *http.Request) {
+	row, ok := s.workload(w, r)
+	if !ok {
+		return
+	}
+	if row.Template != "" {
+		writeError(w, http.StatusConflict, "from_template", "The settings of an application from a template cannot be changed yet")
+		return
+	}
+	s.saveOwn(w, r, &row)
+}
+
+func (s *Server) saveOwn(w http.ResponseWriter, r *http.Request, old *store.WorkloadRow) {
 	dev, ok := s.workloadDevice(w, r)
 	if !ok {
 		return
@@ -76,17 +99,23 @@ func (s *Server) handleInstallOwn(w http.ResponseWriter, r *http.Request) {
 		withDefaults(&req.Containers[i])
 		images = append(images, req.Containers[i].Image)
 	}
-	secrets, err := fillSecrets(workloads.Workload{Containers: req.Containers}.SecretNames(), req.Secrets)
+	in := installation{name: req.Name}
+	var present []string
+	if old != nil {
+		in.change, present = old.ID, old.SecretNames()
+	}
+	secrets, err := fillSecrets(workloads.Workload{Containers: req.Containers}.SecretNames(), present, req.Secrets)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_secrets", err.Error())
 		return
 	}
-	s.install(w, r, dev, installation{name: req.Name, secrets: secrets,
-		details: map[string]any{"images": images, "secrets": slices.Sorted(maps.Keys(secrets))},
-		build: func(hosts, ports map[int]bool) ([]workloads.Container, []workloads.Access, error) {
-			access, err := workloads.Connect(req.Containers, req.Access, hosts, ports)
-			return req.Containers, access, err
-		}})
+	in.secrets = secrets
+	in.details = map[string]any{"images": images, "secrets": slices.Sorted(maps.Keys(secrets))}
+	in.build = func(hosts, ports map[int]bool) ([]workloads.Container, []workloads.Access, error) {
+		access, err := workloads.Connect(req.Containers, req.Access, hosts, ports)
+		return req.Containers, access, err
+	}
+	s.install(w, r, dev, in)
 }
 
 // withDefaults fills in the limits that a person left out. There is always one.
@@ -108,7 +137,9 @@ func withDefaults(c *workloads.Container) {
 	}
 }
 
-func fillSecrets(needed []string, given map[string]string) (map[string]string, error) {
+// fillSecrets completes what a person entered. Secrets that the device has
+// already may be left out and stay as they are.
+func fillSecrets(needed, present []string, given map[string]string) (map[string]string, error) {
 	for name := range given {
 		if !slices.Contains(needed, name) {
 			return nil, errors.New("no container uses the secret " + name)
@@ -117,6 +148,9 @@ func fillSecrets(needed []string, given map[string]string) (map[string]string, e
 	out := map[string]string{}
 	for _, name := range needed {
 		value, ok := given[name]
+		if !ok && slices.Contains(present, name) {
+			continue
+		}
 		if !ok {
 			return nil, errors.New("the secret " + name + " is missing; leave it empty to have one made up")
 		}

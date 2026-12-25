@@ -127,6 +127,23 @@ type Way struct {
 	ContainerPort int    `json:"container_port"`
 	// Port is what people use. When it is taken, the next free one is.
 	Port int `json:"port"`
+	// Web is for ways in that a browser opens.
+	Web bool `json:"web,omitempty"`
+}
+
+// Ways is the other direction of Connect, for changing what is installed.
+func Ways(containers []Container, access []Access) []Way {
+	out := []Way{}
+	for _, a := range access {
+		for _, c := range containers {
+			for _, p := range c.Ports {
+				if p.Host == a.Host {
+					out = append(out, Way{Name: a.Name, Container: c.Name, ContainerPort: p.Container, Port: a.Port, Web: a.Web})
+				}
+			}
+		}
+	}
+	return out
 }
 
 // Connect gives every container port a free loopback port and finds the ways in
@@ -151,7 +168,7 @@ func Connect(containers []Container, ways []Way, usedHosts, usedPorts map[int]bo
 		taken = map[int]bool{}
 	}
 	for _, a := range ways {
-		way := Access{Name: a.Name, Port: a.Port}
+		way := Access{Name: a.Name, Port: a.Port, Web: a.Web}
 		if strings.TrimSpace(a.Name) == "" || !plain(a.Name, 60) || !between(a.Port, 1024, 65535) {
 			return nil, fmt.Errorf("the way in %q needs a name and a port from 1024 to 65535", a.Name)
 		}

@@ -60,6 +60,8 @@ func (s *Server) registerWorkloadRoutes() {
 	handle("POST /api/v1/devices/{id}/workloads", model.RoleAdmin, s.handleInstallWorkload)
 	handle("POST /api/v1/devices/{id}/workloads/image", model.RoleAdmin, s.handleWorkloadImage)
 	handle("POST /api/v1/devices/{id}/workloads/own", model.RoleAdmin, s.handleInstallOwn)
+	handle("GET /api/v1/devices/{id}/workloads/{workload}", model.RoleAdmin, s.handleGetWorkload)
+	handle("PUT /api/v1/devices/{id}/workloads/{workload}", model.RoleAdmin, s.handleEditOwn)
 	handle("PUT /api/v1/devices/{id}/workloads/{workload}/state", model.RoleOperator, s.handleWorkloadWanted)
 	handle("GET /api/v1/devices/{id}/workloads/{workload}/logs", model.RoleOperator, s.handleWorkloadLogs)
 	handle("DELETE /api/v1/devices/{id}/workloads/{workload}", model.RoleAdmin, s.handleRemoveWorkload)
@@ -77,6 +79,7 @@ type workloadAccessView struct {
 	Port    int    `json:"port"`
 	Address string `json:"address,omitempty"`
 	Open    bool   `json:"open"`
+	Web     bool   `json:"web"`
 	Message string `json:"message,omitempty"`
 }
 
@@ -92,6 +95,15 @@ type workloadView struct {
 	StartedAt   *time.Time           `json:"started_at,omitempty"`
 	CreatedAt   time.Time            `json:"created_at"`
 	Access      []workloadAccessView `json:"access"`
+	Containers  []containerView      `json:"containers"`
+}
+
+// containerView leaves the settings out: not everybody who sees the workload
+// may see them.
+type containerView struct {
+	Name     string `json:"name"`
+	Image    string `json:"image"`
+	MemoryMB int    `json:"memory_mb"`
 }
 
 type workloadAccountView struct {
@@ -122,6 +134,9 @@ func (s *Server) workloadAccount(ctx context.Context, dev model.Device) (workloa
 func (s *Server) viewWorkload(w store.WorkloadRow) workloadView {
 	v := workloadView{ID: w.ID, Name: w.Name, Template: w.Template, Wanted: w.Wanted, State: "unknown",
 		MemoryMB: w.MemoryMB(), CreatedAt: w.CreatedAt, Access: []workloadAccessView{}}
+	for _, c := range w.Containers {
+		v.Containers = append(v.Containers, containerView{c.Name, c.Image, c.MemoryMB})
+	}
 	s.workloads.mu.Lock()
 	defer s.workloads.mu.Unlock()
 	if rep, ok := s.workloads.reports[w.DeviceID]; !ok || !s.hub.IsAgentConnected(hub.WorkloadSlot(w.DeviceID)) {
@@ -136,7 +151,7 @@ func (s *Server) viewWorkload(w store.WorkloadRow) workloadView {
 	}
 	ports := s.workloads.ports[w.DeviceID]
 	for _, a := range w.Access {
-		view := workloadAccessView{Name: a.Name, Port: a.Port, Address: ports.host, Message: ports.err}
+		view := workloadAccessView{Name: a.Name, Port: a.Port, Web: a.Web, Address: ports.host, Message: ports.err}
 		if msg, known := ports.byPort[a.Port]; known {
 			view.Open, view.Message = msg == "", msg
 		}
@@ -387,8 +402,10 @@ func (s *Server) readyAccount(w http.ResponseWriter, r *http.Request, dev model.
 	return account, false
 }
 
-// installation is a new workload, from a template or put together by a person.
+// installation is a new workload, from a template or put together by a person,
+// or new settings for one.
 type installation struct {
+	change         string // id of the workload to change
 	name, template string
 	secrets        map[string]string
 	details        map[string]any // for the audit log
@@ -407,6 +424,21 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request, dev model.Devic
 		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to load the workloads")
 		return
 	}
+	row := store.WorkloadRow{
+		Workload: workloads.Workload{ID: auth.GenerateID("wl"), Revision: 1, Wanted: workloads.Running},
+		DeviceID: dev.ID, Template: in.template, CreatedBy: userFromCtx(r).Email, CreatedAt: time.Now().UTC(),
+	}
+	if in.change != "" {
+		i := slices.IndexFunc(list, func(o store.WorkloadRow) bool { return o.ID == in.change })
+		if i < 0 || list[i].Wanted == workloads.Removed {
+			writeError(w, http.StatusConflict, "being_removed", "This workload is being removed")
+			return
+		}
+		row = list[i]
+		list = slices.Delete(list, i, i+1)
+		row.Revision++
+		row.Edited = row.Revision
+	}
 	hosts, ports := map[int]bool{}, map[int]bool{}
 	for _, row := range list {
 		for _, c := range row.Containers {
@@ -423,15 +455,12 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request, dev model.Devic
 		writeError(w, http.StatusBadRequest, "invalid_options", err.Error())
 		return
 	}
-	row := store.WorkloadRow{
-		Workload: workloads.Workload{ID: auth.GenerateID("wl"), Name: strings.TrimSpace(in.name), Revision: 1, Wanted: workloads.Running, Containers: containers},
-		DeviceID: dev.ID, Template: in.template, Access: access, CreatedBy: userFromCtx(r).Email, CreatedAt: time.Now().UTC(),
-	}
+	row.Name, row.Containers, row.Access = strings.TrimSpace(in.name), containers, access
 	if err := row.Validate(); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_workload", err.Error())
 		return
 	}
-	if msg := room(account, list, row.MemoryMB()); msg != "" {
+	if msg := room(account, list, row.MemoryMB()); msg != "" && row.Wanted == workloads.Running {
 		writeError(w, http.StatusConflict, "no_room", msg)
 		return
 	}
@@ -443,16 +472,20 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request, dev model.Devic
 		raw, err := s.hub.Request(r.Context(), hub.WorkloadSlot(dev.ID), auth.GenerateID("inf"), "workload_secrets",
 			map[string]any{"id": row.ID, "secrets": in.secrets}, 30*time.Second)
 		if err != nil || json.Unmarshal(raw, &res) != nil || res.Error != "" {
-			writeError(w, http.StatusBadGateway, "secrets_failed", "The device could not store the secrets. Nothing was installed. "+res.Error)
+			writeError(w, http.StatusBadGateway, "secrets_failed", "The device could not store the secrets. Nothing was changed. "+res.Error)
 			return
 		}
 	}
-	if err := s.store.CreateWorkload(r.Context(), row); err != nil {
+	save, action := s.store.CreateWorkload, "workload.installed"
+	if in.change != "" {
+		save, action = s.store.ChangeWorkload, "workload.changed"
+	}
+	if err := save(r.Context(), row); err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to save the workload")
 		return
 	}
 	in.details["name"], in.details["memory_mb"] = row.Name, row.MemoryMB()
-	s.auditSecurity(r, dev.ID, "workload.installed", "workload", row.ID, in.details)
+	s.auditSecurity(r, dev.ID, action, "workload", row.ID, in.details)
 	s.pushWorkloads(r.Context(), dev.ID)
 	writeJSON(w, http.StatusAccepted, map[string]any{"workload": s.viewWorkload(row)})
 }

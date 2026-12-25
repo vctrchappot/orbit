@@ -3,8 +3,11 @@
 import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import { formatRelativeTime, type Device, type ServiceId } from "@compute-hub/api-client";
-import { EmptyState, SectionHeader, SegmentedControl, buttonVariants } from "@compute-hub/ui";
+import { EmptyState, Section, SectionHeader, SegmentedControl, buttonVariants } from "@compute-hub/ui";
 import { useApp } from "@/components/app-provider";
+import { Plus } from "lucide-react";
+import { useApps } from "@/lib/use-apps";
+import { AppRow } from "@/components/apps/app-ui";
 import { ServiceItem, useServiceActions } from "@/components/service-ui";
 import { deviceHref, sortDevices } from "@/lib/device";
 import { SERVICE_META, installedServices } from "@/lib/services";
@@ -54,6 +57,37 @@ function DeviceServicesSection({ device: d, filter }: { device: Device; filter: 
   );
 }
 
+/** What Orbit itself runs in containers. Everything below it, Orbit only found. */
+function Apps() {
+  const { user } = useApp();
+  const { able, list, failed } = useApps();
+  if (able.length === 0 || !list) return null;
+  const withApps = list.filter((x) => x.apps.length > 0);
+  const running = withApps.flatMap((x) => x.apps).filter((a) => a.state === "running").length;
+  const total = withApps.reduce((n, x) => n + x.apps.length, 0);
+  const add = user?.role === "admin" && (
+    <Link href="/services/new" className={buttonVariants({ variant: total > 0 ? "secondary" : "default" })}>
+      <Plus className="h-3.5 w-3.5" /> Add an app
+    </Link>
+  );
+  if (total === 0 && !add && failed.length === 0) return null;
+  return (
+    <Section title="Apps" description={total > 0 ? `${running} of ${total} running in containers that Orbit takes care of` : "Orbit can run any app in a container of its own, apart from the rest of the device."} action={add}>
+      {failed.length > 0 && <p className="py-3 text-sm text-warning">Could not load the apps of {failed.map((d) => d.name).join(", ")}.</p>}
+      {withApps.map((x) => (
+        <div key={x.device.id}>
+          {list.length > 1 && <h3 className="pt-4 text-sm text-muted-foreground">{x.device.name}</h3>}
+          <ul>
+            {x.apps.map((a) => (
+              <AppRow key={a.id} device={x.device} app={a} />
+            ))}
+          </ul>
+        </div>
+      ))}
+    </Section>
+  );
+}
+
 export default function ServicesPage() {
   const { devices } = useApp();
   const [filter, setFilter] = useState<Filter>("all");
@@ -69,10 +103,9 @@ export default function ServicesPage() {
 
   return (
     <div className="space-y-8">
-      <SectionHeader
-        title="Services"
-        description={total > 0 ? `${running} of ${total} running on ${reporting.length === 1 ? "one device" : `${reporting.length} devices`}` : undefined}
-      />
+      <SectionHeader title="Services" />
+
+      <Apps />
 
       {reporting.length === 0 ? (
         <EmptyState
@@ -86,6 +119,9 @@ export default function ServicesPage() {
         />
       ) : (
         <>
+          <p className="text-sm text-muted-foreground">
+            Found on {reporting.length === 1 ? "one device" : `${reporting.length} devices`}: {running} of {total} running
+          </p>
           {kinds.length > 1 && (
             <SegmentedControl
               label="Filter by kind"

@@ -42,7 +42,7 @@ func TestQuadletForSeveralContainers(t *testing.T) {
 		}
 	}
 	for _, line := range []string{"After=orbit-wl_aaaaaaaaaaaa-app-db.service", `Exec="--title" "My notes"`, "Sysctl=net.ipv4.ip_unprivileged_port_start=0",
-		"ReadOnly=true", "DropCapability=all", "NoNewPrivileges=true", "NetworkAlias=app"} {
+		"ReadOnly=true", "Tmpfs=/run:rw,nosuid,nodev,mode=1777", "DropCapability=all", "NoNewPrivileges=true", "NetworkAlias=app"} {
 		if !strings.Contains(app, line+"\n") {
 			t.Errorf("the application lacks %q", line)
 		}
@@ -106,6 +106,8 @@ func TestSecretsStayOutOfArgumentsAndFiles(t *testing.T) {
 			return "", errors.New("no")
 		case strings.Contains(line, "image inspect"):
 			return "101", nil
+		case strings.Contains(line, "secret ls"):
+			return "orbit-wl_aaaaaaaaaaaa-secret-dbpass", nil
 		case strings.Contains(line, "LoadState"):
 			return "loaded", nil
 		}
@@ -139,6 +141,16 @@ func TestSecretsStayOutOfArgumentsAndFiles(t *testing.T) {
 			t.Fatal("the value is in", path)
 		}
 	}
+	// An edit starts everything again, also when only a value changed, and ends
+	// containers that are no longer part of it.
+	m.forget()
+	w.Revision, w.Edited = 2, 2
+	db := w.Containers[0]
+	w.Containers = w.Containers[1:]
+	if err := p.Start(ctx, w, func(string) {}); err != nil || !m.called("stop orbit-wl_aaaaaaaaaaaa-app-db.service") || !m.called("restart --no-block orbit-wl_aaaaaaaaaaaa-app-app.service") {
+		t.Fatal(err, m.calls)
+	}
+	w.Containers = append([]Container{db}, w.Containers...)
 	// Kept data needs its password, deleted data does not.
 	w.Wanted = Removed
 	if err := p.Remove(ctx, w); err != nil || m.called("secret rm") {

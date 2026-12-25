@@ -142,6 +142,7 @@ func TestValidateRefuses(t *testing.T) {
 		"bad setting name":     func(_ *Workload, c *Container) { c.Env["A B"] = "x" },
 		"folder of the host":   func(_ *Workload, c *Container) { c.Volumes = []Volume{{"/etc", "/data"}} },
 		"volume over /proc":    func(_ *Workload, c *Container) { c.Volumes = []Volume{{"data", "/proc/x"}} },
+		"volume over /etc":     func(_ *Workload, c *Container) { c.Volumes = []Volume{{"data", "/etc"}} },
 		"volume with ..":       func(_ *Workload, c *Container) { c.Volumes = []Volume{{"data", "/data/../etc"}} },
 		"volume with options":  func(_ *Workload, c *Container) { c.Volumes = []Volume{{"data", "/data:exec"}} },
 		"port of core":         func(_ *Workload, c *Container) { c.Ports = []Port{{80, 8080}} },

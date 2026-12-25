@@ -1,0 +1,253 @@
+import type { OwnApplication, WorkloadContainer, WorkloadImage, WorkloadWay } from "@compute-hub/api-client";
+
+/** What a person fills in before Orbit installs an app of their own choice. */
+export interface AppDraft {
+  name: string;
+  containers: ContainerDraft[];
+}
+
+export interface Setting {
+  id: string;
+  env: string;
+  /** "shared" takes the value of another secret of the app. */
+  kind: "text" | "secret" | "shared";
+  value: string;
+  /** Secret that the device has already. An empty value keeps it. */
+  saved?: string;
+  /** For "shared": id of the setting that holds the secret. */
+  from?: string;
+}
+
+export interface Folder {
+  /** Name of the storage. Two containers with the same name share it. */
+  name: string;
+  path: string;
+}
+
+export interface Opening {
+  name: string;
+  container: string;
+  port: string;
+  web: boolean;
+}
+
+export interface ContainerDraft {
+  id: string;
+  name: string;
+  /** What the person typed, such as "grafana/grafana:12". */
+  typed: string;
+  /** Full name with digest, once the device has looked it up. */
+  image: string;
+  root: boolean;
+  user: string;
+  memory: string;
+  cpus: string;
+  args: string;
+  health: string;
+  writable: boolean;
+  settings: Setting[];
+  folders: Folder[];
+  openings: Opening[];
+}
+
+let counter = 0;
+export const newId = () => `x${++counter}`;
+
+/** Ports of databases and the like, which no browser can open. */
+const NOT_WEB = new Set([22, 25, 53, 1433, 1883, 2222, 3306, 5432, 5672, 6379, 9042, 11211, 25565, 27017]);
+/** Those of them that only other containers need. */
+const INTERNAL = new Set([1433, 3306, 5432, 5672, 6379, 9042, 11211, 27017]);
+
+export const looksSecret = (env: string) => /PASS|SECRET|TOKEN|CREDENTIAL|(^|_)KEY(_|$)|APIKEY/i.test(env) && !/_FILE$/i.test(env);
+
+/** Characters that only a secret may have; a setting ends up in a file of systemd. */
+export const needsSecret = (value: string) => /[%$"'\\`]/.test(value) || /[^\P{C}]/u.test(value) || value.length > 1000;
+
+export const slug = (text: string, max = 40) =>
+  text
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .slice(0, max)
+    .replace(/^[-_]+|[-_]+$/g, "");
+
+/** A name with letters and digits only that is not taken yet. */
+export function freeName(wish: string, taken: Iterable<string>): string {
+  const used = new Set(taken);
+  const base = wish.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 16) || "x";
+  if (!used.has(base)) return base;
+  for (let n = 2; ; n++) if (!used.has(base + n)) return base + n;
+}
+
+export const opening = (container: number): Opening => ({
+  name: NOT_WEB.has(container) ? `Port ${container}` : "Web page",
+  container: String(container),
+  port: String(container < 1024 ? 8000 + container : container),
+  web: !NOT_WEB.has(container),
+});
+
+export function emptyContainer(name = ""): ContainerDraft {
+  return {
+    id: newId(), name, typed: "", image: "", root: false, user: "", memory: "512", cpus: "2", args: "", health: "", writable: true,
+    settings: [], folders: [], openings: [],
+  };
+}
+
+/** The last part of an image name without its version: "ghcr.io/a/notes:1" is "notes". */
+export const imageName = (typed: string) => typed.trim().split("@")[0].split("/").pop()!.split(":")[0];
+
+export const allFolders = (d: AppDraft) => d.containers.flatMap((c) => c.folders.map((f) => f.name));
+
+/**
+ * Fills in what the image says about itself, without touching what is there.
+ * A Compose file says by itself which ports to open, so nothing is suggested then.
+ */
+export function withImage(draft: AppDraft, id: string, info: WorkloadImage, suggestPorts = true): AppDraft {
+  const names = allFolders(draft);
+  return {
+    ...draft,
+    containers: draft.containers.map((c) => {
+      if (c.id !== id) return c;
+      const folders = [...c.folders];
+      for (const path of info.volumes) {
+        if (folders.some((f) => f.path === path || path.startsWith(`${f.path}/`))) continue;
+        const name = freeName(path.split("/").pop() || "data", [...names, ...folders.map((f) => f.name)]);
+        folders.push({ name, path });
+      }
+      const openings = !suggestPorts || c.openings.length > 0 || c.image ? c.openings : info.ports.filter((p) => !INTERNAL.has(p)).slice(0, 4).map(opening);
+      return {
+        ...c,
+        image: info.image,
+        root: info.root,
+        user: c.user || (info.root ? "1000" : ""),
+        health: c.health || (info.health ?? []).join(" "),
+        folders,
+        openings,
+      };
+    }),
+  };
+}
+
+/** Splits a command line like a shell does, but runs nothing. */
+export function splitWords(line: string): string[] {
+  const words: string[] = [];
+  let word = "";
+  let quote = "";
+  let started = false;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (quote) {
+      if (c === quote) quote = "";
+      else if (c === "\\" && quote === '"' && i + 1 < line.length) word += line[++i];
+      else word += c;
+    } else if (c === '"' || c === "'") {
+      quote = c;
+      started = true;
+    } else if (c === "\\" && i + 1 < line.length) {
+      word += line[++i];
+      started = true;
+    } else if (/\s/.test(c)) {
+      if (started || word) words.push(word);
+      word = "";
+      started = false;
+    } else word += c;
+  }
+  if (started || word) words.push(word);
+  return words;
+}
+
+export const joinWords = (words: string[]) => words.map((w) => (w === "" || /[\s"']/.test(w) ? `"${w.replace(/(["\\])/g, "\\$1")}"` : w)).join(" ");
+
+const number = (text: string, what: string, low: number, high: number): number => {
+  const n = Number(text.trim().replace(",", "."));
+  if (!text.trim() || !Number.isFinite(n) || n < low || n > high) throw new Error(`${what} must be a number from ${low} to ${high}`);
+  return n;
+};
+const whole = (text: string, what: string, low: number, high: number): number => Math.round(number(text, what, low, high));
+
+/** Turns the form into a request, or throws an Error that says what is missing. */
+export function toRequest(draft: AppDraft, password: string): OwnApplication {
+  const settings = draft.containers.flatMap((c) => c.settings);
+  const secrets: Record<string, string> = {};
+  const names = new Map<string, string>();
+  const taken = new Set(settings.flatMap((s) => (s.saved ? [s.saved] : [])));
+  const isSecret = (s: Setting) => s.kind === "secret" || (s.kind === "text" && needsSecret(s.value));
+  for (const s of settings) {
+    if (!s.env.trim() || !isSecret(s)) continue;
+    const name = s.saved ?? freeName(s.env, taken);
+    taken.add(name);
+    names.set(s.id, name);
+    if (!s.saved || s.value) secrets[name] = s.value;
+  }
+  const access: WorkloadWay[] = [];
+  const containers = draft.containers.map((c): WorkloadContainer => {
+    const label = c.name || c.typed || "The container";
+    if (!c.image) throw new Error(`${label}: the image was not found yet`);
+    const env: Record<string, string> = {};
+    const refs: { env: string; name: string }[] = [];
+    for (const s of c.settings) {
+      const key = s.env.trim();
+      if (!key) continue;
+      const name = names.get(s.kind === "shared" ? (s.from ?? "") : s.id);
+      if (name) refs.push({ env: key, name });
+      else if (s.kind === "shared") throw new Error(`${label}: choose which secret ${key} shares`);
+      else env[key] = s.value;
+    }
+    const ports = new Set<number>();
+    for (const o of c.openings) {
+      const port = whole(o.container, `${label}: the port in the container`, 1, 65535);
+      ports.add(port);
+      access.push({ name: o.name.trim() || `Port ${port}`, container: c.name, container_port: port, port: whole(o.port, `${label}: the port on the device`, 1024, 65535), web: o.web });
+    }
+    const health = splitWords(c.health);
+    return {
+      name: c.name,
+      image: c.image,
+      args: splitWords(c.args),
+      env,
+      secrets: refs,
+      user: c.user.trim() ? whole(c.user, `${label}: the user`, 1, 65535) : 0,
+      writable: c.writable,
+      memory_mb: whole(c.memory, `${label}: the memory`, 32, 1 << 20),
+      cpus: number(c.cpus, `${label}: the processor cores`, 0.1, 64),
+      ...(health.length > 0 ? { health: { command: health } } : {}),
+      volumes: c.folders.filter((f) => f.path.trim()).map((f) => ({ name: f.name, path: f.path.trim().replace(/(.)\/+$/, "$1") })),
+      ports: [...ports].map((container) => ({ container })),
+    };
+  });
+  return { password, name: draft.name.trim(), containers, access, secrets };
+}
+
+/** The form for something that is installed already. */
+export function fromInstalled(name: string, containers: WorkloadContainer[], access: WorkloadWay[]): AppDraft {
+  const owner = new Map<string, string>();
+  return {
+    name,
+    containers: containers.map((c) => ({
+      id: newId(),
+      name: c.name,
+      typed: c.image,
+      image: c.image,
+      root: false,
+      user: c.user ? String(c.user) : "",
+      memory: String(c.memory_mb ?? 512),
+      cpus: String(c.cpus ?? 2),
+      args: joinWords(c.args ?? []),
+      health: joinWords(c.health?.command ?? []),
+      writable: c.writable ?? false,
+      settings: [
+        ...Object.entries(c.env ?? {}).map(([env, value]): Setting => ({ id: newId(), env, kind: "text", value })),
+        ...(c.secrets ?? []).map((s): Setting => {
+          const id = newId();
+          const from = owner.get(s.name);
+          if (from) return { id, env: s.env, kind: "shared", value: "", from };
+          owner.set(s.name, id);
+          return { id, env: s.env, kind: "secret", value: "", saved: s.name };
+        }),
+      ],
+      folders: (c.volumes ?? []).map((v) => ({ ...v })),
+      openings: access
+        .filter((a) => a.container === c.name)
+        .map((a) => ({ name: a.name, container: String(a.container_port), port: String(a.port), web: a.web ?? false })),
+    })),
+  };
+}

@@ -102,6 +102,8 @@ func TestPodmanLifecycle(t *testing.T) {
 			return "loaded", nil
 		case strings.Contains(line, "podman ps"):
 			return "[]", nil
+		case strings.Contains(line, "volume ls"):
+			return "orbit-wl_0123456789ab-data-data\norbit-wl_0123456789ab-data-old\norbit-wl_0123456789abcd-data-data\nmine", nil
 		case strings.Contains(line, "--user stop"):
 			return "", errors.New("AppArmor made this look like a failure")
 		}
@@ -144,7 +146,8 @@ func TestPodmanLifecycle(t *testing.T) {
 		t.Fatal(left, m.calls)
 	}
 	w.DeleteData = true
-	if err := p.Remove(ctx, w); err != nil || !m.called("podman volume rm orbit-wl_0123456789ab-data-data") {
+	if err := p.Remove(ctx, w); err != nil || !m.called("podman volume rm orbit-wl_0123456789ab-data-data") ||
+		!m.called("volume rm orbit-wl_0123456789ab-data-old") || m.called("rm mine") || m.called("rm orbit-wl_0123456789abcd") {
 		t.Fatal(err, m.calls)
 	}
 }
@@ -441,7 +444,9 @@ func TestNothingRunsWithoutLimits(t *testing.T) {
 }
 
 func TestTailnetPorts(t *testing.T) {
-	const served = `{"TCP":{"443":{"HTTPS":true},"25565":{"TCPForward":"127.0.0.1:21000"},"25566":{"TCPForward":"127.0.0.1:21005"},"5432":{"TCPForward":"127.0.0.1:5432"}}}`
+	const served = `{"TCP":{"443":{"HTTPS":true},"25565":{"TCPForward":"127.0.0.1:21000"},"25566":{"TCPForward":"127.0.0.1:21005"},"5432":{"TCPForward":"127.0.0.1:5432"},"9001":{"HTTPS":true},"9002":{"HTTPS":true},"9003":{"HTTPS":true},"9004":{"TCPForward":"127.0.0.1:21010"}},
+		"Web":{"server.example.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:8443"}}},"server.example.ts.net:9001":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:21008"}}},
+		"server.example.ts.net:9002":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:21009"}}},"server.example.ts.net:9003":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:21009"},"/x":{"Path":"/srv"}}}}}`
 	m := &machine{answer: func(line string) (string, error) {
 		switch line {
 		case "tailscale status --json":
@@ -451,22 +456,24 @@ func TestTailnetPorts(t *testing.T) {
 		}
 		return "", nil
 	}}
-	host, res, err := Tailnet{Run: m.run}.Sync(context.Background(), []Access{{"a", 25565, 21000}, {"b", 25570, 21001}, {"c", 443, 21002}, {"d", 5432, 21003}, {"e", 8443, 8080}, {"f", 22, 21004}})
+	host, res, err := Tailnet{Run: m.run}.Sync(context.Background(), []Access{{"a", 25565, 21000, false}, {"b", 25570, 21001, false}, {"c", 443, 21002, false}, {"d", 5432, 21003, false},
+		{"e", 8443, 8080, false}, {"f", 22, 21004, false}, {"g", 9001, 21008, true}, {"h", 9003, 21009, true}, {"i", 9004, 21010, true}})
 	if err != nil || host != "server.example.ts.net" {
 		t.Fatal(host, err)
 	}
-	for i, ok := range []bool{true, true, false, false, false, false} {
+	for i, ok := range []bool{true, true, false, false, false, false, true, false, true} {
 		if (res[i].Error == "") != ok {
 			t.Errorf("%+v", res[i])
 		}
 	}
 	var changes []string
 	for _, c := range m.calls {
-		if strings.Contains(c, "--tcp=") {
+		if strings.Contains(c, "--tcp=") || strings.Contains(c, "--https=") {
 			changes = append(changes, c)
 		}
 	}
-	if !slices.Equal(changes, []string{"tailscale serve --tcp=25566 off", "tailscale serve --bg --tcp=25570 tcp://127.0.0.1:21001"}) {
+	if !slices.Equal(changes, []string{"tailscale serve --https=9002 off", "tailscale serve --tcp=9004 off", "tailscale serve --tcp=25566 off",
+		"tailscale serve --bg --tcp=25570 tcp://127.0.0.1:21001", "tailscale serve --bg --https=9004 http://127.0.0.1:21010"}) {
 		t.Fatal(changes)
 	}
 }
@@ -490,6 +497,10 @@ func TestAccountLimits(t *testing.T) {
 }
 
 func TestCleanLines(t *testing.T) {
+	noise := "2026-12-25 17:57:00.15822411 +0000 UTC m=+0.147519490 container died 6cdb (image=x)\n" + strings.Repeat("a1", 32) + "\nError: 2026-12-25 no such secret"
+	if got := cleanLines(noise); !slices.Equal(got, []string{"Error: 2026-12-25 no such secret"}) {
+		t.Fatalf("%q", got)
+	}
 	if got := cleanLines("\x1b[32mDone\x1b[0m!\r\n\n>\x07 ok"); !slices.Equal(got, []string{"Done!", "> ok"}) {
 		t.Fatalf("%q", got)
 	}

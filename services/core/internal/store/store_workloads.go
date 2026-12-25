@@ -108,9 +108,32 @@ func (s *Store) CreateWorkload(ctx context.Context, w WorkloadRow) error {
 	return err
 }
 
+// ChangeWorkload saves new settings, unless somebody else changed it meanwhile.
+func (s *Store) ChangeWorkload(ctx context.Context, w WorkloadRow) error {
+	containers, err := json.Marshal(w.Containers)
+	if err != nil {
+		return err
+	}
+	access, err := json.Marshal(w.Access)
+	if err != nil {
+		return err
+	}
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE workloads SET name = ?, containers_json = ?, access_json = ?, revision = ?, edited = ?, updated_at = ?
+		WHERE id = ? AND device_id = ? AND revision = ? AND wanted != 'removed'
+	`, w.Name, string(containers), string(access), w.Revision, w.Edited, formatTime(time.Now().UTC()), w.ID, w.DeviceID, w.Revision-1)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (s *Store) ListWorkloads(ctx context.Context, deviceID string) ([]WorkloadRow, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, device_id, name, template, wanted, delete_data, revision, containers_json, access_json, created_by, created_at
+		SELECT id, device_id, name, template, wanted, delete_data, revision, edited, containers_json, access_json, created_by, created_at
 		FROM workloads WHERE device_id = ? ORDER BY created_at, id
 	`, deviceID)
 	if err != nil {
@@ -121,7 +144,7 @@ func (s *Store) ListWorkloads(ctx context.Context, deviceID string) ([]WorkloadR
 	for rows.Next() {
 		var w WorkloadRow
 		var containers, access, created string
-		if err := rows.Scan(&w.ID, &w.DeviceID, &w.Name, &w.Template, &w.Wanted, &w.DeleteData, &w.Revision, &containers, &access, &w.CreatedBy, &created); err != nil {
+		if err := rows.Scan(&w.ID, &w.DeviceID, &w.Name, &w.Template, &w.Wanted, &w.DeleteData, &w.Revision, &w.Edited, &containers, &access, &w.CreatedBy, &created); err != nil {
 			return nil, err
 		}
 		if err := errors.Join(json.Unmarshal([]byte(containers), &w.Containers), json.Unmarshal([]byte(access), &w.Access)); err != nil {

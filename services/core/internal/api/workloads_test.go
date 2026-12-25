@@ -405,7 +405,7 @@ func TestOwnApplication(t *testing.T) {
 				{"name": "app", "image": "ghcr.io/example/notes" + digest, "ports": []map[string]int{{"container": 80}},
 					"secrets": []map[string]string{{"env": "DB_PASSWORD", "name": "db"}, {"env": "KEY", "name": "key"}}},
 			},
-			"access":  []map[string]any{{"name": "Web page", "container": "app", "container_port": 80, "port": 8081}},
+			"access":  []map[string]any{{"name": "Web page", "container": "app", "container_port": 80, "port": 8081, "web": true}},
 			"secrets": map[string]string{"db": "", "key": "my own value"},
 		}
 	}
@@ -508,5 +508,29 @@ func TestOwnApplication(t *testing.T) {
 		if strings.Contains(text, made) || strings.Contains(text, given) {
 			t.Errorf("a secret is in the %s", place)
 		}
+	}
+
+	// Changing it: what is left out stays, and secrets are only names.
+	one := b.url + "/" + w.ID
+	var full struct {
+		Containers []map[string]any
+		Access     []workloads.Way
+	}
+	decodeBody(t, sendAs(t, operator, "GET", one, "", nil), http.StatusForbidden, nil)
+	decodeBody(t, sendAs(t, b.client, "GET", one, "", nil), http.StatusOK, &full)
+	if len(full.Containers) != 2 || len(full.Access) != 1 || full.Access[0] != (workloads.Way{Name: "Web page", Container: "app", ContainerPort: 80, Port: 8081, Web: true}) {
+		t.Fatalf("%+v", full)
+	}
+	full.Containers[1]["memory_mb"] = 1024
+	change := map[string]any{"password": "wrong", "name": "Notes 2", "containers": full.Containers, "access": full.Access, "secrets": map[string]string{"key": "another value"}}
+	decodeBody(t, sendAs(t, b.client, "PUT", one, "", change), http.StatusForbidden, nil)
+	change["password"] = "a-very-strong-password-123"
+	decodeBody(t, sendAs(t, b.client, "PUT", one, "", change), http.StatusAccepted, nil)
+	soon(t, "the agent gets the change", func() bool { l := side.told(); return len(l) == 1 && l[0].Revision == 2 })
+	w = side.told()[0]
+	mu.Lock()
+	defer mu.Unlock()
+	if w.Edited != 2 || w.Name != "Notes 2" || w.Containers[1].MemoryMB != 1024 || w.Containers[1].Ports[0].Host != workloads.PortMin || len(stored) != 1 || stored["key"] != "another value" {
+		t.Fatalf("%+v %+v", w, stored)
 	}
 }

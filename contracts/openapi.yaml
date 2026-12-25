@@ -684,6 +684,7 @@ paths:
                       container: { type: string }
                       container_port: { type: integer }
                       port: { type: integer, minimum: 1024, description: "The next free one is used when it is taken" }
+                      web: { type: boolean, description: For browsers; Tailscale adds HTTPS }
                 secrets:
                   type: object
                   description: A value for every secret that the containers name; Orbit makes one up for an empty value
@@ -717,6 +718,42 @@ paths:
       responses:
         "204": { description: Revoked }
   /devices/{id}/workloads/{workload}:
+    get:
+      tags: [Workloads]
+      summary: Settings of a workload, with secrets only by name (admin, browser session)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: workload, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: "workload, containers and access, as the PUT request takes them" }
+    put:
+      tags: [Workloads]
+      summary: Change an application from images of one's own choice (admin, browser session, password)
+      description: >-
+        Same body as installing one. Secrets that the device has already may be left out and stay as they are. The
+        containers start again; folders that are no longer listed keep their data until the workload is removed
+        with it.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: workload, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password, name, containers]
+              properties:
+                password: { type: string, format: password }
+                name: { type: string, maxLength: 60 }
+                containers: { type: array, minItems: 1, items: { $ref: "#/components/schemas/WorkloadContainer" } }
+                access: { type: array, items: { type: object } }
+                secrets: { type: object, additionalProperties: { type: string } }
+      responses:
+        "202": { description: Saved and sent to the device }
+        "400": { description: The specification or a secret is not valid }
+        "403": { description: Wrong password }
+        "409": { description: "From a template, being removed, offline, or not enough memory left" }
     delete:
       tags: [Workloads]
       summary: Remove a workload (admin, browser session, confirm)
@@ -1426,7 +1463,7 @@ components:
       type: object
       required: [name, image]
       properties:
-        name: { type: string, pattern: "^[a-z0-9]{1,20}$", description: Other containers reach it under this name }
+        name: { type: string, pattern: "^[a-z0-9]([a-z0-9_-]{0,38}[a-z0-9])?$", description: Other containers reach it under this name }
         image: { type: string, description: Full name with digest }
         args: { type: array, items: { type: string } }
         env: { type: object, additionalProperties: { type: string } }
@@ -1476,4 +1513,8 @@ components:
               port: { type: integer }
               address: { type: string }
               open: { type: boolean }
+              web: { type: boolean, description: "Opens in a browser at https://address:port" }
               message: { type: string }
+        containers:
+          type: array
+          items: { type: object, properties: { name: { type: string }, image: { type: string }, memory_mb: { type: integer } } }

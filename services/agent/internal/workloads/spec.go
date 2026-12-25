@@ -39,7 +39,10 @@ type Workload struct {
 	Revision int64  `json:"revision"`
 	Wanted   string `json:"wanted"`
 	// DeleteData only counts together with Removed.
-	DeleteData bool        `json:"delete_data,omitempty"`
+	DeleteData bool `json:"delete_data,omitempty"`
+	// Edited is the revision of the last change of the settings. It makes the
+	// containers start again, also when only the value of a secret changed.
+	Edited     int64       `json:"edited,omitempty"`
 	Containers []Container `json:"containers"`
 }
 
@@ -127,6 +130,8 @@ type Port struct {
 var (
 	idRE   = regexp.MustCompile(`^wl_[a-z0-9]{8,40}$`)
 	nameRE = regexp.MustCompile(`^[a-z0-9]{1,20}$`)
+	// hostRE is for containers, which reach each other under their names.
+	hostRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9_-]{0,38}[a-z0-9])?$`)
 	// imageRE matches a full name with a digest. There is no way to name a file,
 	// this device or the runtime's own store.
 	imageRE  = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*\.[a-z]{2,}(:[0-9]{1,5})?(/[a-z0-9]+([._-]+[a-z0-9]+)*)+@sha256:[0-9a-f]{64}$`)
@@ -169,6 +174,8 @@ type Access struct {
 	Name string `json:"name"`
 	Port int    `json:"port"`
 	Host int    `json:"host"`
+	// Web is for browsers: Tailscale adds HTTPS with a real certificate.
+	Web bool `json:"web,omitempty"`
 }
 
 // OpenPorts is the management agent's answer to the list of ways in.
@@ -257,7 +264,7 @@ func (w Workload) Validate() error {
 
 func (c Container) validate() error {
 	switch {
-	case !nameRE.MatchString(c.Name):
+	case !hostRE.MatchString(c.Name):
 		return errors.New("the name may only have small letters and digits")
 	case !imageRE.MatchString(c.Image):
 		return errors.New("the image needs a registry and a sha256 digest")
@@ -309,7 +316,8 @@ func (c Container) validate() error {
 			return fmt.Errorf("the volume %q is not allowed", v.Name)
 		}
 		for _, system := range []string{"/proc", "/sys", "/dev", "/run", "/etc"} {
-			if v.Path == system || strings.HasPrefix(v.Path, system+"/") {
+			// Many programs keep their settings in a folder of /etc, which is fine.
+			if v.Path == system || system != "/etc" && strings.HasPrefix(v.Path, system+"/") {
 				return fmt.Errorf("the volume %q must not cover %s", v.Name, system)
 			}
 		}

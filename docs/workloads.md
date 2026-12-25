@@ -1,16 +1,15 @@
 # Workloads
 
-Status: **the first step is built, see [Order](#order). There is no page in the dashboard yet.** The design was
-tried by hand on the server on 2026-12-25, and the finished commands and API ran there on the same day.
+Status: **built up to the page in the dashboard, see [Order](#order).** The design was tried by hand on the
+server on 2026-12-25, and the finished commands, API and page ran there on the same day.
 
 Orbit runs containers (game servers, media, web apps) with rootless Podman. Orbit writes
 Quadlet files, systemd runs them. Orbit itself stays a native service and never depends on them.
 
 ## Setting up a device
 
-Needs Linux with systemd, Podman 5 or newer, `uidmap` and Tailscale. An administrator creates a setup token
-(`POST /api/v1/devices/{id}/workloads/setup`, valid once, for 15 minutes) and runs this on the device, as the
-user of the Orbit agent:
+Needs Linux with systemd, Podman 5 or newer, `uidmap` and Tailscale. Services → Add an app creates a command
+that is valid once, for 15 minutes. Run it on the device, as the user of the Orbit agent:
 
 ```bash
 compute-hub-agent workloads setup --token <token>    # --memory <MB>: for all workloads together
@@ -71,7 +70,7 @@ Health    command[], interval, start time   (templates always have one)
 ## Any application
 
 Templates are only a shortcut. An administrator can run any public image, or several together such as an
-application with its database (`POST /api/v1/devices/{id}/workloads/own`):
+application with its database, under Services → Add an app (`POST /api/v1/devices/{id}/workloads/own`):
 
 1. The owner allows it once on the device with `workloads setup --allow-own-images`. The answer is a file of
    root on the device, so somebody who takes over Orbit cannot give this permission. Taking it back stops these
@@ -79,7 +78,12 @@ application with its database (`POST /api/v1/devices/{id}/workloads/own`):
 2. `POST …/workloads/image` turns a name such as `grafana/grafana:12` into a fixed digest and says which ports,
    folders and user the image has. The device asks the registry; core does not connect to addresses that
    somebody typed.
-3. Installing needs the administrator's password.
+3. Installing and changing need the administrator's password. A change starts the containers again and keeps
+   the data. Secrets that are not filled in stay as they are.
+
+A Compose file is read in the browser (`apps/web/src/lib/compose.ts`) and only fills in the same form. Core and
+agent know nothing about Compose. Things that Orbit does differently or never does, such as folders of the
+device, privileged mode or the Docker socket, are listed before anything is installed.
 
 It then runs under the same rules as a template: limits, no capabilities, no root, private by default, no home
 network.
@@ -87,10 +91,15 @@ network.
 - **User.** Without one, the image's own user counts. Images that run as root are refused, also when root has
   another name in them; choose a user such as 1000. That works for many images, but not for those that insist
   on starting as root.
+- **`/run`** is an empty folder in memory that every user may write to, because many programs leave a file there.
+- **Folders** belong to the container's user. Some images that expect root work once the folder that their log
+  names is kept: nginx needs `/var/cache/nginx`.
+- **Web pages** get HTTPS with a real certificate from `tailscale serve --https`. Other ports are passed on as
+  they are.
 - **Secrets** are named in the specification and sent to the device once, on standard input to Podman. Orbit can
   make them up. Core never stores them, so it cannot show them again. Podman keeps them in the account's home,
   readable by that account and root, not encrypted. They stay as long as the data does.
-- **Not possible yet:** private registries, UDP (`tailscale serve` has none), folders of the device, Compose files.
+- **Not possible yet:** private registries, UDP (`tailscale serve` has none), folders of the device.
 
 ## Resources
 
@@ -109,6 +118,8 @@ in both directions, so who gets in is decided outside the container:
 | Private (default) | `tailscale serve` to the loopback port, by the management agent | Admin, by installing the workload |
 | Home network (later) | The management agent relays the port (TCP); the firewall opens only through `orbit-helper` or by hand | Admin, per service, with password |
 | Public | Off. Web apps could use Tailscale Funnel later; Minecraft cannot, it does not speak TLS | Admin, per service, with password and a clear warning |
+
+The containers of one workload reach each other by name. Different workloads do not reach each other.
 
 Relays hide the client's address from the application, so IP bans do not work.
 
@@ -146,6 +157,7 @@ What it taught:
   Do not change the AppArmor profile.
 - Network and volume units are not retried after a failed start. The agent has to check the wanted
   state when it starts and then regularly.
+- Podman passes traffic between the networks of different workloads. Only `Options=isolate=true` keeps them apart.
 - `MemoryHigh` slows a greedy container down for minutes instead of ending it, and that also held up
   its neighbour. Set only `MemoryMax`.
 - Processes in the workload account can reach core on loopback, containers cannot. Core still asks
@@ -164,6 +176,21 @@ The finished version, on the same machine:
 It also showed that cron jobs of the account would run outside its limits. Setup now puts the account in
 `/etc/cron.deny`, and `remove` takes it out again.
 
+Any application, on the same machine: Grafana, Gitea with PostgreSQL, nginx, and Miniflux with PostgreSQL from a
+Compose file through the page.
+
+| Check | Result |
+| --- | --- |
+| Reach | All four answer over HTTPS in the tailnet, none on the home network |
+| Rights | Every container without root, without capabilities, `NoNewPrivs` on |
+| Between workloads | Own database reachable, another workload's container blocked (after `isolate=true`) |
+| Secrets | Not in configuration files, the journal or the process list |
+| Without permission on the device | Own images and image lookups refused |
+| Permission taken back | All own images stopped within 5 s |
+| Account restarted | All four back in 5 s |
+| Image that runs as root | Refused before anything is installed, with the reason |
+| Remove | Account, data, images and ports gone |
+
 Not tried: Jellyfin, `/dev/dri`, several workloads under load, players on the server,
 anything other than this machine.
 
@@ -171,8 +198,8 @@ anything other than this machine.
 
 1. **Built:** setup command, second identity, specification, Quadlet writer, private access, API, Minecraft as
    the first template.
-2. **Built, not yet run on the server:** any image, several containers, secrets, the owner's permission.
-3. Page for workloads: add from an image, a Compose file or a template; start, stop, logs, open, usage, push
-   messages.
+2. **Built:** any image, several containers, secrets, the owner's permission.
+3. **Built:** page: add from an image, a Compose file or a template; change, start, stop, log, open. Push
+   messages are missing.
 4. Backups, verified restore, updates with rollback.
 5. Shared budget with CI, folders of the device, home network access, UDP.

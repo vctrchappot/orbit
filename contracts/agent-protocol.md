@@ -311,7 +311,8 @@ same file in core and agent.
 The workload agent ignores every other message, and core ignores every other message from it.
 
 The ordinary agent opens the ports, because its account may use Tailscale: `info_request` with
-`kind: "workload_ports"` and `params: {ports: [{name, port, host}]}`. The list is complete. The agent closes
+`kind: "workload_ports"` and `params: {ports: [{name, port, host, web?}]}`. With `web: true` the port is served as HTTPS with the
+device's certificate, otherwise as plain TCP. The list is complete. The agent closes
 other ports that lead to the range 21000 to 21999 on loopback and never touches an entry that leads elsewhere.
 It answers `{host, ports: [{port, error?}], error?}`. Its heartbeat has `capabilities.workloads` when the owner
 allowed this with `--allow-workloads`.

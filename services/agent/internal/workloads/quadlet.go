@@ -45,7 +45,8 @@ func Files(w Workload) (map[string]string, error) {
 	const header = "# Written by Orbit. Changes are overwritten.\n"
 	base := baseName(w.ID)
 	files := map[string]string{
-		base + ".network": header + "[Unit]\nDescription=Orbit network: " + w.Name + "\n\n[Network]\nNetworkName=" + base + "\nLabel=" + labelKey + "=" + w.ID + "\n",
+		// Without "isolate", networks of different workloads reach each other.
+		base + ".network": header + "[Unit]\nDescription=Orbit network: " + w.Name + "\n\n[Network]\nNetworkName=" + base + "\nOptions=isolate=true\nLabel=" + labelKey + "=" + w.ID + "\n",
 	}
 	for _, v := range w.volumes() {
 		files[volumeName(w.ID, v)+".volume"] = header + "[Unit]\nDescription=Orbit data: " + w.Name + "\n\n[Volume]\nVolumeName=" + volumeName(w.ID, v) + "\nLabel=" + labelKey + "=" + w.ID + "\n"
@@ -61,6 +62,9 @@ func Files(w Workload) (map[string]string, error) {
 func containerFile(w Workload, c Container, before []Container) string {
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
+	if w.Edited > 0 {
+		line("# Settings of revision %d.", w.Edited)
+	}
 	line("[Unit]")
 	line("Description=Orbit workload: %s", w.Name)
 	for _, b := range before {
@@ -100,6 +104,8 @@ func containerFile(w Workload, c Container, before []Container) string {
 		line("Group=%d", c.User)
 	}
 	line("ReadOnly=%t", !c.Writable)
+	// Many programs that do not run as root want to leave a file there.
+	line("Tmpfs=/run:rw,nosuid,nodev,mode=1777")
 	line("DropCapability=all")
 	line("NoNewPrivileges=true")
 	line("Memory=%dm", c.MemoryMB)

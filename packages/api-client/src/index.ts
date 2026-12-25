@@ -498,6 +498,8 @@ export interface WorkloadAccess {
   /** Name of the device on the tailnet. */
   address?: string;
   open: boolean;
+  /** Opens in a browser at https://address:port. */
+  web: boolean;
   message?: string;
 }
 
@@ -514,6 +516,7 @@ export interface Workload {
   started_at?: string;
   created_at: string;
   access: WorkloadAccess[];
+  containers: { name: string; image: string; memory_mb: number }[];
 }
 
 /** What a registry says about an image. Nothing was downloaded yet. */
@@ -549,13 +552,23 @@ export interface WorkloadContainer {
   ports?: { container: number }[];
 }
 
+export interface WorkloadWay {
+  name: string;
+  container: string;
+  container_port: number;
+  /** Address on the tailnet. The next free one is used when it is taken. */
+  port: number;
+  /** For browsers; Tailscale adds HTTPS. */
+  web?: boolean;
+}
+
 export interface OwnApplication {
   password: string;
   name: string;
   /** They start in this order. */
   containers: WorkloadContainer[];
-  access?: { name: string; container: string; container_port: number; port: number }[];
-  /** By name. Orbit makes one up for an empty value and never shows it again. */
+  access?: WorkloadWay[];
+  /** By name. Orbit makes one up for an empty value and never shows it again. When changing, leave out what stays. */
   secrets?: Record<string, string>;
 }
 
@@ -893,6 +906,7 @@ export interface LiveEvent<T = unknown> {
     | "audit.created"
     | "session.updated"
     | "workflow.updated"
+    | "workloads.updated"
     | "workflow.deleted"
     | "job.updated"
     | "job.log"
@@ -1405,6 +1419,18 @@ export class ComputeHubClient {
   installOwnApplication(deviceId: string, payload: OwnApplication) {
     return this.request<{ workload: Workload }>(`${this.workloadsPath(deviceId)}/own`, {
       method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  /** Settings of an application. Secrets are only names. */
+  getWorkload(deviceId: string, id: string) {
+    return this.request<{ workload: Workload; containers: WorkloadContainer[]; access: WorkloadWay[] }>(this.workloadsPath(deviceId, id));
+  }
+
+  changeOwnApplication(deviceId: string, id: string, payload: OwnApplication) {
+    return this.request<{ workload: Workload }>(this.workloadsPath(deviceId, id), {
+      method: "PUT",
       body: JSON.stringify(payload),
     });
   }

@@ -56,15 +56,15 @@ func (t Tailnet) Sync(ctx context.Context, ways []Access) (host string, results 
 	if err != nil {
 		return host, results, err
 	}
-	wanted := map[int]int{}
+	wanted := map[int]served{}
 	for _, w := range ways {
-		wanted[w.Port] = w.Host
+		wanted[w.Port] = served{w.Host, w.Web}
 	}
 	for _, port := range slices.Sorted(maps.Keys(open)) {
-		if open[port] == 0 || wanted[port] == open[port] {
+		if open[port].host == 0 || wanted[port] == open[port] {
 			continue
 		}
-		if _, offErr := t.tailscale(ctx, "serve", "--tcp="+strconv.Itoa(port), "off"); offErr != nil {
+		if _, offErr := t.tailscale(ctx, "serve", open[port].flag()+strconv.Itoa(port), "off"); offErr != nil {
 			err = errors.Join(err, fmt.Errorf("port %d could not be closed: %w", port, offErr))
 			continue
 		}
@@ -76,31 +76,55 @@ func (t Tailnet) Sync(ctx context.Context, ways []Access) (host string, results 
 	return host, results, err
 }
 
-func (t Tailnet) open(ctx context.Context, w Access, open map[int]int) string {
+func (t Tailnet) open(ctx context.Context, w Access, open map[int]served) string {
 	if !between(w.Host, PortMin, PortMax) || !between(w.Port, 1024, 65535) {
 		return "This port is not allowed for workloads"
 	}
 	if target, used := open[w.Port]; used {
-		if target == w.Host {
+		if target == (served{w.Host, w.Web}) {
 			return ""
 		}
 		return fmt.Sprintf("Port %d is already used by another Tailscale service on this device", w.Port)
 	}
-	if _, err := t.tailscale(ctx, "serve", "--bg", "--tcp="+strconv.Itoa(w.Port), "tcp://127.0.0.1:"+strconv.Itoa(w.Host)); err != nil {
+	scheme := "tcp"
+	if w.Web {
+		scheme = "http"
+	}
+	if _, err := t.tailscale(ctx, "serve", "--bg", served{web: w.Web}.flag()+strconv.Itoa(w.Port), scheme+"://127.0.0.1:"+strconv.Itoa(w.Host)); err != nil {
 		return "Tailscale did not open the port: " + err.Error()
 	}
 	return ""
 }
 
-// servedPorts lists what Tailscale serves: the loopback port for entries of
-// workloads, 0 for everything else.
-func servedPorts(raw string) (map[int]int, error) {
+// served is one open port: the loopback port behind it, or 0 when it has
+// nothing to do with workloads.
+type served struct {
+	host int
+	web  bool
+}
+
+func (s served) flag() string {
+	if s.web {
+		return "--https="
+	}
+	return "--tcp="
+}
+
+func workloadPort(address string) int {
+	host, port, err := net.SplitHostPort(address)
+	n, convErr := strconv.Atoi(port)
+	if err != nil || convErr != nil || host != "127.0.0.1" || !between(n, PortMin, PortMax) {
+		return 0
+	}
+	return n
+}
+
+// servedPorts lists what Tailscale serves.
+func servedPorts(raw string) (map[int]served, error) {
 	var v struct {
-		TCP map[string]struct {
-			TCPForward    string
-			TerminateTLS  string
-			HTTP, HTTPS   bool
-			ProxyProtocol int
+		TCP map[string]struct{ TCPForward string }
+		Web map[string]struct {
+			Handlers map[string]struct{ Proxy string }
 		}
 	}
 	if strings.TrimSpace(raw) != "" {
@@ -108,16 +132,20 @@ func servedPorts(raw string) (map[int]int, error) {
 			return nil, errors.New("Tailscale's list of open ports was not readable")
 		}
 	}
-	out := map[int]int{}
+	out := map[int]served{}
 	for key, entry := range v.TCP {
-		port, err := strconv.Atoi(key)
-		if err != nil {
-			continue
+		if port, err := strconv.Atoi(key); err == nil {
+			out[port] = served{host: workloadPort(entry.TCPForward)}
 		}
-		out[port] = 0
-		host, target, err := net.SplitHostPort(entry.TCPForward)
-		if n, convErr := strconv.Atoi(target); err == nil && convErr == nil && host == "127.0.0.1" && between(n, PortMin, PortMax) {
-			out[port] = n
+	}
+	for key, site := range v.Web {
+		_, number, _ := net.SplitHostPort(key)
+		port, err := strconv.Atoi(number)
+		// Anything with more than the one entry that Orbit makes is not its own.
+		if root := site.Handlers["/"]; err == nil && len(site.Handlers) == 1 {
+			if address, ok := strings.CutPrefix(root.Proxy, "http://"); ok {
+				out[port] = served{workloadPort(address), true}
+			}
 		}
 	}
 	return out, nil

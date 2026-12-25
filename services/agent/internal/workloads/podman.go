@@ -127,6 +127,10 @@ func (p *podman) write(ctx context.Context, w Workload, files map[string]string)
 	}
 	for _, path := range old {
 		if _, keep := files[filepath.Base(path)]; !keep {
+			// systemd would go on running a container whose file is gone.
+			if name, ok := strings.CutSuffix(filepath.Base(path), ".container"); ok {
+				_, _ = p.systemctl(ctx, 6*time.Minute, "stop", name+".service")
+			}
 			if err := os.Remove(path); err != nil {
 				return false, err
 			}
@@ -214,7 +218,7 @@ func (p *podman) notRoot(ctx context.Context, w Workload, c Container) error {
 		return nil
 	}
 	// Copied out of a container that never starts.
-	box := containerName(w.ID, c.Name) + "-check"
+	box := baseName(w.ID) + "-check-" + c.Name
 	if _, err := p.run(ctx, 5*time.Minute, "podman", "create", "--replace", "--name", box, "--network", "none", "--entrypoint", "none", c.Image); err != nil {
 		return errors.New("the image could not be checked: " + err.Error())
 	}
@@ -338,14 +342,18 @@ func (p *podman) Remove(ctx context.Context, w Workload) error {
 		return err
 	}
 	if w.DeleteData { // the secrets too: without the data they open nothing
-		for _, name := range w.SecretNames() {
-			if err := gone("secret", secretName(w.ID, name)); err != nil {
-				return err
+		// By name and not from the list, which may have been longer once.
+		for kind, prefix := range map[string]string{"volume": volumeName(w.ID, ""), "secret": secretName(w.ID, "")} {
+			out, err := p.run(ctx, 30*time.Second, "podman", kind, "ls", "--format", "{{.Name}}")
+			if err != nil {
+				return fmt.Errorf("podman did not list its %ss: %w", kind, err)
 			}
-		}
-		for _, v := range w.volumes() {
-			if err := gone("volume", volumeName(w.ID, v)); err != nil {
-				return err
+			for _, name := range strings.Fields(out) {
+				if strings.HasPrefix(name, prefix) {
+					if err := gone(kind, name); err != nil {
+						return err
+					}
+				}
 			}
 		}
 	}
@@ -475,12 +483,16 @@ func failure(result string) string {
 // colors are the sequences that programs send to a terminal.
 var colors = regexp.MustCompile("\x1b\\[[0-9;?]*[A-Za-z]")
 
+// events are lines that Podman itself writes for every step, with all labels of
+// the image, and the bare id of a new container. Its errors look different.
+var events = regexp.MustCompile(`^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+ \+0000 UTC m=\+\S+ (container|image|volume|network|secret) .*|[0-9a-f]{64})$`)
+
 func (p *podman) Logs(ctx context.Context, w Workload, container string) ([]string, error) {
 	if !slices.ContainsFunc(w.Containers, func(c Container) bool { return c.Name == container }) {
 		return nil, errors.New("no such container")
 	}
 	// From the journal and not from podman: it still has them after a crash.
-	out, err := p.run(ctx, 15*time.Second, "journalctl", "--user", "--unit", containerUnit(w.ID, container), "--lines", "200", "--output", "cat", "--no-pager", "--quiet")
+	out, err := p.run(ctx, 15*time.Second, "journalctl", "--user", "--unit", containerUnit(w.ID, container), "--lines", "400", "--output", "cat", "--no-pager", "--quiet")
 	if err != nil {
 		return nil, err
 	}
@@ -499,7 +511,7 @@ func cleanLines(out string) []string {
 		if len(line) > 2000 {
 			line = strings.ToValidUTF8(line[:2000], "") + "…"
 		}
-		if line != "" {
+		if line != "" && !events.MatchString(line) {
 			lines = append(lines, line)
 		}
 	}

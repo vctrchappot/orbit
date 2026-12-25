@@ -21,6 +21,7 @@ CREATE TABLE workloads (
     wanted          TEXT NOT NULL CHECK (wanted IN ('running', 'stopped', 'removed')),
     delete_data     INTEGER NOT NULL DEFAULT 0,
     revision        INTEGER NOT NULL DEFAULT 1,
+    edited          INTEGER NOT NULL DEFAULT 0,
     containers_json TEXT NOT NULL,
     access_json     TEXT NOT NULL DEFAULT '[]',
     created_by      TEXT NOT NULL DEFAULT '',
