@@ -386,7 +386,7 @@ function Network({ device, report }: { device: Device; report: SecurityReport })
           {shown.length === 0 && <p className="py-3 text-sm text-muted-foreground">Nothing can be reached from the network.</p>}
           {ports.length > open.length && (
             <Button variant="ghost" className="mt-2 -ml-3" onClick={() => setAll((v) => !v)}>
-              {all ? "Show only what the network reaches" : `Also show ${ports.length - open.length} that only this device or Tailscale reaches`}
+              {all ? "Show open ports only" : `Show ${ports.length - open.length} private ${ports.length - open.length === 1 ? "port" : "ports"}`}
             </Button>
           )}
         </Unknown>
