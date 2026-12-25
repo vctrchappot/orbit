@@ -111,7 +111,7 @@ export function DeviceEnergyPanel({ device: d }: { device: Device }) {
         ) : (
           <EmptyState
             title="No values in this time"
-            description={d.status !== "online" ? "Values appear once the device is online." : data.now ? "The first ones follow within a minute." : "Below you see why, and what helps."}
+            description={d.status !== "online" ? "Values appear once the device is online." : data.now || power?.kind ? "The first ones follow within a minute." : "Below you see why, and what helps."}
           />
         )}
       </Section>
