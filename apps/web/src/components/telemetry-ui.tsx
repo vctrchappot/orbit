@@ -5,6 +5,7 @@ import { formatBytes, formatRelativeTime, type Device, type Gpu, type HistoryRan
 import { Meter, Row, Section, SegmentedControl, Skeleton, Sparkline, cn, type SparkPoint } from "@compute-hub/ui";
 import { api } from "@/lib/api";
 import { ROW_COLUMNS, diskPercent, memPercent } from "@/lib/device";
+import { KIND_LABEL, formatWatts, whyUnknown } from "@/lib/energy";
 import { primaryGpu } from "@/lib/services";
 
 const RANGES: { value: HistoryRange; label: string }[] = [
@@ -108,6 +109,8 @@ export function DeviceLoad({ device, refreshKey }: { device: Device; refreshKey?
       gpu: pick((p) => p.gpu_avg),
       gpuPeak: maxOf((p) => p.gpu_max),
       battery: pick((p) => p.battery_avg),
+      power: pick((p) => p.power_avg),
+      powerPeak: maxOf((p) => p.power_max),
       domain: [new Date(data.from).getTime(), new Date(data.to).getTime()] as [number, number],
       // A bucket boundary may fall between heartbeats; only call it a gap past ~2.5 buckets.
       gapMs: Math.max(data.bucket_seconds * 2500, 90_000),
@@ -120,14 +123,14 @@ export function DeviceLoad({ device, refreshKey }: { device: Device; refreshKey?
   const diskPct = diskPercent(device);
   const gpus = m?.gpus ?? [];
   const gpu = primaryGpu(device);
-  const chart = (label: string, points: SparkPoint[] | undefined, format = pct) =>
+  const chart = (label: string, points: SparkPoint[] | undefined, format = pct, max: number | undefined = 100) =>
     !series ? (
       error ? null : <Skeleton className="h-12" />
     ) : (
       <Sparkline
         points={points ?? []}
         format={format}
-        max={100}
+        max={max}
         height={48}
         label={`${label} over ${range}`}
         domain={series.domain}
@@ -197,6 +200,20 @@ export function DeviceLoad({ device, refreshKey }: { device: Device; refreshKey?
                 action={<span className="text-sm tabular-nums text-foreground">{g.utilization_percent != null ? pct(g.utilization_percent) : "No load reported"}</span>}
               />
             ))}
+          {(m?.power || Boolean(series?.power.length)) && (
+            <LoadRow
+              label="Power"
+              sub={m?.power?.kind ? KIND_LABEL[m.power.kind] : "Not available"}
+              value={m?.power?.watts != null ? formatWatts(m.power.watts) : "—"}
+              peak={series?.powerPeak != null ? `peak ${formatWatts(series.powerPeak)}` : undefined}
+            >
+              {series?.power.length || m?.power?.watts != null ? (
+                chart("Power", series?.power, formatWatts, Math.max(1, (series?.powerPeak ?? 0) * 1.1))
+              ) : (
+                <p className="text-sm text-muted-foreground">{whyUnknown(m?.power)}</p>
+              )}
+            </LoadRow>
+          )}
           <LoadRow
             label="Disk"
             sub={m?.disk_total_bytes ? `${formatBytes(m.disk_total_bytes - (m.disk_used_bytes ?? 0))} free of ${formatBytes(m.disk_total_bytes)}` : undefined}

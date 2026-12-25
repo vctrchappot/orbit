@@ -209,6 +209,17 @@ func (s *Server) tools() []toolDef {
 			},
 		},
 		{
+			Name:        "get_energy",
+			Description: "Energy use, power draw and cost of one device, or of all devices together without device_id. wh is watt-hours; estimated_wh is the calculated part of it. parts_wh covers processor and graphics only and is less than the device uses. Buckets with 0 seconds have no values, which does not mean zero use.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"device_id": map[string]any{"type": "string"},
+					"per":       map[string]any{"type": "string", "enum": []string{"hour", "day", "week", "month"}},
+				},
+			},
+		},
+		{
 			Name:        "probe_device",
 			Description: "Run a secondary private Tailscale/LAN reachability probe (TCP/ICMP) on a real device without modifying its agent online status.",
 			InputSchema: map[string]any{
@@ -354,6 +365,17 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 			rng = "1h"
 		}
 		return s.doAPI(ctx, http.MethodGet, "/api/v1/devices/"+url.PathEscape(id)+"/metrics?range="+url.QueryEscape(rng), nil)
+
+	case "get_energy":
+		per := str("per")
+		if per == "" {
+			per = "day"
+		}
+		path := "/api/v1/energy"
+		if id := str("device_id"); id != "" {
+			path = "/api/v1/devices/" + url.PathEscape(id) + "/energy"
+		}
+		return s.doAPI(ctx, http.MethodGet, path+"?per="+url.QueryEscape(per), nil)
 
 	case "probe_device":
 		id := str("device_id")

@@ -9,6 +9,7 @@ import {
   Server,
   Settings,
   ShieldCheck,
+  Zap,
   type LucideIcon,
 } from "lucide-react";
 
@@ -23,13 +24,15 @@ export const NAV_SECTIONS: NavItem[] = [
   { label: "Devices", href: "/devices", icon: Laptop },
   { label: "Services", href: "/services", icon: Server },
   { label: "Automations", href: "/automations", icon: GitBranch },
+  { label: "Energy", href: "/energy", icon: Zap },
   { label: "Security", href: "/security", icon: ShieldCheck },
   { label: "Activity", href: "/activity", icon: Activity },
 ];
 
-/** The bar on phones has room for five; Activity moves to the account menu there. */
-export const PHONE_SECTIONS = NAV_SECTIONS.filter((s) => s.href !== "/activity");
-export const ACTIVITY_ITEM = NAV_SECTIONS[NAV_SECTIONS.length - 1];
+/** The bar on phones has room for five; the others move to the account menu there. */
+const inMenu = (s: NavItem) => s.href === "/energy" || s.href === "/activity";
+export const PHONE_SECTIONS = NAV_SECTIONS.filter((s) => !inMenu(s));
+export const PHONE_MENU = NAV_SECTIONS.filter(inMenu);
 
 export const SETTINGS_ITEM: NavItem = { label: "Settings", href: "/settings", icon: Settings };
 

@@ -10,7 +10,7 @@ import { AuthScreen } from "@/components/auth-screen";
 import { CommandPalette } from "@/components/command-palette";
 import { Logo } from "@/components/logo";
 import { MENU_ITEM, Menu } from "@/components/menu";
-import { ACTIVITY_ITEM, NAV_SECTIONS, PHONE_SECTIONS, SETTINGS_ITEM, currentSection, isActive } from "@/components/nav";
+import { NAV_SECTIONS, PHONE_MENU, PHONE_SECTIONS, SETTINGS_ITEM, currentSection, isActive } from "@/components/nav";
 
 function AccountMenu({ pathname }: { pathname: string }) {
   const { user, theme, toggleTheme, logout } = useApp();
@@ -34,10 +34,12 @@ function AccountMenu({ pathname }: { pathname: string }) {
         <p className="truncate text-sm font-medium text-foreground">{user.name}</p>
         <p className="truncate text-xs text-muted-foreground">{user.email}</p>
       </div>
-      <Link href={ACTIVITY_ITEM.href} className={cn(MENU_ITEM, "lg:hidden")}>
-        <ACTIVITY_ITEM.icon />
-        {ACTIVITY_ITEM.label}
-      </Link>
+      {PHONE_MENU.map((s) => (
+        <Link key={s.href} href={s.href} className={cn(MENU_ITEM, "lg:hidden")}>
+          <s.icon />
+          {s.label}
+        </Link>
+      ))}
       <Link href={SETTINGS_ITEM.href} className={MENU_ITEM}>
         <Settings />
         Settings

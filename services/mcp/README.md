@@ -42,6 +42,7 @@ To opt in to mutating tools (assuming your token also includes `write:wake`, `wr
 | `list_devices` | Read | `read:devices` |
 | `get_device` | Read | `read:devices` |
 | `get_device_metrics` | Read | `read:devices` |
+| `get_energy` | Read | `read:devices` |
 | `list_workflows` | Read | `read:workflows` |
 | `list_jobs` | Read | `read:workflows` |
 | `get_job` | Read | `read:workflows` |

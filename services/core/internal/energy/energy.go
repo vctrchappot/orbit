@@ -42,6 +42,7 @@ type Tracker struct {
 	online time.Duration // how long a heartbeat proves that a device runs
 	now    func() time.Time
 	read   func(ctx context.Context, m model.EnergyMeter, token string) (float64, error)
+	wake   chan struct{} // asks the meters now instead of at the next tick
 
 	mu       sync.Mutex
 	settings map[string]model.EnergySettings
@@ -65,7 +66,7 @@ type device struct {
 }
 
 func New(st Store, dir string, online time.Duration, logger *slog.Logger) *Tracker {
-	return &Tracker{store: st, logger: logger, secret: filepath.Join(dir, "energy-meters.json"), online: online, now: time.Now, read: ReadMeter,
+	return &Tracker{store: st, logger: logger, secret: filepath.Join(dir, "energy-meters.json"), online: online, now: time.Now, read: ReadMeter, wake: make(chan struct{}, 1),
 		settings: map[string]model.EnergySettings{}, tokens: map[string]string{}, devices: map[string]*device{}}
 }
 
@@ -249,6 +250,7 @@ func (t *Tracker) Run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-t.wake:
 		case <-tick.C:
 		}
 	}
@@ -380,6 +382,10 @@ func (t *Tracker) Save(ctx context.Context, id string, set model.EnergySettings,
 		d.mu.Lock()
 		d.meterAt, d.meterWatts, d.meterErr = time.Time{}, 0, ""
 		d.mu.Unlock()
+	}
+	select {
+	case t.wake <- struct{}{}: // a new meter shows its value at once
+	default:
 	}
 	return nil
 }

@@ -79,4 +79,5 @@ Next.js App Router app with strict TypeScript, Tailwind CSS, its own graphite-bl
 | Access rules | Rules take permissions away from roles or people, per device. They never grant more than the role. |
 | SSH keys | The server stores public keys only. Private keys are made in the browser and encrypted before they are saved. |
 | Auditing | Every login, logout, failed auth, token creation, enrollment, revocation, device mutation, wake request, and action execution writes an audit record. |
+| Energy | Power values are labelled measured, estimated or parts only, and never mixed. Gaps stay empty. Plugs are only read, over the home network or tailnet. See [energy.md](energy.md). |
 | Honesty | Seeded demo devices carry `is_demo: true` and are labeled `DEMO` across API and UI. Demo devices reject WoL/actions rather than faking success. |

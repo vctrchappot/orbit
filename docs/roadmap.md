@@ -97,6 +97,12 @@
 - [ ] Helper verified in CI on real Linux, macOS and Windows machines (`scripts/e2e_helper.py`)
 - [ ] Helper verified on own hardware
 
+## Next — Energy
+- [x] Power draw per device from its own sensors, a smart plug or an estimate, always labelled
+- [x] Energy per hour, day, week and month, by activity, with cost in CHF and prices that change over time
+- [ ] Verified with a real smart plug
+- [ ] Verified on real Linux and Windows hardware
+
 ## Open
 - [ ] Terminal, wake and sleep verified on real Windows and Linux hardware
 - [ ] Code-signed Windows binaries

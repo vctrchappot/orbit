@@ -45,6 +45,7 @@ Or run manually — see [docs/local-development.md](docs/local-development.md).
 - [Local Development](docs/local-development.md)
 - [Onboarding Windows & Linux devices](docs/agent-windows-linux.md)
 - [Services & GPU telemetry](docs/services-and-telemetry.md)
+- [Energy & power](docs/energy.md)
 - [VIVO quick start (German)](docs/vivo-schnellstart.md)
 - [Security & access](docs/security.md)
 - [Deployment reference](docs/deployment.md)

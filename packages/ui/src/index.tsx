@@ -216,10 +216,11 @@ export function meterTone(percent: number | null | undefined): "accent" | "warni
   return "accent";
 }
 
-export function Meter({ percent, className, label }: { percent?: number | null; className?: string; label?: string }) {
+/** `neutral` is for a share of something, where a lot is no reason to worry. */
+export function Meter({ percent, className, label, neutral }: { percent?: number | null; className?: string; label?: string; neutral?: boolean }) {
   const clamped =
     percent != null && Number.isFinite(percent) ? Math.max(0, Math.min(100, percent)) : null;
-  const tone = meterTone(clamped);
+  const tone = neutral && clamped != null ? "accent" : meterTone(clamped);
   return (
     <div
       role={clamped != null ? "meter" : undefined}
@@ -244,7 +245,7 @@ export function Meter({ percent, className, label }: { percent?: number | null; 
             tone === "warning" && "bg-warning",
             tone === "danger" && "bg-danger"
           )}
-          style={{ width: `${Math.max(clamped, 2)}%` }}
+          style={{ width: `${neutral && clamped === 0 ? 0 : Math.max(clamped, 2)}%` }}
         />
       )}
     </div>
@@ -411,6 +412,129 @@ export function Sparkline({
     </div>
   );
 }
+export interface BarPoint {
+  /** Full name of the period, shown on hover. */
+  label: string;
+  /** Short name below the bar. */
+  tick: string;
+  value: number;
+  /** The part of `value` drawn in the second, lighter tone, on top. */
+  soft?: number;
+  /** Nothing is known about this period, which is not the same as zero. */
+  missing?: boolean;
+  /** A second line on hover. */
+  note?: string;
+}
+
+/** The next round number at or above v, so that half of it reads well too. */
+export function niceTop(v: number): number {
+  if (!(v > 0)) return 1;
+  const p = 10 ** Math.floor(Math.log10(v));
+  return ([1, 2, 4, 5, 6, 8, 10].find((m) => v <= m * p * (1 + 1e-9)) ?? 10) * p;
+}
+
+/** One bar per period, from zero. Move over it or use the arrow keys for exact values. */
+export function BarChart({
+  points,
+  format,
+  label,
+  height = 180,
+  className,
+}: {
+  points: BarPoint[];
+  format: (v: number) => string;
+  label: string;
+  height?: number;
+  className?: string;
+}) {
+  const [active, setActive] = React.useState<number | null>(null);
+  const plot = React.useRef<HTMLDivElement>(null);
+  const top = niceTop(Math.max(0, ...points.map((p) => p.value)));
+  const every = Math.max(1, Math.ceil(points.length / 6));
+  const locate = (clientX: number) => {
+    const r = plot.current?.getBoundingClientRect();
+    if (r && r.width) setActive(Math.max(0, Math.min(points.length - 1, Math.floor(((clientX - r.left) / r.width) * points.length))));
+  };
+  const onKey = (e: React.KeyboardEvent) => {
+    const from = active ?? points.length;
+    const next = e.key === "ArrowLeft" ? from - 1 : e.key === "ArrowRight" ? from + 1 : e.key === "Home" ? 0 : e.key === "End" ? points.length - 1 : null;
+    if (next === null) return;
+    e.preventDefault();
+    setActive(Math.max(0, Math.min(points.length - 1, next)));
+  };
+  const hit = active != null ? points[active] : null;
+  const say = (p: BarPoint) => `${p.label}: ${p.missing ? "no values" : format(p.value)}${p.note ? `, ${p.note}` : ""}`;
+  return (
+    <div className={cn("grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 text-xs text-muted-foreground tabular-nums", className)}>
+      <div aria-hidden="true" className="relative text-right" style={{ height }}>
+        {/* The widest label gives the column its width. */}
+        <span className="invisible">{format(top)}</span>
+        {[1, 0.5, 0].map((f) => (
+          <span key={f} className="absolute right-0 -translate-y-1/2 whitespace-nowrap" style={{ top: `${(1 - f) * 100}%` }}>
+            {f === 0 ? "0" : format(top * f)}
+          </span>
+        ))}
+      </div>
+      <div
+        ref={plot}
+        role="group"
+        tabIndex={0}
+        aria-label={`${label}. Use the arrow keys for single values.`}
+        className="relative touch-pan-y rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        style={{ height }}
+        onPointerMove={(e) => locate(e.clientX)}
+        onPointerDown={(e) => locate(e.clientX)}
+        onPointerLeave={() => setActive(null)}
+        onBlur={() => setActive(null)}
+        onKeyDown={onKey}
+      >
+        {[0, 50, 100].map((t) => (
+          <span key={t} aria-hidden="true" className={cn("absolute inset-x-0 h-px", t === 100 ? "bg-border-strong" : "bg-border")} style={{ top: `${t}%` }} />
+        ))}
+        <div aria-hidden="true" className="absolute inset-0 flex">
+          {points.map((p, i) => {
+            const soft = Math.min(p.soft ?? 0, p.value);
+            const firm = p.value - soft;
+            const share = (v: number) => `${(v / top) * 100}%`;
+            return (
+              <div key={i} className={cn("flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-0.5 px-px", active === i && "bg-muted")}>
+                {soft > 0 && <div className="min-h-0.5 w-full max-w-6 rounded-t bg-track-past" style={{ height: share(soft) }} />}
+                {firm > 0 && <div className={cn("min-h-0.5 w-full max-w-6 bg-accent", soft <= 0 && "rounded-t")} style={{ height: share(firm) }} />}
+              </div>
+            );
+          })}
+        </div>
+        {hit && active != null && (
+          <div
+            className="pointer-events-none absolute -top-2 z-10 w-max max-w-[14rem] -translate-y-full rounded-md border border-border bg-elevated px-2 py-1 text-foreground shadow-[var(--shadow-pop)]"
+            style={(active + 0.5) / points.length < 0.5 ? { left: `${(active / points.length) * 100}%` } : { right: `${(1 - (active + 1) / points.length) * 100}%` }}
+          >
+            <span className="font-semibold">{hit.missing ? "No values" : format(hit.value)}</span>
+            <span className="ml-1.5 text-muted-foreground">{hit.label}</span>
+            {hit.note && <span className="block text-muted-foreground">{hit.note}</span>}
+          </div>
+        )}
+        <span role="status" className="sr-only">
+          {hit ? say(hit) : ""}
+        </span>
+      </div>
+      <div aria-hidden="true" className="relative col-start-2 mt-1.5 h-[1.125rem]">
+        {points.map((p, i) =>
+          (points.length - 1 - i) % every === 0 ? (
+            <span
+              key={i}
+              className={cn("absolute whitespace-nowrap", ((points.length - 1 - i) / every) % 2 === 1 && "max-sm:hidden", i === points.length - 1 && points.length > 12 ? "right-0" : "-translate-x-1/2")}
+              style={i === points.length - 1 && points.length > 12 ? undefined : { left: `${((i + 0.5) / points.length) * 100}%` }}
+            >
+              {p.tick}
+            </span>
+          ) : null
+        )}
+      </div>
+    </div>
+  );
+}
+
 
 export function DataRow({
   label,

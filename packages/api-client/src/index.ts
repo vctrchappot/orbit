@@ -12,6 +12,8 @@ import type {
 } from "./security.js";
 
 export * from "./security.js";
+import type { DeviceEnergy, DevicePower, EnergyMeterInput, EnergyOverview, EnergyPeriod, EnergySettings, EnergySettingsInput, EnergyTariff, PowerKind } from "./energy.js";
+export * from "./energy.js";
 
 export type Role = "admin" | "operator" | "viewer";
 export type DeviceStatus = "online" | "offline" | "sleeping" | "waking" | "unknown";
@@ -142,6 +144,8 @@ export interface Gpu {
   memory_shared?: boolean;
   temperature_c?: number;
   power_watts?: number;
+  /** One chip with the processor: the value covers both. */
+  power_includes_cpu?: boolean;
   core_count?: number;
   source: "ioreg" | "nvidia-smi" | "sysfs" | "registry" | string;
 }
@@ -307,6 +311,10 @@ export interface MetricBucket {
   disk_used?: number;
   disk_total?: number;
   battery_avg?: number;
+  power_avg?: number;
+  power_min?: number;
+  power_max?: number;
+  power_kind?: PowerKind;
 }
 
 export interface MetricHistoryResponse {
@@ -344,6 +352,7 @@ export interface DeviceMetrics {
   interfaces?: NetInterface[];
   mac_addresses?: string[];
   gpus?: Gpu[];
+  power?: DevicePower;
 }
 
 export interface Tunnel {
@@ -1446,6 +1455,28 @@ export class ComputeHubClient {
     return this.request<void>(`/api/v1/api-tokens/${encodeURIComponent(id)}`, {
       method: "DELETE",
     });
+  }
+
+  // Energy. Days begin at midnight in `tz`.
+  getEnergy(per: EnergyPeriod, tz: string) {
+    return this.request<EnergyOverview>(`/api/v1/energy?per=${per}&tz=${encodeURIComponent(tz)}`);
+  }
+
+  getDeviceEnergy(deviceId: string, per: EnergyPeriod, tz: string) {
+    return this.request<DeviceEnergy>(`/api/v1/devices/${encodeURIComponent(deviceId)}/energy?per=${per}&tz=${encodeURIComponent(tz)}`);
+  }
+
+  setEnergyTariffs(tariffs: EnergyTariff[]) {
+    return this.send<{ tariffs: EnergyTariff[] }>("PUT", "/api/v1/energy/tariffs", { tariffs });
+  }
+
+  setDeviceEnergy(deviceId: string, settings: EnergySettingsInput) {
+    return this.send<{ settings: EnergySettings }>("PUT", `/api/v1/devices/${encodeURIComponent(deviceId)}/energy`, settings);
+  }
+
+  /** Asks the meter once, without saving anything. */
+  testMeter(deviceId: string, meter: EnergyMeterInput) {
+    return this.send<{ watts: number }>("POST", `/api/v1/devices/${encodeURIComponent(deviceId)}/energy/test`, meter);
   }
 
   // Security & access management

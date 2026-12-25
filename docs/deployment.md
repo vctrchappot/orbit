@@ -26,6 +26,7 @@ Program versions live in `~/.local/share/orbit/versions`, `app` links to the run
 `~/.local/share/orbit/restore.sh <file>` puts a copy back and keeps the previous database
 beside the backups. An admin can also download a copy under **Settings → Updates and backup**.
 A backup holds accounts and device token hashes: a restored server keeps its devices.
+Access tokens for Home Assistant (`energy-meters.json`, `0600`, beside the database) are not in it: enter them again after a move.
 Not included and worth keeping separately: `~/.config/orbit/orbit.env`, `data/update.pub`,
 `data/helper.key` (signs changes for the [privileged helper](security.md); without it every
 helper has to be set up again), and on your build machine the release signing key.

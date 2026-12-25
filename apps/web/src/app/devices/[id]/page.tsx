@@ -41,6 +41,7 @@ import { ConfirmModal } from "@/components/modal";
 import { useRemoteConnect } from "@/components/remote-connect";
 import { RemotePanel } from "@/components/remote-panel";
 import { DeviceServices } from "@/components/service-ui";
+import { DeviceEnergyPanel } from "@/components/energy/device-energy";
 import { DeviceLoad } from "@/components/telemetry-ui";
 import { DeviceSecurityPanel } from "@/components/security/device-security";
 import { WakeReadiness } from "@/components/wake-readiness";
@@ -51,7 +52,7 @@ import { doingNow, plannedDetail, clock } from "@/lib/now";
 
 type HistoryTab = "wake" | "actions" | "audit";
 
-const SECTIONS: DeviceSection[] = ["overview", "services", "files", "remote", "security", "activity", "settings"];
+const SECTIONS: DeviceSection[] = ["overview", "energy", "services", "files", "remote", "security", "activity", "settings"];
 
 function DetailSkeleton() {
   return (
@@ -220,6 +221,7 @@ export default function DeviceDetailPage() {
 
   const sectionOptions: { value: DeviceSection; label: string; count?: number }[] = [
     { value: "overview", label: "Overview" },
+    ...(d.agent_enrolled && !d.is_demo ? [{ value: "energy" as const, label: "Energy" }] : []),
     ...(d.agent_enrolled ? [{ value: "services" as const, label: "Services", count: d.services.filter((x) => x.status !== "not_installed").length || undefined }] : []),
     ...(d.agent_enrolled && may("files", d.id) ? [{ value: "files" as const, label: "Files" }] : []),
     ...(d.agent_enrolled ? [{ value: "remote" as const, label: "Remote" }] : []),
@@ -306,7 +308,7 @@ export default function DeviceDetailPage() {
           <h1 className="text-2xl font-semibold tracking-[-0.02em] break-words text-foreground">{d.name}</h1>
           <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-foreground">
             <StatusBadge status={d.status} className="text-sm" />
-            <span>{doingNow(d)}</span>
+            {doingNow(d) !== "Online" && <span>{doingNow(d)}</span>}
             {d.is_demo && <Badge tone="demo">Demo record</Badge>}
           </p>
           <p className="mt-0.5 text-sm text-muted-foreground">{facts.filter(Boolean).join(", ")}</p>
@@ -450,6 +452,8 @@ export default function DeviceDetailPage() {
               </div>
             </>
           ))}
+
+        {activeSection === "energy" && <DeviceEnergyPanel key={d.id} device={d} />}
 
         {activeSection === "services" && (
           <>

@@ -36,6 +36,8 @@ const LABELS: Record<string, string> = {
   "security.new_key": "Unknown SSH key found",
   "security.new_admin": "New administrator found",
   "security.new_port": "Port open to the internet found",
+  "energy.tariff_updated": "Electricity price changed",
+  "energy.settings_updated": "Power measurement changed",
   "agent.enrolled": "Connected for the first time",
   "agent.enroll_failed": "New device rejected",
   "agent.connected": "Came online",

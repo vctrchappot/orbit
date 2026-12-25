@@ -208,6 +208,18 @@ and in `services[]` the `app` adapter with `apps[]` (`id`, `name`, `kind`, `stat
 Capabilities add `terminal`, `tunnels` and `self_update`, plus `screen_ready` (with `tunnels`:
 whether a VNC server answers on `127.0.0.1:5900`).
 
+Since 0.12 the heartbeat carries `power`, described in `docs/energy.md`:
+
+| Field | Meaning |
+| --- | --- |
+| `system_watts`, `system_source` | Draw of the whole device from a sensor behind the power supply; source `telemetry` (Mac laptops), `battery` or `acpi` |
+| `cpu_watts`, `cpu_source` | Processor only (`rapl`), where an ordinary user may read it |
+| `note` | Why there is no `system_watts`: `on_mains`, `no_sensor` or `stale` |
+| `cpu_locked` | The processor has a sensor, but only the administrator may read it |
+
+An agent leaves out what it cannot measure and never estimates. `gpus[].power_includes_cpu` marks
+chips whose one value covers processor and graphics, so that it is not counted twice.
+
 ### Control plane → agent
 
 | Type | Payload | Meaning |
