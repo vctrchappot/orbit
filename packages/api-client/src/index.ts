@@ -1,3 +1,18 @@
+import type {
+  AccessRule,
+  DeviceSecurity,
+  MyPermissions,
+  Permission,
+  SecurityChange,
+  SecurityChangeSettings,
+  SecurityOverview,
+  SecurityPlan,
+  SecurityPolicy,
+  SSHKey,
+} from "./security.js";
+
+export * from "./security.js";
+
 export type Role = "admin" | "operator" | "viewer";
 export type DeviceStatus = "online" | "offline" | "sleeping" | "waking" | "unknown";
 export type WolSupport = "supported" | "limited" | "unsupported" | "unknown";
@@ -10,6 +25,8 @@ export interface User {
   created_at: string;
   updated_at: string;
   last_login_at?: string;
+  /** Locked out by an administrator. */
+  disabled?: boolean;
 }
 
 export interface AuthStatus {
@@ -105,6 +122,10 @@ export interface DeviceCapabilities {
   /** Owner-allowlisted directory roots exposed by the agent (v0.4+). */
   file_roots?: FileRootCapability[];
   file_write_enabled?: boolean;
+  /** Whether the agent can describe the security of its device. */
+  security?: boolean;
+  /** Mirrors the local --allow-ssh-keys opt-in. */
+  ssh_keys?: boolean;
   metrics: string[];
 }
 
@@ -166,7 +187,7 @@ export interface ProcessInfo {
   cpu_percent?: number;
 }
 
-export type NotificationKind = "message" | "device" | "service" | "workflow" | "ci" | "server";
+export type NotificationKind = "message" | "device" | "service" | "workflow" | "security" | "ci" | "server";
 
 /** One message Orbit sent. */
 export interface OrbitNotification {
@@ -734,7 +755,9 @@ export interface LiveEvent<T = unknown> {
     | "notification.created"
     | "ci.updated"
     | "ci.log"
-    | "device.probed";
+    | "device.probed"
+    | "security.updated"
+    | "security.change";
   timestamp: string;
   payload: T;
 }
@@ -1423,6 +1446,144 @@ export class ComputeHubClient {
     return this.request<void>(`/api/v1/api-tokens/${encodeURIComponent(id)}`, {
       method: "DELETE",
     });
+  }
+
+  // Security & access management
+  private send<T>(method: string, path: string, body?: unknown) {
+    return this.request<T>(path, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  }
+
+  getSecurity() {
+    return this.request<SecurityOverview>("/api/v1/security");
+  }
+
+  getDeviceSecurity(deviceId: string) {
+    return this.request<DeviceSecurity>(`/api/v1/devices/${encodeURIComponent(deviceId)}/security`);
+  }
+
+  /** Lets the device look at itself now, and answers with the new state. */
+  scanDevice(deviceId: string) {
+    return this.send<DeviceSecurity>("POST", `/api/v1/devices/${encodeURIComponent(deviceId)}/security/scan`);
+  }
+
+  /** What a change would do. Writes nothing anywhere. */
+  planSecurityChange(deviceId: string, change: SecurityChangeSettings) {
+    return this.send<SecurityPlan>("POST", `/api/v1/devices/${encodeURIComponent(deviceId)}/security/plan`, { change });
+  }
+
+  startSecurityChange(
+    deviceId: string,
+    payload: { change?: SecurityChangeSettings; backup_id?: string; mode?: "manual"; password: string }
+  ) {
+    return this.send<{ change: SecurityChange }>("POST", `/api/v1/devices/${encodeURIComponent(deviceId)}/security/changes`, {
+      ...payload,
+      confirm: true,
+    });
+  }
+
+  turnHelperOff(deviceId: string) {
+    return this.send<void>("POST", `/api/v1/devices/${encodeURIComponent(deviceId)}/security/helper/off`, { confirm: true });
+  }
+
+  listSecurityChanges() {
+    return this.request<{ changes: SecurityChange[] }>("/api/v1/security/changes");
+  }
+
+  decideSecurityChange(id: string, decision: "keep" | "undo") {
+    return this.send<{ change: SecurityChange }>("POST", `/api/v1/security/changes/${encodeURIComponent(id)}/${decision}`);
+  }
+
+  listSecurityPolicies() {
+    return this.request<{ policies: SecurityPolicy[] }>("/api/v1/security/policies");
+  }
+
+  saveSecurityPolicy(id: string | null, payload: { name: string; description: string; settings: SecurityChangeSettings }) {
+    return id
+      ? this.send<{ id: string }>("PUT", `/api/v1/security/policies/${encodeURIComponent(id)}`, payload)
+      : this.send<{ id: string }>("POST", "/api/v1/security/policies", payload);
+  }
+
+  deleteSecurityPolicy(id: string) {
+    return this.send<void>("DELETE", `/api/v1/security/policies/${encodeURIComponent(id)}`);
+  }
+
+  assignSecurityPolicy(id: string, deviceIds: string[]) {
+    return this.send<void>("PUT", `/api/v1/security/policies/${encodeURIComponent(id)}/devices`, { device_ids: deviceIds });
+  }
+
+  listSSHKeys() {
+    return this.request<{ keys: SSHKey[]; default_from: string[] }>("/api/v1/security/keys");
+  }
+
+  createSSHKey(payload: { label: string; public_key: string; from?: string[]; expires_at?: string; device_ids: string[]; password: string }) {
+    return this.send<{ key: SSHKey }>("POST", "/api/v1/security/keys", payload);
+  }
+
+  updateSSHKey(
+    id: string,
+    payload: {
+      label?: string;
+      from?: string[];
+      /** null removes the end date. */
+      expires_at?: string | null;
+      device_ids?: string[];
+      password?: string;
+      accept_lockout?: boolean;
+    }
+  ) {
+    return this.send<{ key: SSHKey }>("PATCH", `/api/v1/security/keys/${encodeURIComponent(id)}`, payload);
+  }
+
+  rotateSSHKey(id: string, payload: { public_key: string; expires_at?: string; password: string }) {
+    return this.send<{ key: SSHKey }>("POST", `/api/v1/security/keys/${encodeURIComponent(id)}/rotate`, payload);
+  }
+
+  revokeSSHKey(id: string, acceptLockout = false) {
+    return this.send<{ key: SSHKey }>("POST", `/api/v1/security/keys/${encodeURIComponent(id)}/revoke`, {
+      confirm: true,
+      accept_lockout: acceptLockout,
+    });
+  }
+
+  deleteSSHKey(id: string) {
+    return this.send<void>("DELETE", `/api/v1/security/keys/${encodeURIComponent(id)}`);
+  }
+
+  getMyPermissions() {
+    return this.request<MyPermissions>("/api/v1/security/permissions");
+  }
+
+  listAccessRules() {
+    return this.request<{ rules: AccessRule[]; permissions: Permission[] }>("/api/v1/security/access");
+  }
+
+  createAccessRule(payload: { device_id?: string; user_id?: string; role?: Role; denied: Permission[] }) {
+    return this.send<{ rule: AccessRule }>("POST", "/api/v1/security/access", payload);
+  }
+
+  deleteAccessRule(id: string) {
+    return this.send<void>("DELETE", `/api/v1/security/access/${encodeURIComponent(id)}`);
+  }
+
+  // People with an account
+  listUsers() {
+    return this.request<{ users: User[] }>("/api/v1/users");
+  }
+
+  createUser(payload: { email: string; name?: string; role: Role; password: string; current_password: string }) {
+    return this.send<{ user: User }>("POST", "/api/v1/users", payload);
+  }
+
+  updateUser(id: string, payload: { role?: Role; disabled?: boolean; password?: string; current_password: string }) {
+    return this.send<{ user: User }>("PATCH", `/api/v1/users/${encodeURIComponent(id)}`, payload);
+  }
+
+  deleteUser(id: string) {
+    return this.send<void>("DELETE", `/api/v1/users/${encodeURIComponent(id)}?confirm=true`);
+  }
+
+  changePassword(currentPassword: string, password: string) {
+    return this.send<void>("POST", "/api/v1/auth/password", { current_password: currentPassword, password });
   }
 
   // Secondary Network Reachability Probes

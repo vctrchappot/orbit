@@ -27,7 +27,7 @@ import { Modal } from "@/components/modal";
 
 /** The folders a device shares, with a text preview and transfers. */
 export function FileBrowser({ device }: { device: Device }) {
-  const { user, toast } = useApp();
+  const { user, toast, may } = useApp();
   const isAdmin = user?.role === "admin";
   const canOperate = isAdmin || user?.role === "operator";
 
@@ -206,7 +206,7 @@ export function FileBrowser({ device }: { device: Device }) {
                 <Button variant="secondary" disabled={!rootId || loading} onClick={() => loadDir(rootId, relPath)}>
                   <RefreshCw className="h-3.5 w-3.5" /> Refresh
                 </Button>
-                {rootId && device.capabilities.file_write_enabled && isAdmin && (
+                {rootId && device.capabilities.file_write_enabled && isAdmin && may("files_write", device.id) && (
                   <Button variant="secondary" onClick={() => setUploadOpen(true)}>
                     <Upload className="h-3.5 w-3.5" /> Upload
                   </Button>

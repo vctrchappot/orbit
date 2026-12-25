@@ -11,7 +11,9 @@ import {
   type Device,
   type DeviceAction,
   type LiveEvent,
+  type MyPermissions,
   type OrbitNotification,
+  type Permission,
   type User,
   type WakeRequest,
 } from "@compute-hub/api-client";
@@ -51,6 +53,8 @@ interface AppContextValue {
   logout: () => Promise<void>;
   lastEvent: LiveEvent | null;
   toast: (message: string, tone?: ToastTone) => void;
+  /** Whether the access rules leave this to the signed-in user. The server checks it again. */
+  may: (permission: Permission, deviceId?: string) => boolean;
   /** Sends a real magic packet; returns true when the control plane accepted it. */
   wakeDevice: (device: Device) => Promise<boolean>;
   wakingIds: ReadonlySet<string>;
@@ -101,6 +105,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [lastEvent, setLastEvent] = useState<LiveEvent | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [wakingIds, setWakingIds] = useState<ReadonlySet<string>>(new Set());
+  const [withheld, setWithheld] = useState<MyPermissions>({ denied: [], denied_on: {} });
   const toastId = useRef(0);
 
   const dismissToast = useCallback((id: number) => {
@@ -235,6 +240,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [toast]
   );
 
+  const accessEvent = lastEvent?.type === "security.updated" && (lastEvent.payload as { part?: string }).part === "access" ? lastEvent : null;
+  useEffect(() => {
+    if (!user) return setWithheld({ denied: [], denied_on: {} });
+    api
+      .getMyPermissions()
+      .then(setWithheld)
+      .catch(() => undefined);
+  }, [user, accessEvent]);
+  const may = useCallback(
+    (permission: Permission, deviceId?: string) => !withheld.denied.includes(permission) && !(deviceId && withheld.denied_on[deviceId]?.includes(permission)),
+    [withheld]
+  );
+
   useEffect(() => {
     if (user) void refreshPush().catch(() => undefined);
   }, [user]);
@@ -346,6 +364,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       logout,
       lastEvent,
       toast,
+      may,
       wakeDevice,
       wakingIds,
     }),
@@ -369,6 +388,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       logout,
       lastEvent,
       toast,
+      may,
       wakeDevice,
       wakingIds,
     ]

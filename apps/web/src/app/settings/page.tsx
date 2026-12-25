@@ -1,27 +1,77 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { LogOut, Monitor, Moon, Sun } from "lucide-react";
-import { Button, Row, Section, SectionHeader, SegmentedControl, Tabs } from "@compute-hub/ui";
+import { KeyRound, LogOut, Monitor, Moon, Sun } from "lucide-react";
+import { Button, Field, FormError, Row, Section, SectionHeader, SegmentedControl, Tabs } from "@compute-hub/ui";
 import { useApp, type ThemePreference } from "@/components/app-provider";
 import { ApiTokens } from "@/components/api-tokens";
 import { Backup } from "@/components/backup";
 import { EnrollmentTokens } from "@/components/enrollment-tokens";
 import { NotificationSettingsPanel } from "@/components/notification-settings";
+import { Modal } from "@/components/modal";
+import { NewPasswordInput, PasswordInput } from "@/components/secret-fields";
+import { ROLES } from "@/components/security/access";
+import { api } from "@/lib/api";
+import { errorText } from "@/lib/use-automations";
 import { UpdatesPanel } from "@/components/updates-panel";
-
-const ROLE_TEXT: Record<string, string> = {
-  admin: "Admin, with full control",
-  operator: "Operator, can wake devices and run actions",
-  viewer: "Viewer, can look but not change anything",
-};
 
 type Tab = "general" | "notifications" | "updates" | "access";
 
 /** Older links used one address per kind of token. */
 const HASHES: Record<string, Tab> = { notifications: "notifications", updates: "updates", access: "access", enrollment: "access", api: "access" };
 
+function PasswordModal({ onClose }: { onClose: () => void }) {
+  const { toast } = useApp();
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      await api.changePassword(current, next);
+      toast("Password changed", "success");
+      onClose();
+    } catch (err) {
+      setError(errorText(err, "The password could not be changed"));
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title="Change your password"
+      description="Every other device you are signed in on is signed out."
+      className="sm:max-w-md"
+      footer={
+        <>
+          <Button variant="outline" onClick={onClose} className="w-full sm:w-auto">
+            Cancel
+          </Button>
+          <Button type="submit" form="own-password" loading={busy} className="w-full sm:w-auto">
+            Change password
+          </Button>
+        </>
+      }
+    >
+      <form id="own-password" onSubmit={save} className="space-y-4">
+        <Field label="Present password" htmlFor="own-current">
+          <PasswordInput id="own-current" required value={current} onChange={(e) => setCurrent(e.target.value)} />
+        </Field>
+        <Field label="New password" htmlFor="own-next" hint="At least 12 characters.">
+          <NewPasswordInput id="own-next" required minLength={12} value={next} onChange={(e) => setNext(e.target.value)} />
+        </Field>
+        <FormError>{error}</FormError>
+      </form>
+    </Modal>
+  );
+}
+
 function General() {
+  const [changing, setChanging] = useState(false);
   const { user, capabilities, themePreference, setThemePreference, logout } = useApp();
   return (
     <div className="space-y-10">
@@ -31,7 +81,7 @@ function General() {
           description={
             <>
               {user?.name && <span className="block">{user.email}</span>}
-              <span className="block">{ROLE_TEXT[user?.role ?? ""]}</span>
+              <span className="block">{user && `${ROLES[user.role].label}. ${ROLES[user.role].text}.`}</span>
             </>
           }
           action={
@@ -40,6 +90,15 @@ function General() {
             </Button>
           }
         />
+        <Row
+          title="Password"
+          action={
+            <Button variant="secondary" onClick={() => setChanging(true)}>
+              <KeyRound className="h-3.5 w-3.5" /> Change password
+            </Button>
+          }
+        />
+        {changing && <PasswordModal onClose={() => setChanging(false)} />}
       </Section>
       <Section title="Appearance">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border py-3">
@@ -90,7 +149,7 @@ export default function SettingsPage() {
     { value: "general", label: "General" },
     { value: "notifications", label: "Notifications" },
   ];
-  if (isAdmin) options.push({ value: "updates", label: "Updates and backup" }, { value: "access", label: "Access" });
+  if (isAdmin) options.push({ value: "updates", label: "Updates and backup" }, { value: "access", label: "Tokens" });
   const active = options.some((o) => o.value === tab) ? tab : "general";
 
   return (

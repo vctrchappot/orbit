@@ -82,7 +82,7 @@ const SshTerminal = dynamic(() => import("./ssh-terminal").then((m) => m.SshTerm
 
 /** SSH through the server with the user's own key, plus the sessions opened so far. */
 export function SshConnect({ device, refreshKey }: { device: Device; refreshKey: number }) {
-  const { user, lastEvent, toast } = useApp();
+  const { user, lastEvent, toast, may } = useApp();
   const [sessions, setSessions] = useState<RemoteSession[]>([]);
   const [serverKeySet, setServerKeySet] = useState(false);
   const [shown, setShown] = useState(false);
@@ -150,7 +150,7 @@ export function SshConnect({ device, refreshKey }: { device: Device; refreshKey:
 
   return (
     <>
-      {canOperate && (
+      {canOperate && may("ssh", device.id) && (
         <Section
           title="SSH with your own key"
           description="Goes through the server. The key is used once and never stored."

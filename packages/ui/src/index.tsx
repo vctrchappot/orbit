@@ -599,6 +599,19 @@ export interface SegmentOption<T extends string> {
   icon?: React.ReactNode;
 }
 
+/** Keeps the selected option of a row that scrolls sideways in sight, without moving the page. */
+function useSelectedInView(refs: React.RefObject<Array<HTMLButtonElement | null>>, index: number) {
+  React.useEffect(() => {
+    const el = refs.current[index];
+    const row = el?.parentElement;
+    if (!el || !row || row.scrollWidth <= row.clientWidth) return;
+    const left = el.offsetLeft - row.offsetLeft;
+    if (left < row.scrollLeft || left + el.offsetWidth > row.scrollLeft + row.clientWidth) {
+      row.scrollLeft = left - (row.clientWidth - el.offsetWidth) / 2;
+    }
+  }, [refs, index]);
+}
+
 /** Accessible single-select segmented control (radiogroup with arrow-key support). */
 export function SegmentedControl<T extends string>({
   value,
@@ -616,6 +629,7 @@ export function SegmentedControl<T extends string>({
   size?: "sm" | "md";
 }) {
   const refs = React.useRef<Array<HTMLButtonElement | null>>([]);
+  useSelectedInView(refs, options.findIndex((o) => o.value === value));
   const onKey = (e: React.KeyboardEvent, i: number) => {
     let next = -1;
     if (e.key === "ArrowRight" || e.key === "ArrowDown") next = (i + 1) % options.length;
@@ -708,6 +722,7 @@ export function Tabs<T extends string>({
   className?: string;
 }) {
   const refs = React.useRef<Array<HTMLButtonElement | null>>([]);
+  useSelectedInView(refs, options.findIndex((o) => o.value === value));
   const onKey = (e: React.KeyboardEvent, i: number) => {
     let next = -1;
     if (e.key === "ArrowRight") next = (i + 1) % options.length;

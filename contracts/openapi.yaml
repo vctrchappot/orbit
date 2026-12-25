@@ -874,7 +874,7 @@ paths:
       summary: 'Report, rating, profile and changes of one device'
       description: 'Browser session, operator+. unknown in the report says what could not be read and why.'
       responses:
-        "200": { description: '{supported, ssh_keys, key_id, report|null, rating?: {score, grade, findings[], unchecked[]}, policy?, drift?[], drift_fix?, modes?: {ssh, firewall: {mode: helper|manual|none, reason?}}, changes[]}' }
+        "200": { description: '{supported, ssh_keys, key_id, helper_available, report|null, rating?: {score, grade, findings[], unchecked[]}, policy?, drift?[], drift_fix?, modes?: {ssh, firewall: {mode: helper|manual|none, reason?}}, changes[]}' }
   /devices/{id}/security/scan:
     post:
       summary: 'Check a device now'

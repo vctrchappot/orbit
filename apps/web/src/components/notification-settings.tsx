@@ -15,6 +15,7 @@ const KINDS: Record<NotificationKind, { title: string; text: string }> = {
   workflow: { title: "Automatic workflows that fail", text: "Runs you start by hand are left out." },
   service: { title: "Programs that stay stopped", text: "Only those set to “Keep running”, once three restarts did not help." },
   device: { title: "Disks that are almost full", text: "From 90 percent." },
+  security: { title: "Security", text: "A new key, administrator or public port, a firewall that went off, many failed sign-ins, changes that were not kept." },
   ci: { title: "CI jobs that fail", text: "One message per run." },
   server: { title: "The Orbit server", text: "It was off, its daily backup is missing or an update failed." },
 };

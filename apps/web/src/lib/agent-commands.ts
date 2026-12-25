@@ -49,8 +49,8 @@ export function enrollCommand({ platform, server, token, name, fullAccess, publi
 }
 
 /** One command that changes agent settings on a device and restarts the agent. */
-export function configureCommand(platform: AgentPlatform, features: { terminal: boolean; tunnels: boolean; files: boolean }): string {
-  const flags = [features.terminal && "--allow-terminal", features.tunnels && "--allow-tunnels"].filter(Boolean);
+export function configureCommand(platform: AgentPlatform, features: { terminal?: boolean; tunnels?: boolean; files?: boolean; sshKeys?: boolean }): string {
+  const flags = [features.terminal && "--allow-terminal", features.tunnels && "--allow-tunnels", features.sshKeys && "--allow-ssh-keys"].filter(Boolean);
   if (platform === "windows") {
     if (features.files) flags.push(`--file-roots "$env:USERPROFILE\\Orbit" --allow-file-write`);
     const make = features.files ? `mkdir -Force "$env:USERPROFILE\\Orbit" | Out-Null; ` : "";
@@ -60,6 +60,26 @@ export function configureCommand(platform: AgentPlatform, features: { terminal: 
   const make = features.files ? `mkdir -p "$HOME/Orbit" && ` : "";
   const restart = platform === "macos" ? "launchctl kickstart -k gui/$(id -u)/io.computehub.agent" : "systemctl --user restart compute-hub-agent";
   return `${make}~/.local/bin/compute-hub-agent configure ${flags.join(" ")} && ${restart}`;
+}
+
+function agentProgram(platform: AgentPlatform): string {
+  return platform === "windows" ? `& "$env:LOCALAPPDATA\\ComputeHub\\bin\\compute-hub-agent.exe"` : "~/.local/bin/compute-hub-agent";
+}
+
+/** Installs, changes or removes the optional privileged helper. The person at the device grants the rights. */
+export function helperCommand(platform: AgentPlatform, what: "setup" | "remove", allow: string[] = []): string {
+  return [agentProgram(platform), "helper", what, allow.length === 1 && `--allow ${allow[0]}`].filter(Boolean).join(" ");
+}
+
+/** Applies one prepared change by hand (Linux and macOS). */
+export function applyCommand(platform: AgentPlatform, changeId: string): string {
+  return `${agentProgram(platform)} security apply ${changeId}`;
+}
+
+/** Runs the installed helper itself, which needs administrator rights. */
+export function helperLocalCommand(platform: AgentPlatform, args: string): string {
+  if (platform === "windows") return `& "C:\\Program Files\\OrbitHelper\\orbit-helper.exe" ${args}`;
+  return `sudo ${platform === "macos" ? "/Library/PrivilegedHelperTools" : "/usr/local/libexec"}/orbit-helper ${args}`;
 }
 
 /** What the user has to switch on for the screen view; Orbit cannot do it for them. */

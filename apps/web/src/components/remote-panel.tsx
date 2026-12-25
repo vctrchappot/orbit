@@ -12,7 +12,7 @@ import type { RemoteKind } from "./remote-connect";
 import { NativeApps, SshConnect } from "./ssh-connect";
 
 export function RemotePanel({ device, connect }: { device: Device; connect: (kind: RemoteKind) => void }) {
-  const { user } = useApp();
+  const { user, may } = useApp();
   const [launches, setLaunches] = useState(0);
   const isAdmin = user?.role === "admin";
   const online = device.status === "online";
@@ -28,9 +28,10 @@ export function RemotePanel({ device, connect }: { device: Device; connect: (kin
         <Section title="In the browser">
           <Row
             title="Terminal"
-            description={!caps.terminal ? "Not allowed on this device yet." : online ? "A shell as the user the agent runs as." : offline}
+            description={!may("terminal", device.id) ? "Refused by an access rule." : !caps.terminal ? "Not allowed on this device yet." : online ? "A shell as the user the agent runs as." : offline}
             action={
-              caps.terminal && (
+              caps.terminal &&
+              may("terminal", device.id) && (
                 <Button variant="secondary" disabled={!online} onClick={() => connect("terminal")}>
                   <SquareTerminal className="h-3.5 w-3.5" /> Open terminal
                 </Button>
@@ -40,7 +41,9 @@ export function RemotePanel({ device, connect }: { device: Device; connect: (kin
           <Row
             title="Screen"
             description={
-              !caps.tunnels ? (
+              !may("remote_desktop", device.id) ? (
+                "Refused by an access rule."
+              ) : !caps.tunnels ? (
                 "Not allowed on this device yet."
               ) : !online ? (
                 offline
@@ -51,7 +54,8 @@ export function RemotePanel({ device, connect }: { device: Device; connect: (kin
               )
             }
             action={
-              caps.tunnels && (
+              caps.tunnels &&
+              may("remote_desktop", device.id) && (
                 <Button variant="secondary" disabled={!online || caps.screen_ready === false} onClick={() => connect("vnc")}>
                   <Monitor className="h-3.5 w-3.5" /> View screen
                 </Button>
@@ -67,7 +71,7 @@ export function RemotePanel({ device, connect }: { device: Device; connect: (kin
         </Section>
       )}
       <NativeApps device={device} onLaunched={() => setLaunches((n) => n + 1)} />
-      {isAdmin && caps.tunnels && <Tunnels device={device} />}
+      {isAdmin && caps.tunnels && may("ports", device.id) && <Tunnels device={device} />}
       <SshConnect device={device} refreshKey={launches} />
     </div>
   );

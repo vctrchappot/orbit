@@ -10,7 +10,7 @@ import { AuthScreen } from "@/components/auth-screen";
 import { CommandPalette } from "@/components/command-palette";
 import { Logo } from "@/components/logo";
 import { MENU_ITEM, Menu } from "@/components/menu";
-import { NAV_SECTIONS, SETTINGS_ITEM, currentSection, isActive } from "@/components/nav";
+import { ACTIVITY_ITEM, NAV_SECTIONS, PHONE_SECTIONS, SETTINGS_ITEM, currentSection, isActive } from "@/components/nav";
 
 function AccountMenu({ pathname }: { pathname: string }) {
   const { user, theme, toggleTheme, logout } = useApp();
@@ -34,6 +34,10 @@ function AccountMenu({ pathname }: { pathname: string }) {
         <p className="truncate text-sm font-medium text-foreground">{user.name}</p>
         <p className="truncate text-xs text-muted-foreground">{user.email}</p>
       </div>
+      <Link href={ACTIVITY_ITEM.href} className={cn(MENU_ITEM, "lg:hidden")}>
+        <ACTIVITY_ITEM.icon />
+        {ACTIVITY_ITEM.label}
+      </Link>
       <Link href={SETTINGS_ITEM.href} className={MENU_ITEM}>
         <Settings />
         Settings
@@ -206,7 +210,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* Tab bar for phones and the installed app */}
       <nav aria-label="Main" className="pb-safe fixed inset-x-0 bottom-0 z-40 border-t border-border bg-background lg:hidden">
         <div className="mx-auto grid h-14 max-w-md grid-cols-5">
-          {NAV_SECTIONS.map((s) => {
+          {PHONE_SECTIONS.map((s) => {
             const active = s === section;
             const Icon = s.icon;
             return (

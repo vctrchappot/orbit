@@ -63,7 +63,7 @@ function score(item: PaletteItem, words: string[]): number {
 
 export function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
   const router = useRouter();
-  const { devices, theme, toggleTheme, user, wakeDevice, capabilities, recentActions, toast, refreshData } = useApp();
+  const { devices, theme, toggleTheme, user, wakeDevice, capabilities, recentActions, toast, refreshData, may } = useApp();
   const [workflows, setWorkflows] = useState<Workflow[]>([]);
   const [question, setQuestion] = useState<Question | null>(null);
   const [busy, setBusy] = useState(false);
@@ -144,7 +144,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
     }));
     const wakeItems: PaletteItem[] = canOperate
       ? devices
-          .filter((d) => wakeBlocker(d) === null)
+          .filter((d) => wakeBlocker(d) === null && may("power", d.id))
           .map((d) => ({
             id: `wake-${d.id}`,
             label: `Wake ${d.name}`,
@@ -161,7 +161,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
     const online = devices.filter((d) => d.status === "online" && !d.is_demo);
     const deviceActions: PaletteItem[] = [
       ...online
-        .filter((d) => user?.role === "admin" && d.capabilities.terminal)
+        .filter((d) => user?.role === "admin" && d.capabilities.terminal && may("terminal", d.id))
         .map((d) => ({
           id: `term-${d.id}`,
           label: `Open terminal on ${d.name}`,
@@ -171,7 +171,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
           run: go(deviceHref(d.id, "terminal")),
         })),
       ...online
-        .filter((d) => canOperate && (d.capabilities.file_roots?.length ?? 0) > 0)
+        .filter((d) => canOperate && may("files", d.id) && (d.capabilities.file_roots?.length ?? 0) > 0)
         .map((d) => ({
           id: `files-${d.id}`,
           label: `Browse files on ${d.name}`,
@@ -200,7 +200,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
     const systemItems: PaletteItem[] = online.flatMap((d) =>
       (capabilities?.actions ?? [])
         .filter((def) => !def.service_action && def.id !== "update_agent" && mayUse(def.min_role))
-        .filter((def) => def.id === "ping_agent" || d.capabilities.actions?.includes(def.id))
+        .filter((def) => def.id === "ping_agent" || (d.capabilities.actions?.includes(def.id) && (def.id === "refresh_metrics" || may("power", d.id))))
         .map((def) => {
           const Icon = ACTION_ICONS[def.id] ?? Zap;
           const label = `${DEVICE_VERB[def.id]?.(d.name) ?? `${def.label}: ${d.name}`}`;
@@ -223,7 +223,9 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
 
     const programItems: PaletteItem[] = !canOperate
       ? []
-      : online.flatMap((d) =>
+      : online
+          .filter((d) => may("services", d.id))
+          .flatMap((d) =>
           d.services.flatMap((s) => {
             const controls = s.controls ?? [];
             const programs =
@@ -313,7 +315,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       };
     });
     return [...deviceItems, ...actionItems, ...pageItems];
-  }, [devices, workflows, capabilities, theme, toggleTheme, router, onClose, canOperate, user?.role, wakeDevice, toast, refreshData]);
+  }, [devices, workflows, capabilities, theme, toggleTheme, router, onClose, canOperate, user?.role, wakeDevice, toast, refreshData, may]);
 
   const filtered = useMemo(() => {
     const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);

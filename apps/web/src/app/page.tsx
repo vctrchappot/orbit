@@ -22,10 +22,10 @@ function headline(real: Device[]): string {
 }
 
 function DeviceRow({ device: d, data, now }: { device: Device; data: Timeline | null; now: number }) {
-  const { user, recentWakes } = useApp();
+  const { user, recentWakes, may } = useApp();
   const online = d.status === "online";
   const waking = !online && pendingWake(d.id, recentWakes) !== null;
-  const terminal = online && d.capabilities.terminal && user?.role === "admin";
+  const terminal = online && d.capabilities.terminal && user?.role === "admin" && may("terminal", d.id);
   return (
     <li
       className={cn(

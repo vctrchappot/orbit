@@ -11,7 +11,7 @@ const failure = (err: unknown) => (err instanceof ApiError ? err.message : "The 
 
 /** Running programs and the agent's own log, fetched only when asked for. */
 export function DeviceInsights({ device }: { device: Device }) {
-  const { user, toast } = useApp();
+  const { user, toast, may } = useApp();
   const [processes, setProcesses] = useState<ProcessInfo[] | null>(null);
   const [lines, setLines] = useState<string[] | null>(null);
   const [filter, setFilter] = useState("");
@@ -20,7 +20,7 @@ export function DeviceInsights({ device }: { device: Device }) {
 
   const online = device.status === "online" && !device.is_demo;
   const canOperate = user?.role === "admin" || user?.role === "operator";
-  const canStop = canOperate && device.capabilities.actions.includes("service_stop");
+  const canStop = canOperate && may("services", device.id) && device.capabilities.actions.includes("service_stop");
   if (!canOperate) return null;
 
   const load = async (kind: "processes" | "logs") => {

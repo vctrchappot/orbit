@@ -37,14 +37,15 @@ interface ConfirmRequest {
  * agent reports a verified result (via the live action.updated stream).
  */
 export function useServiceActions(device: Device) {
-  const { user, recentActions, toast } = useApp();
+  const { user, recentActions, toast, may } = useApp();
   const [pending, setPending] = useState<Record<string, { key: string; label: string }>>({});
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
   const [busy, setBusy] = useState(false);
   const pendingRef = useRef(pending);
   pendingRef.current = pending;
 
-  const canOperate = user?.role === "admin" || user?.role === "operator";
+  const permitted = may("services", device.id);
+  const canOperate = (user?.role === "admin" || user?.role === "operator") && permitted;
   const online = device.status === "online" && !device.is_demo;
 
   useEffect(() => {
@@ -127,7 +128,7 @@ export function useServiceActions(device: Device) {
     />
   );
 
-  return { request, isPending, canOperate, online, modal, watched, setWatch };
+  return { request, isPending, canOperate, permitted, online, modal, watched, setWatch };
 }
 
 type Actions = ReturnType<typeof useServiceActions>;
@@ -135,6 +136,7 @@ type Actions = ReturnType<typeof useServiceActions>;
 function blockedReason(actions: Actions, device: Device): string | undefined {
   if (device.is_demo) return "Demo record";
   if (!actions.online) return "Device is offline";
+  if (!actions.permitted) return "Refused by an access rule";
   if (!actions.canOperate) return "Requires operator role";
   return undefined;
 }

@@ -42,6 +42,7 @@ import { useRemoteConnect } from "@/components/remote-connect";
 import { RemotePanel } from "@/components/remote-panel";
 import { DeviceServices } from "@/components/service-ui";
 import { DeviceLoad } from "@/components/telemetry-ui";
+import { DeviceSecurityPanel } from "@/components/security/device-security";
 import { WakeReadiness } from "@/components/wake-readiness";
 import { actorLabel, auditLabel } from "@/lib/audit";
 import { ACTION_ICONS, actionStatusLabel, actionTone, describeAction, wakeStatusLabel, wakeTone } from "@/lib/jobs";
@@ -50,7 +51,7 @@ import { doingNow, plannedDetail, clock } from "@/lib/now";
 
 type HistoryTab = "wake" | "actions" | "audit";
 
-const SECTIONS: DeviceSection[] = ["overview", "services", "files", "remote", "activity", "settings"];
+const SECTIONS: DeviceSection[] = ["overview", "services", "files", "remote", "security", "activity", "settings"];
 
 function DetailSkeleton() {
   return (
@@ -115,7 +116,7 @@ function Address({ value, label }: { value: string; label: string }) {
 export default function DeviceDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
-  const { user, capabilities, lastEvent, refreshData, toast, recentWakes, devices } = useApp();
+  const { user, capabilities, lastEvent, refreshData, toast, recentWakes, devices, may } = useApp();
 
   const [detail, setDetail] = useState<DeviceDetailResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -220,9 +221,11 @@ export default function DeviceDetailPage() {
   const sectionOptions: { value: DeviceSection; label: string; count?: number }[] = [
     { value: "overview", label: "Overview" },
     ...(d.agent_enrolled ? [{ value: "services" as const, label: "Services", count: d.services.filter((x) => x.status !== "not_installed").length || undefined }] : []),
-    ...(d.agent_enrolled ? [{ value: "files" as const, label: "Files" }, { value: "remote" as const, label: "Remote" }] : []),
+    ...(d.agent_enrolled && may("files", d.id) ? [{ value: "files" as const, label: "Files" }] : []),
+    ...(d.agent_enrolled ? [{ value: "remote" as const, label: "Remote" }] : []),
+    ...(d.agent_enrolled && canOperate && may("security", d.id) ? [{ value: "security" as const, label: "Security" }] : []),
     { value: "activity", label: "Activity" },
-    ...(canOperate ? [{ value: "settings" as const, label: "Settings" }] : []),
+    ...(canOperate && may("manage", d.id) ? [{ value: "settings" as const, label: "Settings" }] : []),
   ];
   const activeSection = sectionOptions.some((o) => o.value === section) ? section : "overview";
 
@@ -276,6 +279,7 @@ export default function DeviceDetailPage() {
     if (!online) return "Agent offline";
     const roleOk = def.min_role === "viewer" || (def.min_role === "operator" && canOperate) || (def.min_role === "admin" && isAdmin);
     if (!roleOk) return `Requires ${def.min_role}`;
+    if (def.id !== "ping_agent" && def.id !== "refresh_metrics" && !may(def.id === "update_agent" ? "manage" : "power", d.id)) return "Refused by an access rule";
     if (def.id === "update_agent") {
       if (updating) return "Update in progress";
       if (!d.capabilities.actions?.includes(def.id)) return "Self-update not enabled on agent";
@@ -287,7 +291,7 @@ export default function DeviceDetailPage() {
     return null;
   };
 
-  const terminal = isAdmin && online && d.capabilities.terminal;
+  const terminal = isAdmin && online && d.capabilities.terminal && may("terminal", d.id);
   const menuActions = genericActions.filter((def) => def.id !== "update_agent");
   const planned = (timeline.data?.planned ?? []).filter((p) => p.devices.some((x) => x.id === d.id));
   const facts = [d.os_version || osLabel(d.os), d.cpu_model, d.gpu_model !== d.cpu_model ? d.gpu_model : "", d.memory_bytes ? `${formatBytes(d.memory_bytes)} memory` : ""];
@@ -472,6 +476,8 @@ export default function DeviceDetailPage() {
         {activeSection === "files" && <FileBrowser device={d} />}
 
         {activeSection === "remote" && <RemotePanel device={d} connect={connect} />}
+
+        {activeSection === "security" && <DeviceSecurityPanel key={d.id} device={d} />}
 
         {activeSection === "activity" && (
           <Section

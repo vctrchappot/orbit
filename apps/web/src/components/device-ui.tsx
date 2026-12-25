@@ -57,10 +57,10 @@ export function WakeButton({
   /** Render nothing (instead of a disabled button) when wake isn't possible. */
   hideWhenBlocked?: boolean;
 }) {
-  const { wakeDevice, wakingIds, recentWakes, user } = useApp();
+  const { wakeDevice, wakingIds, recentWakes, user, may } = useApp();
   const pending = pendingWake(device.id, recentWakes);
   const now = useTicker(Boolean(pending));
-  const canOperate = user?.role === "admin" || user?.role === "operator";
+  const canOperate = (user?.role === "admin" || user?.role === "operator") && may("power", device.id);
   const blocker = wakeBlocker(device);
   const sending = wakingIds.has(device.id);
 

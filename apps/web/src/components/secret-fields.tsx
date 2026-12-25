@@ -51,3 +51,8 @@ export function SecretInput({ style, ...props }: InputProps) {
     />
   );
 }
+
+/** A password that is being set. Password managers offer to make and save one. */
+export function NewPasswordInput(props: InputProps) {
+  return <Input {...props} type="password" autoComplete="new-password" />;
+}

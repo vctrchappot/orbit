@@ -495,7 +495,8 @@ func (s *Server) handleDeviceSecurity(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to load the changes")
 		return
 	}
-	out := map[string]any{"supported": dev.Capabilities.Security, "ssh_keys": dev.Capabilities.SSHKeys, "changes": changes, "key_id": s.keyID(), "report": nil}
+	_, hasHelper := releases.LoadHelper(s.cfg.ReleaseDir)
+	out := map[string]any{"supported": dev.Capabilities.Security, "ssh_keys": dev.Capabilities.SSHKeys, "changes": changes, "key_id": s.keyID(), "helper_available": hasHelper, "report": nil}
 	rep, err := s.store.SecurityReport(r.Context(), dev.ID)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to load the report")
