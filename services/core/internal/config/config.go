@@ -41,6 +41,9 @@ type Config struct {
 	// beside the database. PushContact is the address push services ask for.
 	PushKeyPath string
 	PushContact string
+	// HelperKeyPath holds the key that signs changes for privileged helpers;
+	// empty puts it beside the database.
+	HelperKeyPath string
 	// ReleaseDir holds the signed agent release offered to self-updating agents.
 	ReleaseDir string
 	// TunnelHost is the address temporary port tunnels listen on; empty picks
@@ -100,6 +103,7 @@ func Load() Config {
 		NotifyWebhookURL:  strings.TrimSpace(os.Getenv("COMPUTE_HUB_NOTIFY_WEBHOOK_URL")),
 		PushKeyPath:       strings.TrimSpace(os.Getenv("COMPUTE_HUB_PUSH_KEY")),
 		PushContact:       getEnv("COMPUTE_HUB_PUSH_CONTACT", "mailto:orbit@example.com"),
+		HelperKeyPath:     strings.TrimSpace(os.Getenv("COMPUTE_HUB_HELPER_KEY")),
 		TunnelHost:        strings.TrimSpace(os.Getenv("COMPUTE_HUB_TUNNEL_HOST")),
 		UpdaterUnit:       strings.TrimSpace(os.Getenv("COMPUTE_HUB_UPDATER_UNIT")),
 		CIDir:             getEnv("COMPUTE_HUB_CI_DIR", filepath.Join(filepath.Dir(getEnv("COMPUTE_HUB_DB_PATH", "./data/compute-hub.db")), "ci")),

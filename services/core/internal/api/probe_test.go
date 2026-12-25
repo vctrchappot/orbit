@@ -26,13 +26,17 @@ func TestNetworkReachabilityProbeAPI(t *testing.T) {
 		"os":     "darwin",
 		"lan_ip": "127.0.0.1",
 	})
-	var devData struct{ Device model.Device `json:"device"` }
+	var devData struct {
+		Device model.Device `json:"device"`
+	}
 	_ = json.NewDecoder(devResp.Body).Decode(&devData)
 	devResp.Body.Close()
 
 	// Probe single device
 	pResp := postJSON(t, client, ts.URL+"/api/v1/devices/"+devData.Device.ID+"/probe", map[string]any{})
-	var pData struct{ Probe probe.DeviceProbe `json:"probe"` }
+	var pData struct {
+		Probe probe.DeviceProbe `json:"probe"`
+	}
 	_ = json.NewDecoder(pResp.Body).Decode(&pData)
 	pResp.Body.Close()
 	if pResp.StatusCode != http.StatusOK || pData.Probe.DeviceID != devData.Device.ID || len(pData.Probe.Targets) != 1 {
@@ -41,7 +45,9 @@ func TestNetworkReachabilityProbeAPI(t *testing.T) {
 
 	// Probe all network devices
 	allResp := postJSON(t, client, ts.URL+"/api/v1/network/probe-all", map[string]any{})
-	var allData struct{ Probes []probe.DeviceProbe `json:"probes"` }
+	var allData struct {
+		Probes []probe.DeviceProbe `json:"probes"`
+	}
 	_ = json.NewDecoder(allResp.Body).Decode(&allData)
 	allResp.Body.Close()
 	if allResp.StatusCode != http.StatusOK || len(allData.Probes) != 1 {

@@ -1,0 +1,52 @@
+{
+  "about": "One signed helper command. The test key is the byte 7 repeated 32 times.",
+  "envelope": {
+    "payload": "eyJ2IjoxLCJkZXZpY2VfaWQiOiJkZXZfMSIsIm5vbmNlIjoiYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWEiLCJpc3N1ZWRfYXQiOiIyMDI2LTA1LTAxVDEwOjAwOjAwWiIsImFjdGlvbiI6ImFwcGx5IiwiY2hhbmdlX2lkIjoiY2hnXzEiLCJiYWNrdXBfaWQiOiJiMSIsImNoYW5nZSI6eyJzc2giOnsicGFzc3dvcmRfYXV0aCI6ZmFsc2UsInJvb3RfbG9naW4iOiJubyIsInB1YmtleV9hdXRoIjp0cnVlLCJwb3J0cyI6WzIyLDIyMjJdLCJhbGxvd191c2VycyI6WyJhbm4iXSwibWF4X2F1dGhfdHJpZXMiOjMsIngxMV9mb3J3YXJkaW5nIjpmYWxzZX0sImZpcmV3YWxsIjp7ImVuYWJsZWQiOnRydWUsImRlZmF1bHRfaW5ib3VuZCI6ImRlbnkiLCJzdGVhbHRoIjp0cnVlLCJydWxlcyI6W3siaWQiOiJzc2giLCJhY3Rpb24iOiJhbGxvdyIsInByb3RvY29sIjoidGNwIiwicG9ydCI6MjIsInBvcnRfZW5kIjoyMywic291cmNlIjoiMTAwLjY0LjAuMC8xMCIsImludGVyZmFjZSI6InRhaWxzY2FsZTAiLCJsYWJlbCI6IlNTSCJ9XX19LCJrZWVwX3dpdGhpbl9zZWNvbmRzIjozMDAsImFjdG9yIjoiYW5uQGV4YW1wbGUuY29tIn0=",
+    "signature": "BEm9vQt/2FYAh2GMs7SXoe7gEXtmrVd1WYfZeAp99doIeSnfWMfRt5nTJ8T1/OuL53Z4LjBOIyg1WVeVK2AiCA=="
+  },
+  "payload": {
+    "v": 1,
+    "device_id": "dev_1",
+    "nonce": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "issued_at": "2026-05-01T10:00:00Z",
+    "action": "apply",
+    "change_id": "chg_1",
+    "backup_id": "b1",
+    "change": {
+      "ssh": {
+        "password_auth": false,
+        "root_login": "no",
+        "pubkey_auth": true,
+        "ports": [
+          22,
+          2222
+        ],
+        "allow_users": [
+          "ann"
+        ],
+        "max_auth_tries": 3,
+        "x11_forwarding": false
+      },
+      "firewall": {
+        "enabled": true,
+        "default_inbound": "deny",
+        "stealth": true,
+        "rules": [
+          {
+            "id": "ssh",
+            "action": "allow",
+            "protocol": "tcp",
+            "port": 22,
+            "port_end": 23,
+            "source": "100.64.0.0/10",
+            "interface": "tailscale0",
+            "label": "SSH"
+          }
+        ]
+      }
+    },
+    "keep_within_seconds": 300,
+    "actor": "ann@example.com"
+  },
+  "public_key": "6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw="
+}

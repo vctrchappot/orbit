@@ -44,6 +44,9 @@ type Server struct {
 	ci         *ci.Manager
 	notify     *notify.Service
 	ticketMu   sync.Mutex
+	liveMu     sync.Mutex
+	live       map[*liveUse]bool // guarded by liveMu
+	security   *securityState
 	sshTickets map[string]pendingSSHTicket
 	logger     *slog.Logger
 	mux        *http.ServeMux
@@ -77,6 +80,8 @@ func NewServer(cfg config.Config, st *store.Store, h *hub.Hub, aud *audit.Record
 		startedAt:  time.Now().UTC(),
 
 		startUpdater: startUpdaterUnit,
+		live:         map[*liveUse]bool{},
+		security:     newSecurityState(cfg, logger),
 
 		remoteTickets:    map[string]remoteTicket{},
 		passwordFailures: map[string][]time.Time{},
@@ -94,6 +99,7 @@ func NewServer(cfg config.Config, st *store.Store, h *hub.Hub, aud *audit.Record
 		}
 		return n
 	}
+	s.workflows.Allowed = s.stepAllowed
 	s.notify = s.newNotify()
 	s.workflows.Notify = s.notify.Send
 	s.ci = s.newCI()
@@ -107,6 +113,7 @@ func (s *Server) StartBackground(ctx context.Context) {
 	go s.ci.Run(ctx)
 	go s.runDeployments(ctx)
 	go s.runAlerts(ctx)
+	go s.runSecurity(ctx)
 }
 
 func (s *Server) Handler() http.Handler {
@@ -120,6 +127,8 @@ func (s *Server) routes() {
 	s.registerFleetRoutes()
 	s.registerTimelineRoutes()
 	s.registerNotificationRoutes()
+	s.registerAccessRoutes()
+	s.registerSecurityRoutes()
 
 	// Health
 	s.mux.HandleFunc("GET /healthz", s.handleHealthz)
@@ -289,6 +298,9 @@ func (s *Server) requireAuth(minRole model.Role, next http.Handler) http.Handler
 		}
 		ctx := context.WithValue(r.Context(), userCtxKey, u)
 		ctx = context.WithValue(ctx, actorTypeCtxKey, actorType)
+		if !s.allowed(w, r.WithContext(ctx), u, r.PathValue("id"), routePermissions[r.Pattern]) {
+			return
+		}
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
@@ -491,7 +503,12 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	user, hash, err := s.store.GetUserByEmail(r.Context(), req.Email)
-	if err != nil || !auth.VerifyPassword(req.Password, hash) {
+	if s.loginBlocked(r) {
+		writeError(w, http.StatusTooManyRequests, "too_many_attempts", "Too many failed attempts. Wait a few minutes.")
+		return
+	}
+	if err != nil || !auth.VerifyPassword(req.Password, hash) || user.Disabled {
+		s.noteFailedLogin(r, req.Email)
 		s.audit.Record(r.Context(), audit.Entry{
 			ActorEmail:   strings.ToLower(strings.TrimSpace(req.Email)),
 			ActorType:    "user",
@@ -926,6 +943,9 @@ func (s *Server) handleDeviceAction(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "forbidden", "Action requires "+string(def.MinRole)+" role")
 		return
 	}
+	if !s.allowed(w, r, u, id, actionPermission(def.ID)) {
+		return
+	}
 	// Installing software stays a human decision.
 	if def.ID == "update_agent" && actorTypeFromCtx(r) != "user" {
 		writeError(w, http.StatusForbidden, "session_required", "Agent updates require a signed-in admin, not an API token")
@@ -1143,6 +1163,9 @@ func (s *Server) handleCreateEnrollmentToken(w http.ResponseWriter, r *http.Requ
 	if req.DeviceID != nil && strings.TrimSpace(*req.DeviceID) != "" {
 		if _, err := s.store.GetDevice(r.Context(), *req.DeviceID); err != nil {
 			writeError(w, http.StatusNotFound, "device_not_found", "Target device not found")
+			return
+		}
+		if !s.allowed(w, r, u, *req.DeviceID, model.PermManage) {
 			return
 		}
 	} else {
@@ -1366,6 +1389,7 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 		},
 	})
 	s.workflows.DeviceConnected(context.WithoutCancel(r.Context()), dev.ID)
+	s.security.wake(dev.ID)
 
 	prepareSleep := false
 	defer func() {
@@ -1517,7 +1541,7 @@ func (s *Server) handleEventsWS(w http.ResponseWriter, r *http.Request) {
 	ch, unsub := s.hub.Subscribe()
 	defer unsub()
 
-	ctx, cancel := context.WithCancel(r.Context())
+	ctx, cancel := s.track(r.Context(), userFromCtx(r), "", "", model.RoleViewer)
 	defer cancel()
 
 	// Drain reader to detect client disconnect promptly.

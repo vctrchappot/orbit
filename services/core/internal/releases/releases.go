@@ -49,6 +49,18 @@ func Load(dir string) (Release, bool) {
 	return r, true
 }
 
+// helperRE names the files of the optional privileged helper, which has a
+// manifest of its own in the subdirectory "helper".
+var helperRE = regexp.MustCompile(`^orbit-helper(\.exe)?$`)
+
+// LoadHelper returns the release of the helper, or false when there is none.
+func LoadHelper(dir string) (Release, bool) { return Load(filepath.Join(dir, "helper")) }
+
+// HelperFile is File for the helper. dir is the release directory of Orbit.
+func (r Release) HelperFile(dir, platform, name string) (string, bool) {
+	return r.file(filepath.Join(dir, "helper"), platform, name, helperRE)
+}
+
 // Platforms lists the "os-arch" pairs the release covers.
 func (r Release) Platforms() []string {
 	out := []string{}
@@ -66,7 +78,11 @@ func (r Release) Platforms() []string {
 // File resolves a listed artifact to a path inside dir. Anything not named by
 // the manifest, or not matching the fixed naming scheme, is refused.
 func (r Release) File(dir, platform, name string) (string, bool) {
-	if !platformRE.MatchString(platform) || !nameRE.MatchString(name) {
+	return r.file(dir, platform, name, nameRE)
+}
+
+func (r Release) file(dir, platform, name string, allowed *regexp.Regexp) (string, bool) {
+	if !platformRE.MatchString(platform) || !allowed.MatchString(name) {
 		return "", false
 	}
 	for _, a := range r.Artifacts {

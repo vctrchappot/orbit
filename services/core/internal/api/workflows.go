@@ -79,6 +79,9 @@ func (s *Server) handleCreateWorkflow(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "forbidden", "Creating a workflow with "+string(minRole)+"-only steps requires the "+string(minRole)+" role")
 		return
 	}
+	if !s.allowedSteps(w, r, req.Steps) {
+		return
+	}
 	schedKind := req.ScheduleKind
 	if schedKind == "" {
 		schedKind = "manual"
@@ -211,6 +214,9 @@ func (s *Server) handleUpdateWorkflow(w http.ResponseWriter, r *http.Request) {
 	reqConfirm, minRole := workflows.AssessRisk(nextSteps)
 	if !u.Role.Allows(minRole) {
 		writeError(w, http.StatusForbidden, "forbidden", "Editing this workflow requires the "+string(minRole)+" role")
+		return
+	}
+	if !s.allowedSteps(w, r, nextSteps) {
 		return
 	}
 	nextKind := cur.ScheduleKind
@@ -347,6 +353,9 @@ func (s *Server) handleRunWorkflow(w http.ResponseWriter, r *http.Request) {
 			Details:      map[string]any{"required_role": string(wf.MinRole)},
 		})
 		writeError(w, http.StatusForbidden, "forbidden", "Running this workflow requires the "+string(wf.MinRole)+" role")
+		return
+	}
+	if !s.allowedSteps(w, r, wf.Steps) {
 		return
 	}
 	if wf.RequiresConfirm && !req.Confirm {

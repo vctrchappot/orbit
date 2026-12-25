@@ -100,12 +100,12 @@ func (s *Store) CreateUser(ctx context.Context, email, name, passwordHash string
 
 func (s *Store) GetUserByEmail(ctx context.Context, email string) (model.User, string, error) {
 	var u model.User
-	var role, createdAt, updatedAt, hash string
+	var role, createdAt, updatedAt, hash, disabled string
 	var lastLogin sql.NullString
 	err := s.db.QueryRowContext(ctx, `
-		SELECT id, email, name, password_hash, role, created_at, updated_at, last_login_at
+		SELECT id, email, name, password_hash, role, created_at, updated_at, last_login_at, disabled_at
 		FROM users WHERE LOWER(email) = LOWER(?)
-	`, strings.TrimSpace(email)).Scan(&u.ID, &u.Email, &u.Name, &hash, &role, &createdAt, &updatedAt, &lastLogin)
+	`, strings.TrimSpace(email)).Scan(&u.ID, &u.Email, &u.Name, &hash, &role, &createdAt, &updatedAt, &lastLogin, &disabled)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.User{}, "", ErrNotFound
 	}
@@ -115,13 +115,13 @@ func (s *Store) GetUserByEmail(ctx context.Context, email string) (model.User, s
 	u.Role = model.Role(role)
 	u.CreatedAt = parseTime(createdAt)
 	u.UpdatedAt = parseTime(updatedAt)
-	u.LastLoginAt = parseNullTime(lastLogin)
+	u.LastLoginAt, u.Disabled = parseNullTime(lastLogin), disabled != ""
 	return u, hash, nil
 }
 
 func (s *Store) ListUsers(ctx context.Context) ([]model.User, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, email, name, role, created_at, updated_at, last_login_at
+		SELECT id, email, name, role, created_at, updated_at, last_login_at, disabled_at
 		FROM users ORDER BY created_at ASC
 	`)
 	if err != nil {
@@ -131,15 +131,15 @@ func (s *Store) ListUsers(ctx context.Context) ([]model.User, error) {
 	users := []model.User{}
 	for rows.Next() {
 		var u model.User
-		var role, createdAt, updatedAt string
+		var role, createdAt, updatedAt, disabled string
 		var lastLogin sql.NullString
-		if err := rows.Scan(&u.ID, &u.Email, &u.Name, &role, &createdAt, &updatedAt, &lastLogin); err != nil {
+		if err := rows.Scan(&u.ID, &u.Email, &u.Name, &role, &createdAt, &updatedAt, &lastLogin, &disabled); err != nil {
 			return nil, err
 		}
 		u.Role = model.Role(role)
 		u.CreatedAt = parseTime(createdAt)
 		u.UpdatedAt = parseTime(updatedAt)
-		u.LastLoginAt = parseNullTime(lastLogin)
+		u.LastLoginAt, u.Disabled = parseNullTime(lastLogin), disabled != ""
 		users = append(users, u)
 	}
 	return users, rows.Err()
@@ -169,7 +169,7 @@ func (s *Store) GetSessionUser(ctx context.Context, tokenHash string) (model.Use
 		SELECT u.id, u.email, u.name, u.role, u.created_at, u.updated_at, u.last_login_at, s.expires_at
 		FROM sessions s
 		JOIN users u ON u.id = s.user_id
-		WHERE s.token_hash = ?
+		WHERE s.token_hash = ? AND u.disabled_at = ''
 	`, tokenHash).Scan(&u.ID, &u.Email, &u.Name, &role, &createdAt, &updatedAt, &lastLogin, &expiresAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.User{}, ErrNotFound

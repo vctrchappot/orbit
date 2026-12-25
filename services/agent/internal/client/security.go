@@ -48,6 +48,12 @@ func (s *security) answer(ctx context.Context, kind string, params json.RawMessa
 			return fail(err)
 		}
 		return map[string]any{"ok": true}
+	case "helper_status":
+		res, err := s.call(ctx, helper.Request{Op: "status"})
+		if err != nil {
+			return fail(err)
+		}
+		return map[string]any{"response": res}
 	case "helper":
 		var req struct {
 			Envelope *helper.Envelope `json:"envelope"`

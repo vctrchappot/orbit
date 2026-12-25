@@ -9,11 +9,20 @@ import (
 
 // RequestInfo asks an agent one of its fixed read-only questions.
 func (h *Hub) RequestInfo(ctx context.Context, deviceID, reqID, kind string, timeout time.Duration) (json.RawMessage, error) {
+	return h.Request(ctx, deviceID, reqID, kind, nil, timeout)
+}
+
+// Request is RequestInfo with parameters, such as a signed command for the helper.
+func (h *Hub) Request(ctx context.Context, deviceID, reqID, kind string, params any, timeout time.Duration) (json.RawMessage, error) {
+	payload := map[string]any{"kind": kind}
+	if params != nil {
+		payload["params"] = params
+	}
 	ch := make(chan json.RawMessage, 1)
 	h.infoReqs.Store(reqID, pendingInfo{deviceID: deviceID, ch: ch})
 	defer h.infoReqs.Delete(reqID)
 	if err := h.SendToAgent(ctx, deviceID, map[string]any{
-		"type": "info_request", "id": reqID, "timestamp": time.Now().UTC(), "payload": map[string]string{"kind": kind},
+		"type": "info_request", "id": reqID, "timestamp": time.Now().UTC(), "payload": payload,
 	}); err != nil {
 		return nil, err
 	}

@@ -33,7 +33,9 @@ func TestSessionsAndScopedFilesAPI(t *testing.T) {
 
 	// Enroll a MacBook with one allowlisted file root and write enabled
 	tokResp := postJSON(t, client, ts.URL+"/api/v1/enrollment-tokens", map[string]any{"label": "Mac", "expires_in_minutes": 15})
-	var tokData struct{ Token string `json:"token"` }
+	var tokData struct {
+		Token string `json:"token"`
+	}
 	_ = json.NewDecoder(tokResp.Body).Decode(&tokData)
 	tokResp.Body.Close()
 

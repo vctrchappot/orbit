@@ -9,11 +9,12 @@ const (
 	NotifyService  = "service"  // a program that should run stays stopped
 	NotifyWorkflow = "workflow" // an automatic run failed
 	NotifyCI       = "ci"       // a CI job failed
+	NotifySecurity = "security" // a new key or administrator, a changed protection
 	NotifyServer   = "server"   // the server was off, a backup or update failed
 )
 
 // NotifyKinds lists every kind a user can mute.
-var NotifyKinds = []string{NotifyMessage, NotifyDevice, NotifyService, NotifyWorkflow, NotifyCI, NotifyServer}
+var NotifyKinds = []string{NotifyMessage, NotifyDevice, NotifyService, NotifyWorkflow, NotifyCI, NotifySecurity, NotifyServer}
 
 // Notification is one message Orbit sent.
 type Notification struct {

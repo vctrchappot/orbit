@@ -193,6 +193,8 @@ type Runner struct {
 
 	// RemoteUse counts open terminals, screen views and tunnel connections.
 	RemoteUse func(deviceID string) int
+	// Allowed says whether access rules let the person behind a run take a step.
+	Allowed func(ctx context.Context, jobID string, step model.WorkflowStep, userID *string) error
 	// Notify sends a message to everyone who wants it.
 	Notify func(context.Context, notify.Message) error
 	// Timings, shortened by tests.
@@ -483,6 +485,11 @@ func (r *Runner) finishCancelled(job *model.Job, fromIdx int) {
 }
 
 func (r *Runner) runStep(ctx context.Context, jobID string, stepIdx int, step model.WorkflowStep, userID *string, userEmail string) (string, error) {
+	if r.Allowed != nil {
+		if err := r.Allowed(ctx, jobID, step, userID); err != nil {
+			return "", err
+		}
+	}
 	switch step.Type {
 	case "delay":
 		timer := time.NewTimer(time.Duration(step.DelaySeconds) * time.Second)

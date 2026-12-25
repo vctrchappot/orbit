@@ -38,6 +38,7 @@ type User struct {
 	CreatedAt   time.Time  `json:"created_at"`
 	UpdatedAt   time.Time  `json:"updated_at"`
 	LastLoginAt *time.Time `json:"last_login_at,omitempty"`
+	Disabled    bool       `json:"disabled,omitempty"`
 }
 
 type DeviceStatus string
@@ -83,6 +84,10 @@ type DeviceCapabilities struct {
 	FileStream bool `json:"file_stream,omitempty"`
 	// WakeRelay means the agent can send magic packets for its neighbours.
 	WakeRelay bool `json:"wake_relay,omitempty"`
+	// Security means the agent reports its security state; SSHKeys that Orbit may
+	// keep a block of keys in the agent user's authorized_keys.
+	Security bool `json:"security,omitempty"`
+	SSHKeys  bool `json:"ssh_keys,omitempty"`
 	// CI is set when the agent was started with --allow-ci.
 	CI *CICapability `json:"ci,omitempty"`
 }

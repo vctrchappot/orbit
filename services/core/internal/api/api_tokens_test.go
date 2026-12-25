@@ -27,7 +27,9 @@ func TestScopedAPITokensAndAuditTrail(t *testing.T) {
 		"os":          "darwin",
 		"mac_address": "AA:BB:CC:DD:EE:22",
 	})
-	var devData struct{ Device model.Device `json:"device"` }
+	var devData struct {
+		Device model.Device `json:"device"`
+	}
 	_ = json.NewDecoder(devResp.Body).Decode(&devData)
 	devResp.Body.Close()
 
@@ -97,7 +99,9 @@ func TestScopedAPITokensAndAuditTrail(t *testing.T) {
 
 	// Check audit log recorded actor_type="mcp"
 	audResp, _ := client.Get(ts.URL + "/api/v1/audit-logs?action=device.wake")
-	var audData struct{ AuditLogs []model.AuditLog `json:"audit_logs"` }
+	var audData struct {
+		AuditLogs []model.AuditLog `json:"audit_logs"`
+	}
 	_ = json.NewDecoder(audResp.Body).Decode(&audData)
 	audResp.Body.Close()
 	if len(audData.AuditLogs) == 0 || audData.AuditLogs[0].ActorType != "mcp" {

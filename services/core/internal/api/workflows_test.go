@@ -29,7 +29,9 @@ func TestWorkflowsAndJobsAPI(t *testing.T) {
 
 	// Enroll a MacBook agent
 	tokResp := postJSON(t, client, ts.URL+"/api/v1/enrollment-tokens", map[string]any{"label": "Mac", "expires_in_minutes": 15})
-	var tokData struct{ Token string `json:"token"` }
+	var tokData struct {
+		Token string `json:"token"`
+	}
 	_ = json.NewDecoder(tokResp.Body).Decode(&tokData)
 	tokResp.Body.Close()
 
@@ -103,7 +105,9 @@ func TestWorkflowsAndJobsAPI(t *testing.T) {
 			{"type": "device_action", "device_id": enrollData.DeviceID, "action_type": "sleep"},
 		},
 	})
-	var destData struct{ Workflow model.Workflow `json:"workflow"` }
+	var destData struct {
+		Workflow model.Workflow `json:"workflow"`
+	}
 	_ = json.NewDecoder(destResp.Body).Decode(&destData)
 	destResp.Body.Close()
 	if destResp.StatusCode != http.StatusCreated || !destData.Workflow.RequiresConfirm {
@@ -126,7 +130,9 @@ func TestWorkflowsAndJobsAPI(t *testing.T) {
 			{"type": "notify", "message": "MacBook is healthy"},
 		},
 	})
-	var safeData struct{ Workflow model.Workflow `json:"workflow"` }
+	var safeData struct {
+		Workflow model.Workflow `json:"workflow"`
+	}
 	_ = json.NewDecoder(safeResp.Body).Decode(&safeData)
 	safeResp.Body.Close()
 	if safeResp.StatusCode != http.StatusCreated {
@@ -134,7 +140,9 @@ func TestWorkflowsAndJobsAPI(t *testing.T) {
 	}
 
 	runResp := postJSON(t, client, ts.URL+"/api/v1/workflows/"+safeData.Workflow.ID+"/run", map[string]any{})
-	var runData struct{ Job model.Job `json:"job"` }
+	var runData struct {
+		Job model.Job `json:"job"`
+	}
 	_ = json.NewDecoder(runResp.Body).Decode(&runData)
 	runResp.Body.Close()
 	if runResp.StatusCode != http.StatusAccepted {

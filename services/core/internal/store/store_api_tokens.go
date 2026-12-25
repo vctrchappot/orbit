@@ -96,7 +96,7 @@ func (s *Store) AuthenticateAPIToken(ctx context.Context, tokenHash string) (mod
 		       t.expires_at, t.last_used_at, t.revoked_at, t.created_at
 		FROM api_tokens t
 		JOIN users u ON u.id = t.user_id
-		WHERE t.token_hash = ?
+		WHERE t.token_hash = ? AND u.disabled_at = ''
 	`, tokenHash).Scan(
 		&u.ID, &u.Email, &u.Name, &uRole, &uCreated, &uUpdated, &uLastLogin,
 		&t.ID, &t.Name, &t.TokenPrefix, &t.UserID, &tRole, &scopesJSON,

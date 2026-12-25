@@ -148,6 +148,20 @@ func (s *Server) clearedMessage(ctx context.Context, key string) (notify.Message
 	case "backup":
 		m.Kind, m.Title, m.URL = model.NotifyServer, "Backups work again", "/settings#updates"
 		return m, true
+	case "firewall", "drift":
+		dev, err := s.store.GetDevice(ctx, parts[1])
+		if err != nil {
+			return m, false
+		}
+		m.Kind, m.Title, m.URL = model.NotifySecurity, "The firewall of "+dev.Name+" is on again", "/devices/"+dev.ID+"#security"
+		if parts[0] == "drift" {
+			// Taking the profile away is not the same as matching it.
+			if assigned, err := s.store.SecurityAssignments(ctx); err != nil || assigned[dev.ID] == "" {
+				return m, false
+			}
+			m.Title = dev.Name + " matches its security profile again"
+		}
+		return m, true
 	case "disk", "service":
 		dev, err := s.store.GetDevice(ctx, parts[1])
 		if err != nil {
@@ -179,6 +193,9 @@ func (s *Server) findProblems(ctx context.Context, now, started time.Time, state
 		}
 		s.diskProblem(out, d, states)
 		if err := s.serviceProblems(ctx, out, d); err != nil {
+			return out, err
+		}
+		if err := s.securityProblems(ctx, out, d); err != nil {
 			return out, err
 		}
 	}

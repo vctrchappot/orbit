@@ -117,6 +117,14 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	perm := model.PermRemoteDesktop
+	if kind == "ssh" {
+		perm = model.PermSSH
+	}
+	if !s.allowed(w, r, u, dev.ID, perm) {
+		return
+	}
+
 	host := strings.TrimSpace(req.TargetHost)
 	if host == "" {
 		host = dev.TailnetAddress()
@@ -257,6 +265,10 @@ func (s *Server) handleSessionWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !s.allowed(w, r, u, ticket.DeviceID, model.PermSSH) {
+		return
+	}
+
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
 		InsecureSkipVerify: true, // Origin validated above
 	})
@@ -333,7 +345,7 @@ func (s *Server) handleSessionWS(w http.ResponseWriter, r *http.Request) {
 		"max_duration_s": int(s.cfg.SessionMaxTTL.Seconds()),
 	})
 
-	ctx, cancel := context.WithCancel(r.Context())
+	ctx, cancel := s.track(r.Context(), u, ticket.DeviceID, model.PermSSH, model.RoleOperator)
 	defer cancel()
 
 	// Pump stdout & stderr to WebSocket.

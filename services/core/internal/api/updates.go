@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/vctr/compute-hub/services/core/internal/audit"
-	"github.com/vctr/compute-hub/services/core/internal/auth"
 	"github.com/vctr/compute-hub/services/core/internal/model"
 	"github.com/vctr/compute-hub/services/core/internal/releases"
 	"github.com/vctr/compute-hub/services/core/internal/selfupdate"
@@ -62,17 +61,6 @@ func (s *Server) auditUpdate(r *http.Request, action, outcome, deviceID string, 
 		e.DeviceID, e.ResourceType, e.ResourceID = &deviceID, "device", deviceID
 	}
 	s.audit.Record(context.WithoutCancel(r.Context()), e)
-}
-
-func (s *Server) confirmPassword(w http.ResponseWriter, r *http.Request, password string) bool {
-	u := userFromCtx(r)
-	_, hash, err := s.store.GetUserByEmail(r.Context(), u.Email)
-	if err != nil || !s.passwordAttempt(u.ID, func() bool { return auth.VerifyPassword(password, hash) }) {
-		s.auditUpdate(r, "system.update.denied", "denied", "", map[string]any{"reason": "password"})
-		writeError(w, http.StatusForbidden, "password_required", "Wrong password, or too many attempts. Wait a few minutes.")
-		return false
-	}
-	return true
 }
 
 type agentRow struct {
@@ -376,6 +364,9 @@ func (s *Server) handleQueueAgentUpdates(w http.ResponseWriter, r *http.Request)
 	queued := []string{}
 	for _, row := range rows {
 		if !row.CanUpdate || (len(req.DeviceIDs) > 0 && !slices.Contains(req.DeviceIDs, row.DeviceID)) || row.State == "updating" {
+			continue
+		}
+		if !s.permitted(r.Context(), u, row.DeviceID, model.PermManage) {
 			continue
 		}
 		if err := s.store.EnqueueUpdate(r.Context(), store.QueuedUpdate{DeviceID: row.DeviceID, TargetVersion: rel.Version, UserID: &u.ID, Email: u.Email}); err != nil {

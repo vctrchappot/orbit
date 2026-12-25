@@ -71,7 +71,11 @@ func (s *Server) requireSession(minRole model.Role, next http.Handler) http.Hand
 			writeError(w, http.StatusForbidden, "origin_forbidden", "Request origin is not permitted")
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), userCtxKey, u)))
+		r = r.WithContext(context.WithValue(r.Context(), userCtxKey, u))
+		if !s.allowed(w, r, u, r.PathValue("id"), routePermissions[r.Pattern]) {
+			return
+		}
+		next.ServeHTTP(w, r)
 	})
 }
 
@@ -114,9 +118,13 @@ func (s *Server) handleRemoteTicket(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_body", "kind must be terminal or vnc")
 		return
 	}
-	has, optIn := func(c model.DeviceCapabilities) bool { return c.Terminal }, "--allow-terminal"
+	has, optIn, perm := func(c model.DeviceCapabilities) bool { return c.Terminal }, "--allow-terminal", model.PermTerminal
 	if req.Kind == "vnc" {
+		perm = model.PermRemoteDesktop
 		has, optIn = func(c model.DeviceCapabilities) bool { return c.Tunnels }, "--allow-tunnels"
+	}
+	if !s.allowed(w, r, u, r.PathValue("id"), perm) {
+		return
 	}
 	dev, ok := s.remoteDevice(w, r, has, optIn)
 	if !ok {
@@ -246,7 +254,9 @@ func (s *Server) browserStream(w http.ResponseWriter, r *http.Request, dev model
 	conn.SetReadLimit(1 << 20)
 	started := time.Now()
 	s.auditRemote(r, dev, "remote."+kind+".opened", "success", nil)
-	pipe(r.Context(), conn, st.Conn)
+	ctx, done := s.track(r.Context(), userFromCtx(r), dev.ID, routePermissions[r.Pattern], model.RoleAdmin)
+	pipe(ctx, conn, st.Conn)
+	done()
 	s.auditRemote(r, dev, "remote."+kind+".closed", "success", map[string]any{"seconds": int(time.Since(started).Seconds())})
 	_ = conn.Close(websocket.StatusNormalClosure, "closed")
 }

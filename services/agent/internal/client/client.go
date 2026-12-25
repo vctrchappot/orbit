@@ -514,7 +514,7 @@ func (r *Runner) runOnce(ctx context.Context) error {
 // collectInfo answers the fixed set of questions the dashboard asks.
 func (r *Runner) collectInfo(ctx context.Context, kind string, params json.RawMessage) map[string]any {
 	switch kind {
-	case "security", "reach", "helper", "ssh_keys":
+	case "security", "reach", "helper", "helper_status", "ssh_keys":
 		return r.security.answer(ctx, kind, params)
 	case "processes":
 		procs, err := services.TopProcesses(ctx, 40)

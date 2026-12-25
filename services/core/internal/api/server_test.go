@@ -69,6 +69,7 @@ func newTestServer(t *testing.T) (*httptest.Server, *http.Client, *fakeWolSender
 		ReleaseDir:        t.TempDir(),
 		CIDir:             t.TempDir(),
 		PushKeyPath:       filepath.Join(t.TempDir(), "push.key"),
+		HelperKeyPath:     filepath.Join(t.TempDir(), "helper.key"),
 	}
 	testReleaseDir = cfg.ReleaseDir
 	srv := NewServer(cfg, st, h, aud, wolFake, auth.NewSetupTokenGate("setup-token-123"), logger)
