@@ -27,6 +27,7 @@ import (
 	"github.com/vctr/compute-hub/services/agent/internal/identity"
 	"github.com/vctr/compute-hub/services/agent/internal/logbuf"
 	"github.com/vctr/compute-hub/services/agent/internal/metrics"
+	"github.com/vctr/compute-hub/services/agent/internal/power"
 	"github.com/vctr/compute-hub/services/agent/internal/services"
 	"github.com/vctr/compute-hub/services/agent/internal/update"
 	"github.com/vctr/compute-hub/services/agent/internal/wake"
@@ -85,13 +86,17 @@ type Heartbeat struct {
 	metrics.Snapshot
 	MachineID string             `json:"machine_id,omitempty"`
 	GPUs      []gpu.GPU          `json:"gpus"`
+	Power     power.Reading      `json:"power"`
 	Services  []services.Service `json:"services"`
 }
+
+// meter keeps the energy counters between heartbeats.
+var meter power.Meter
 
 // CollectHeartbeat gathers a full heartbeat. Service probes are cached for 30s
 // unless forceServices is set (after an action or an explicit refresh).
 func CollectHeartbeat(ctx context.Context, caps metrics.Capabilities, prober *services.Prober, forceServices bool) Heartbeat {
-	hb := Heartbeat{Snapshot: metrics.Collect(ctx, AgentVersion, caps), MachineID: identity.MachineID(ctx), GPUs: gpu.Collect(ctx)}
+	hb := Heartbeat{Snapshot: metrics.Collect(ctx, AgentVersion, caps), MachineID: identity.MachineID(ctx), GPUs: gpu.Collect(ctx), Power: meter.Read(ctx)}
 	if prober != nil {
 		hb.Services = prober.Snapshot(ctx, forceServices)
 	}

@@ -31,8 +31,11 @@ type GPU struct {
 	MemoryShared bool     `json:"memory_shared,omitempty"`
 	TemperatureC *float64 `json:"temperature_c,omitempty"`
 	PowerWatts   *float64 `json:"power_watts,omitempty"`
-	CoreCount    *int     `json:"core_count,omitempty"`
-	Source       string   `json:"source"` // ioreg | nvidia-smi | sysfs | registry
+	// PowerIncludesCPU marks a processor with built-in graphics, whose sensor
+	// covers the whole chip.
+	PowerIncludesCPU bool   `json:"power_includes_cpu,omitempty"`
+	CoreCount        *int   `json:"core_count,omitempty"`
+	Source           string `json:"source"` // ioreg | nvidia-smi | sysfs | registry
 }
 
 // Collect returns every physical GPU this platform can see. It never fails:
@@ -230,6 +233,7 @@ func ReadDRMSysfs(root string) []GPU {
 				if v, ok := readFloat(filepath.Join(hw[0], f)); ok {
 					w := v / 1e6
 					g.PowerWatts = &w
+					g.PowerIncludesCPU = isAPU(dev)
 					break
 				}
 			}
@@ -237,6 +241,13 @@ func ReadDRMSysfs(root string) []GPU {
 		gpus = append(gpus, g)
 	}
 	return gpus
+}
+
+// isAPU reads the header of amdgpu's gpu_metrics: format 1 is a graphics card,
+// 2 and later are processors with built-in graphics.
+func isAPU(dev string) bool {
+	b, err := os.ReadFile(filepath.Join(dev, "gpu_metrics"))
+	return err == nil && len(b) > 3 && b[2] >= 2
 }
 
 func pciID(uevent string) string {

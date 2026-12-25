@@ -96,7 +96,19 @@ func TestReadDRMSysfs(t *testing.T) {
 	// Connector directories must be ignored.
 	write(t, filepath.Join(root, "card1-DP-1", "status"), "connected")
 
+	write(t, filepath.Join(amd, "gpu_metrics"), "\x78\x00\x01\x03") // format 1: a graphics card
+	apu := filepath.Join(t.TempDir(), "drm")
+	write(t, filepath.Join(apu, "card0", "device", "vendor"), "0x1002")
+	write(t, filepath.Join(apu, "card0", "device", "gpu_metrics"), "\x88\x00\x02\x04")
+	write(t, filepath.Join(apu, "card0", "device", "hwmon", "hwmon1", "power1_input"), "9000000")
+	if g := ReadDRMSysfs(apu); len(g) != 1 || !g[0].PowerIncludesCPU {
+		t.Fatalf("a processor with graphics measures the whole chip: %+v", g)
+	}
+
 	gpus := ReadDRMSysfs(root)
+	if len(gpus) == 2 && gpus[1].PowerIncludesCPU {
+		t.Fatal("a graphics card does not include the processor")
+	}
 	if len(gpus) != 2 {
 		t.Fatalf("want 2 gpus, got %d: %+v", len(gpus), gpus)
 	}
