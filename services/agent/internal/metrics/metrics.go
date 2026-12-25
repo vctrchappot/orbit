@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"runtime"
+	"time"
 )
 
 type FileRootCapability struct {
@@ -104,6 +105,14 @@ func Collect(ctx context.Context, agentVersion string, caps Capabilities) Snapsh
 	collectPlatform(ctx, &snap)
 	snap.UserIdleSeconds = userIdle(ctx)
 	return snap
+}
+
+// BootTime is when the device started, or zero if the system does not tell.
+func BootTime(ctx context.Context) time.Time {
+	var s Snapshot
+	collectPlatform(ctx, &s)
+	at, _ := time.Parse(time.RFC3339, s.BootTime)
+	return at
 }
 
 // PlatformMetrics lists the metric families this build can genuinely collect on the

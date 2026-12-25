@@ -27,6 +27,7 @@ import (
 	"github.com/vctr/compute-hub/services/agent/internal/identity"
 	"github.com/vctr/compute-hub/services/agent/internal/logbuf"
 	"github.com/vctr/compute-hub/services/agent/internal/metrics"
+	"github.com/vctr/compute-hub/services/agent/internal/pause"
 	"github.com/vctr/compute-hub/services/agent/internal/power"
 	"github.com/vctr/compute-hub/services/agent/internal/services"
 	"github.com/vctr/compute-hub/services/agent/internal/update"
@@ -183,6 +184,8 @@ type Runner struct {
 	upd     selfUpdate
 	ci      *ci.Manager // outlives a connection: jobs keep running across one
 
+	pauses *pause.Watcher // nil without EnablePauses
+
 	security *security
 	// workloads is set in the workload account; this agent then does nothing else.
 	workloads *workloads.Manager
@@ -205,9 +208,17 @@ func NewRunner(cfg config.Config, logger *slog.Logger) *Runner {
 	}
 }
 
-func (r *Runner) Run(parent context.Context) error {
+// EnablePauses lets the agent explain times without reports. path keeps its notes.
+func (r *Runner) EnablePauses(path string) { r.pauses = pause.New(path, metrics.BootTime) }
+
+func (r *Runner) Run(parent context.Context) (err error) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
+	if r.pauses != nil {
+		done := make(chan struct{})
+		go func() { r.pauses.Run(ctx); close(done) }()
+		defer func() { cancel(); <-done; r.pauses.Stop(errors.Is(err, ErrRestart)) }()
+	}
 	r.upd.stop = cancel // ends the connection and any backoff wait for a restart
 	r.resumeUpdate()
 	once := r.runOnce
@@ -235,6 +246,9 @@ func (r *Runner) Run(parent context.Context) error {
 		}
 		if ctx.Err() != nil {
 			return nil
+		}
+		if r.pauses != nil {
+			r.pauses.Lost(time.Now())
 		}
 		// A connection that held for a while starts the backoff over.
 		if time.Since(started) > time.Minute {
@@ -307,6 +321,23 @@ func (r *Runner) dial(ctx context.Context, path string) (*websocket.Conn, func(c
 	}, nil
 }
 
+// sendPauses sends the recent pauses now and whenever there is a new one.
+func (r *Runner) sendPauses(ctx context.Context, send func(context.Context, any) error) {
+	for {
+		if list := r.pauses.Recent(); len(list) > 0 {
+			raw, err := json.Marshal(map[string]any{"pauses": list})
+			if err != nil || send(ctx, envelope{Type: "pauses", Timestamp: time.Now().UTC(), Payload: raw}) != nil {
+				return
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-r.pauses.Changed():
+		}
+	}
+}
+
 func (r *Runner) runOnce(ctx context.Context) error {
 	conn, sendJSON, err := r.dial(ctx, "/api/v1/agent/ws")
 	if err != nil {
@@ -349,6 +380,10 @@ func (r *Runner) runOnce(ctx context.Context) error {
 	connCtx, connCancel := context.WithCancel(ctx)
 	defer connCancel()
 
+	if r.pauses != nil {
+		r.pauses.Reached(time.Now())
+		go r.sendPauses(connCtx, sendJSON)
+	}
 	go keepalive(connCtx, conn, connCancel)
 
 	r.ci.SetSender(func(typ string, payload any) error {

@@ -1477,6 +1477,18 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 			s.restoreWatched(r.Context(), updated)
 			s.workflows.ObserveHeartbeat(context.WithoutCancel(r.Context()), updated)
 
+		case "pauses":
+			var p struct {
+				Pauses []store.Pause `json:"pauses"`
+			}
+			err := json.Unmarshal(env.Payload, &p)
+			if err == nil {
+				err = s.store.SavePauses(r.Context(), dev.ID, p.Pauses)
+			}
+			if err != nil {
+				s.logger.Warn("ignored reported pauses", "device_id", dev.ID, "error", err)
+			}
+
 		case "ci_status":
 			var p struct {
 				Name    string `json:"name"`

@@ -169,6 +169,16 @@ Valid `status` values: `succeeded`, `failed`, `unsupported`.
 ### `prepare_sleep`
 Optional signal sent before an agent-initiated sleep so the control plane marks status as `sleeping` instead of abrupt `offline`.
 
+### `pauses`
+Why the device did not report for a while, as its agent found out afterwards. Sent after connecting and when there
+is a new one, with everything from the last two days (at most 20); core stores each of them once.
+```json
+{ "pauses": [{ "from": "2026-12-01T10:00:00Z", "to": "2026-12-01T10:00:48Z", "kind": "restart", "cause": "command", "by": "sam" }] }
+```
+- `kind`: `restart`, `shutdown`, `crash` (the system did not end properly), `off` (not known how), `sleep`, `agent`
+  (only the agent did not run) or `connection` (core was out of reach).
+- `cause`, optional: `command`, `power_button` or `update`. `by`, optional: an account of the device.
+
 ### `pong`
 Sent in response to `ping` with the same `id`.
 

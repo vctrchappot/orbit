@@ -160,6 +160,7 @@ func cmdRun(args []string) error {
 		exe = ""
 	}
 	runner := client.NewRunner(cfg, logger)
+	runner.EnablePauses(*configPath + ".pauses.json")
 	if cfg.WorkloadAgent {
 		home, err := os.UserHomeDir()
 		if err != nil {

@@ -108,3 +108,25 @@ If the running Ollama isn't the managed one (for example `ollama serve` in a ter
   - Model unloading against a real loaded model.
 
   These are covered by unit tests with fixtures (sample `nvidia-smi`, `ioreg` and sysfs output, plus a fake Ollama server) and by cross-compiled `go vet` for darwin, linux and windows.
+
+## Why a device was away
+
+The timeline explains every time without reports. Point at a gap, or tap it. Nothing is guessed: if nobody knows,
+it says so.
+
+| Shown | How it is known |
+| --- | --- |
+| Restarted, shut down | The agent notes its last sign of life, and that the system ended it. The device started after that. Up to 5 minutes is a restart |
+| Lost power or crashed | The same without the note. On Windows from its event log (41, 1074), because it does not tell the agent |
+| Asleep | The running agent finds a jump in the time |
+| Orbit's agent was not running | The device has been on since before |
+| Could not reach Orbit | The agent was running without a connection |
+| Orbit was not running | Core notes at its start when the last report of any device came in |
+| Off or restarted | Only the start of the device is known, for example from an older agent |
+
+Who caused it: an action through Orbit within the 3 minutes before; on Linux the journal (`sudo reboot`, the power
+button), if the agent's account may read it; on Windows the event log. Only the kind and the name of the account
+leave the device, never lines of a log. macOS does not say who.
+
+The agent keeps its notes in `<config>.pauses.json` (`0600`) and sends those of the last two days with every
+connection. Core keeps them as long as the heartbeats. The Windows part is tested with sample events only.

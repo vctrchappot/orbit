@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import type { Device, PlannedRun, Timeline } from "@compute-hub/api-client";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import type { Device, Gap, PlannedRun, Timeline } from "@compute-hub/api-client";
 import { cn } from "@compute-hub/ui";
 import { api } from "@/lib/api";
+import { gapLength, gapText } from "@/lib/gaps";
 import { clock } from "@/lib/now";
 import { formatShare, uptimeText } from "@/lib/uptime";
 
@@ -82,6 +83,63 @@ export function DayAxis({ now, className }: { now: number; className?: string })
   );
 }
 
+/** One time without reports. Pointing at it says why; a click or tap keeps that open. */
+function GapMark({ gap, name, now }: { gap: Gap; name: string; now: number }) {
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const id = useId();
+  const from = at(Date.parse(gap.from), now);
+  const to = gap.to ? at(Date.parse(gap.to), now) : NOW;
+  const middle = (from + to) / 2;
+  const { title, detail } = gapText(gap);
+  const time = gap.to ? `${clock(gap.from)} to ${clock(gap.to)}, ${gapLength(gap, now)}` : `Since ${clock(gap.from)}, ${gapLength(gap, now)}`;
+
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: PointerEvent) => !root.current?.contains(e.target as Node) && setOpen(false);
+    const key = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    document.addEventListener("pointerdown", away);
+    document.addEventListener("keydown", key);
+    return () => {
+      document.removeEventListener("pointerdown", away);
+      document.removeEventListener("keydown", key);
+    };
+  }, [open]);
+
+  return (
+    <div ref={root} className="group/gap">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={id}
+        aria-label={`${name}: ${title}. ${time}`}
+        onClick={() => setOpen((v) => !v)}
+        className="peer absolute -top-2 -bottom-3 z-20 min-w-6 -translate-x-1/2 cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        style={{ left: `${middle}%`, width: `${to - from}%` }}
+      >
+        <span
+          className={cn(
+            "absolute bottom-0.5 left-1/2 h-1 w-1 -translate-x-1/2 rounded-full transition-transform group-hover/gap:scale-150",
+            gap.kind === "crash" ? "bg-destructive" : "bg-muted-foreground"
+          )}
+        />
+      </button>
+      <div
+        id={id}
+        className={cn(
+          "pointer-events-none absolute bottom-full z-40 mb-2 w-max max-w-[min(17rem,100%)] rounded-md border border-border-strong bg-card px-3 py-2 text-left shadow-lg",
+          open ? "block" : "hidden group-hover/gap:block peer-focus-visible:block"
+        )}
+        style={{ left: `${middle}%`, transform: `translateX(-${middle}%)` }}
+      >
+        <p className="text-sm font-medium text-foreground">{title}</p>
+        {detail && <p className="text-sm break-words text-muted-foreground">{detail}</p>}
+        <p className="mt-1 text-xs text-muted-foreground tabular-nums">{time}</p>
+      </div>
+    </div>
+  );
+}
+
 /** When one device was online in the last 18 hours, and what is planned for the next 6. */
 export function DayTrack({
   device,
@@ -109,7 +167,7 @@ export function DayTrack({
     : "Loading the last 18 hours";
 
   return (
-    <div role="img" aria-label={label} className={cn(TRACK_COLUMNS, className)}>
+    <div role="group" aria-label={label} className={cn(TRACK_COLUMNS, className)}>
       <div className="relative h-6">
         <span className="absolute top-1/2 left-0 h-0.5 -translate-y-1/2 bg-border" style={{ width: `${NOW}%` }} />
         {spans.map((s, i) => {
@@ -126,6 +184,9 @@ export function DayTrack({
             />
           );
         })}
+        {(data?.gaps?.[device.id] ?? []).map((g) => (
+          <GapMark key={g.from} gap={g} name={device.name} now={now} />
+        ))}
         <span className="absolute -top-2 -bottom-2 w-px bg-border-strong" style={{ left: `${NOW}%` }} />
         {planned.map((p) => (
           <span

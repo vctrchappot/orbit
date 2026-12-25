@@ -253,12 +253,26 @@ export interface Uptime {
   total_seconds: number;
 }
 
+/** A time in which a device did not report, and why as far as it is known. */
+export interface Gap {
+  from: string;
+  /** null while it lasts. */
+  to: string | null;
+  /** restart, shutdown, crash, off, sleep, agent, connection or core; empty if nothing is known. */
+  kind: string;
+  /** orbit, command, power_button or update. */
+  cause?: string;
+  by?: string;
+}
+
 export interface Timeline {
   from: string;
   to: string;
   online: Record<string, OnlineSpan[]>;
   /** Missing for devices without an agent. */
   uptime: Record<string, Uptime>;
+  /** Missing where uptime is. */
+  gaps?: Record<string, Gap[]>;
   planned: PlannedRun[];
 }
 

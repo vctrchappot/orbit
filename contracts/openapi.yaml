@@ -68,9 +68,9 @@ paths:
   /timeline:
     get:
       summary: 'When each device was online in the last 18 hours, and the workflow starts scheduled for the next 24'
-      description: 'Signed in (session or token). Online spans come from heartbeats; a pause longer than the heartbeat timeout ends a span. Demo devices are left out. uptime counts from when the device got its agent if that is later than from.'
+      description: 'Signed in (session or token). Online spans come from heartbeats; a pause longer than the heartbeat timeout ends a span. Demo devices are left out. uptime counts from when the device got its agent if that is later than from. gaps are the times without reports: kind is restart, shutdown, crash, off, sleep, agent, connection, core or empty if nothing is known; cause is orbit, command, power_button or update; to is null while it lasts.'
       responses:
-        "200": { description: '{from, to, online: {device_id: [{from, to}]}, uptime: {device_id: {from, online_seconds, total_seconds}}, planned: [{at, workflow_id, workflow_name, devices: [{id, effect}], conditional}]}' }
+        "200": { description: '{from, to, online: {device_id: [{from, to}]}, uptime: {device_id: {from, online_seconds, total_seconds}}, gaps: {device_id: [{from, to, kind, cause, by}]}, planned: [{at, workflow_id, workflow_name, devices: [{id, effect}], conditional}]}' }
   /devices/{id}/wake-diagnostics:
     get:
       summary: 'Why waking this device would or would not work'

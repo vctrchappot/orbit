@@ -217,6 +217,9 @@ func runServer() error {
 	if err := st.ResetOnlineOnBoot(ctx); err != nil {
 		return fmt.Errorf("reset online statuses: %w", err)
 	}
+	if err := st.NoteCoreStart(ctx, time.Now(), cfg.HeartbeatTimeout); err != nil {
+		logger.Warn("cannot record how long Orbit did not run", "error", err)
+	}
 	_ = st.CloseStaleActiveSessionsOnBoot(ctx)
 	_ = st.FailInterruptedJobsOnBoot(ctx)
 	_ = st.PruneExpiredSessions(ctx)
@@ -276,6 +279,9 @@ func runServer() error {
 			logger.Warn("metric retention prune failed", "error", err)
 		} else if n > 0 {
 			logger.Info("pruned old metric samples", "rows", n, "retention", cfg.MetricsRetention.String())
+		}
+		if err := st.PrunePauses(ctx, cutoff); err != nil {
+			logger.Warn("pause retention prune failed", "error", err)
 		}
 		if _, err := st.PruneEnergy(ctx, cutoff); err != nil {
 			logger.Warn("energy retention prune failed", "error", err)

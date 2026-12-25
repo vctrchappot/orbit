@@ -34,6 +34,12 @@ func (s *Server) handleTimeline(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to load workflows")
 		return
 	}
+	why, err := s.store.PauseRecords(r.Context(), since)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to load the timeline")
+		return
+	}
+	gaps := map[string][]store.Pause{}
 	online := map[string][]store.Span{}
 	uptime := map[string]*store.Uptime{}
 	for _, d := range devices {
@@ -46,10 +52,17 @@ func (s *Server) handleTimeline(w http.ResponseWriter, r *http.Request) {
 		}
 		if up := store.CountUptime(spans[d.ID], since, now, d.AgentEnrolledAt, d.Status == model.StatusOnline, s.cfg.HeartbeatTimeout); up != nil {
 			uptime[d.ID] = up
+			var boot *time.Time
+			if d.Metrics != nil {
+				if at, err := time.Parse(time.RFC3339, d.Metrics.BootTime); err == nil {
+					boot = &at
+				}
+			}
+			gaps[d.ID] = why.Gaps(d.ID, spans[d.ID], up.From, now, boot, d.Status == model.StatusOnline, s.cfg.HeartbeatTimeout)
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"from": since.UTC(), "to": now.UTC(), "online": online, "uptime": uptime,
+		"from": since.UTC(), "to": now.UTC(), "online": online, "uptime": uptime, "gaps": gaps,
 		"planned": workflows.Upcoming(list, now, now.Add(timelineFuture)),
 	})
 }
