@@ -29,8 +29,9 @@ jobs:
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
       - name: Go programs
         run: |
-          # It reads the standard library, so it must be built with the Go of the project.
-          export GOTOOLCHAIN="$(cd services/core && go env GOVERSION)"
+          # It reads the standard library, so it must be built and run with the Go of
+          # the project, not with the older one that setup-go puts into the path.
+          PATH="$(cd services/core && go env GOROOT)/bin:$PATH"
           go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
           (cd services/core && govulncheck ./...)
           (cd services/mcp && govulncheck ./...)
