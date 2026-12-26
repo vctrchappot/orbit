@@ -126,7 +126,19 @@ func (s *Server) StartBackground(ctx context.Context) {
 }
 
 func (s *Server) Handler() http.Handler {
-	return s.withSecurityHeaders(s.withRequestLogging(s.mux))
+	return s.withSecurityHeaders(s.withRequestLogging(drainBody(s.mux)))
+}
+
+// drainBody reads what a handler left of a small request. Go does not do that when
+// the client asked to close the connection, and the system then resets it, so
+// that the client can lose the end of the answer.
+func drainBody(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r)
+		if r.ContentLength > 0 && r.ContentLength <= 64<<10 {
+			_, _ = io.Copy(io.Discard, r.Body)
+		}
+	})
 }
 
 func (s *Server) routes() {
