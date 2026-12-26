@@ -12,9 +12,9 @@ func TestSanitizeUnits(t *testing.T) {
 		{ID: "panel.service", State: "running", MemoryBytes: -1, Since: "yesterday", Ports: []model.UnitPort{{Port: 0}, {Port: 8090, Web: true}, {Port: 70000}}},
 		{ID: "panel.service", State: "failed"},             // twice
 		{ID: "panel.service", State: "failed", User: true}, // another one
-		{ID: "a b.service", State: "running"},
+		{ID: "a<b.service", State: "running"},
 		{ID: "../x.service", State: "running"},
-		{ID: "x.timer", State: "running"},
+		{ID: "user/x", State: "running"},
 		{ID: "x.service", State: "odd"},
 	}
 	got := SanitizeServices([]model.Service{{ID: SystemUnits, Status: "running", Units: in}})[0].Units
@@ -23,6 +23,10 @@ func TestSanitizeUnits(t *testing.T) {
 	}
 	if u := got[0]; u.Name != "panel" || u.MemoryBytes != 0 || u.Since != "" || len(u.Ports) != 1 || u.Ports[0].Port != 8090 {
 		t.Errorf("%+v", u)
+	}
+	names := []model.Unit{{ID: "MSSQL$ONE", State: "running"}, {ID: "Steam Client Service", State: "running"}, {ID: "homebrew.mxcl.grafana", State: "running"}}
+	if n := len(sanitizeUnits(names)); n != 3 {
+		t.Errorf("names of Windows and macOS: %d of 3", n)
 	}
 	many := []model.Unit{}
 	for i := range 200 {

@@ -57,12 +57,21 @@ goes quiet later it is shown as stopped until the agent restarts.
 
 ### System services
 
-On Linux, Orbit also lists what the device's own system keeps running, without having to know the
-program. It asks systemd for the services and the kernel for the ports they listen on, both as the
-agent's normal account and only to read.
+Orbit also lists what the device's own system keeps running, without having to know the program. It
+asks the system for its services and for the ports they listen on, as the agent's normal account and
+only to read.
 
-- **Shown first:** what was installed by hand (its unit is not from a package of the distribution),
-  what listens on a port, and what has failed. The services every Linux has are one click away.
+| System | Services | Left out |
+| --- | --- | --- |
+| Linux | systemd, of the system and of the agent's account | Nothing, but what every Linux has comes last |
+| macOS | launchd, of the system and of the agent's account, so also what `brew services` starts | What Apple brings, and apps a person opened |
+| Windows | The service manager | What is in the Windows folder, services that start on demand, and scheduled tasks |
+
+- **Shown first:** what was installed by hand, what listens on a port, and what has failed. The rest
+  is one click away. By hand means: on Linux not from a package of the distribution, on macOS with a
+  file in a `LaunchDaemons` or `LaunchAgents` folder, on Windows outside the usual program folders.
+- **Memory:** on macOS and Windows the sum of the service's processes. What they share counts more
+  than once.
 - **Name:** if a port answers with a website, its title is used, and "Open" leads to it over the
   tailnet. Orbit asks each port once per start of the service, never signs in, and follows no link.
   A port that only the device itself can reach has no link.
@@ -70,8 +79,7 @@ agent's normal account and only to read.
 - **No start or stop:** that needs administrator rights, which the agent does not have. To control a
   service of your own account, register it with `app add`.
 
-A program that runs without a service, such as one started in a terminal, is not found. macOS and
-Windows are not covered yet.
+A program that runs without a service, such as one started in a terminal, is not found.
 
 ### Enabling control
 

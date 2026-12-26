@@ -391,7 +391,7 @@ function SystemUnits({ device, service, actions, className }: { device: Device; 
       )}
       {rest.length > 0 && (
         <button type="button" onClick={() => setShowAll((v) => !v)} className="mb-3 ml-7 text-sm font-medium text-accent hover:underline">
-          {showAll ? "Show fewer" : `Show ${rest.length} more that belong to the system`}
+          {showAll ? "Show fewer" : `Show ${rest.length} more`}
         </button>
       )}
     </>

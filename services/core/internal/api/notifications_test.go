@@ -242,7 +242,7 @@ func TestAlertsSayOnceWhatIsWrongAndWhenItIsOver(t *testing.T) {
 
 	// A service of the system: Orbit only watches it.
 	units := func(state string) {
-		list := []map[string]any{{"id": "cron.service", "name": "Cron", "state": "running"}, {"id": "bad name", "state": "running"}}
+		list := []map[string]any{{"id": "cron.service", "name": "Cron", "state": "running"}, {"id": "bad/name", "state": "running"}}
 		if state != "" {
 			list = append(list, map[string]any{"id": "panel.service", "name": "Panel", "state": state, "main": true})
 		}
@@ -265,7 +265,7 @@ func TestAlertsSayOnceWhatIsWrongAndWhenItIsOver(t *testing.T) {
 	}
 	units("running")
 	check()
-	if a, b, c := watch("panel.service"), watch("other.service"), watch("bad name"); a != 204 || b != 409 || c != 409 {
+	if a, b, c := watch("panel.service"), watch("other.service"), watch("bad/name"); a != 204 || b != 409 || c != 409 {
 		t.Fatalf("watch: %d %d %d", a, b, c)
 	}
 	units("failed")

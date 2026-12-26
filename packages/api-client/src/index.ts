@@ -183,7 +183,7 @@ export interface AppState {
 
 /** A service that the system of a device keeps running. Orbit only shows it. */
 export interface SystemUnit {
-  /** The name of its unit, such as nginx.service. */
+  /** What the system calls it, such as nginx.service. */
   id: string;
   name: string;
   state: "running" | "stopped" | "failed";

@@ -96,6 +96,7 @@ type Prober struct {
 	servers      []server
 	seenServers  sync.Map     // ids that answered since the agent started
 	recognise    func() []App // programs known without registration
+	seen         seenUnits
 	units        func(context.Context) ([]Unit, map[string][]Port, bool)
 	pages        webPages
 

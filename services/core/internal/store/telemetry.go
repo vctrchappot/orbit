@@ -25,7 +25,7 @@ var (
 	knownServiceStatus = []string{"running", "stopped", "not_installed", "unknown"}
 	knownControls      = []string{"start", "stop", "restart", "unload_model"}
 	knownUnitStates    = []string{"running", "stopped", "failed"}
-	unitIDRe           = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9:_.\\@-]{0,119}\.service$`)
+	unitIDRe           = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9:_.\\@$+() -]{0,254}$`)
 	containerIDRe      = regexp.MustCompile(`^[a-f0-9]{12,64}$`)
 )
 

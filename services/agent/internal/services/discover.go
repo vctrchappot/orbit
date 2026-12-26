@@ -23,7 +23,7 @@ const StateFailed = "failed"
 
 // Unit is a service that the system itself keeps running.
 type Unit struct {
-	ID    string `json:"id"` // the name of its unit, such as nginx.service
+	ID    string `json:"id"` // what the system calls it, such as nginx.service
 	Name  string `json:"name"`
 	State string `json:"state"`
 	// Main marks what a person cares about: installed by hand, reachable or
@@ -50,11 +50,11 @@ const (
 )
 
 // ownUnits belong to Orbit, whose state is shown elsewhere.
-var ownUnits = regexp.MustCompile(`^(orbit-(core|web|gateway|helper|backup|update|runner-image)|compute-hub-agent)\.service$`)
+var ownUnits = regexp.MustCompile(`^((orbit-(core|web|gateway|helper|backup|update|runner-image)|compute-hub-agent)\.service|io\.computehub\..*|(?i:orbit-?helper))$`)
 
 // systemUnits come with the operating system or have an adapter of their own, so
 // a port does not make them interesting.
-var systemUnits = regexp.MustCompile(`^(systemd-.*|ssh|sshd|tailscaled|chrony|chronyd|ntp|ntpsec|cups|cups-browsed|avahi-daemon|rpcbind|rpc-statd|dbus.*|docker|containerd|ollama|sunshine|NetworkManager|wpa_supplicant|ModemManager|snapd|exim4|multipathd|iscsid|xrdp.*|gnome-.*|libvirtd|virtlogd|dnsmasq|bluetooth)\.service$`)
+var systemUnits = regexp.MustCompile(`^(systemd-.*|ssh|sshd|tailscaled|chrony|chronyd|ntp|ntpsec|cups|cups-browsed|avahi-daemon|rpcbind|rpc-statd|dbus.*|docker|containerd|ollama|sunshine|NetworkManager|wpa_supplicant|ModemManager|snapd|exim4|multipathd|iscsid|xrdp.*|gnome-.*|libvirtd|virtlogd|dnsmasq|bluetooth)\.service$|^NetworkExtension\.|^(?i:tailscale|sshd|SunshineService|com\.docker\..*)$`)
 
 // notWeb are ports of other protocols. Some programs log a wrong greeting as an attack.
 var notWeb = []int{21, 22, 23, 25, 53, 88, 110, 111, 139, 143, 389, 445, 465, 587, 636, 853, 993, 995, 1433, 1521, 1883, 2049, 3306, 3389, 5432, 5672, 5900, 6379, 9042, 11211, 25565, 27017}
@@ -289,6 +289,36 @@ func (w *webPages) fill(ctx context.Context, units []Unit) {
 	w.known = next
 }
 
+// seenUnits remembers the main units that ran, because a system does not name
+// every service that was stopped.
+type seenUnits struct {
+	mu   sync.Mutex
+	seen map[string]Unit
+}
+
+func (s *seenUnits) withStopped(units []Unit) []Unit {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.seen == nil {
+		s.seen = map[string]Unit{}
+	}
+	named := map[string]bool{}
+	account := false // the services of the agent's account were read as well
+	for _, u := range units {
+		named[unitKey(u.ID, u.User)] = true
+		account = account || u.User
+		if u.Main && u.State == StatusRunning && len(s.seen) < maxUnits {
+			s.seen[unitKey(u.ID, u.User)] = Unit{ID: u.ID, Name: u.Name, User: u.User, Main: true, State: StatusStopped}
+		}
+	}
+	for key, u := range s.seen {
+		if !named[key] && (account || !u.User) {
+			units = append(units, u)
+		}
+	}
+	return units
+}
+
 // probeUnits reports the services of the system. others were found before and
 // are not listed twice.
 func (p *Prober) probeUnits(ctx context.Context, others []Service) (Service, bool) {
@@ -312,7 +342,7 @@ func (p *Prober) probeUnits(ctx context.Context, others []Service) (Service, boo
 			}
 		}
 	}
-	units = joinUnits(units, ports, ids, busy)
+	units = joinUnits(p.seen.withStopped(units), ports, ids, busy)
 	p.pages.fill(ctx, units)
 	return Service{ID: "system", Name: "System services", Status: StatusRunning, Units: units, CheckedAt: time.Now().UTC()}, len(units) > 0
 }
