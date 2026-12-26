@@ -9,8 +9,9 @@ import { useApp } from "@/components/app-provider";
 import { DayAxis, DayTrack, useTimeline } from "@/components/day-track";
 import { EnrollDeviceModal } from "@/components/device-modals";
 import { WakeButton } from "@/components/device-ui";
+import { OsLogo } from "@/components/os-logo";
 import { NeedsAttention } from "@/components/needs-attention";
-import { ROW_COLUMNS, deviceHref, pendingWake, sortDevices } from "@/lib/device";
+import { ROW_COLUMNS, deviceHref, osLabel, pendingWake, sortDevices } from "@/lib/device";
 import { clock, doingNow, isNews, newsText, plannedDetail } from "@/lib/now";
 
 function headline(real: Device[]): string {
@@ -36,13 +37,14 @@ function DeviceRow({ device: d, data, now }: { device: Device; data: Timeline | 
       <div className="min-w-0">
         <Link
           href={deviceHref(d.id)}
-          title={d.name}
+          title={[d.name, d.os_version || osLabel(d.os)].filter(Boolean).join(", ")}
           className={cn(
-            "block truncate text-base font-semibold after:absolute after:inset-0 after:content-[''] focus-visible:outline-none focus-visible:after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-ring",
+            "flex items-center gap-2 text-base font-semibold after:absolute after:inset-0 after:content-[''] focus-visible:outline-none focus-visible:after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-ring",
             online ? "text-foreground" : "text-muted-foreground"
           )}
         >
-          {d.name}
+          <OsLogo device={d} />
+          <span className="truncate">{d.name}</span>
         </Link>
         <p className="truncate text-sm text-muted-foreground">{waking ? "Wake sent, waiting for its agent" : doingNow(d)}</p>
       </div>

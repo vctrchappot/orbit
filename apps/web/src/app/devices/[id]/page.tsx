@@ -36,6 +36,7 @@ import { DeviceInsights } from "@/components/device-insights";
 import { DeviceLabels } from "@/components/device-labels";
 import { DeviceFormModal, EnrollDeviceModal } from "@/components/device-modals";
 import { WakeButton, WakeProgress } from "@/components/device-ui";
+import { OsLogo } from "@/components/os-logo";
 import { FileBrowser } from "@/components/file-browser";
 import { MENU_ITEM, Menu } from "@/components/menu";
 import { ConfirmModal } from "@/components/modal";
@@ -306,7 +307,10 @@ export default function DeviceDetailPage() {
           <Link href="/devices" className="-my-2 mb-1 inline-flex items-center gap-1 rounded-md py-2 text-sm text-muted-foreground hover:text-foreground">
             <ArrowLeft className="h-3.5 w-3.5" /> Devices
           </Link>
-          <h1 className="text-2xl font-semibold tracking-[-0.02em] break-words text-foreground">{d.name}</h1>
+          <h1 className="flex items-start gap-2.5 text-2xl font-semibold tracking-[-0.02em] text-foreground">
+            <OsLogo device={d} className="mt-1.5 h-5 w-5" />
+            <span className="min-w-0 break-words">{d.name}</span>
+          </h1>
           <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-foreground">
             <StatusBadge status={d.status} className="text-sm" />
             {doingNow(d) !== "Online" && <span>{doingNow(d)}</span>}

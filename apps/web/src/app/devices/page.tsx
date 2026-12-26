@@ -12,6 +12,7 @@ import { AgentUpdatesBanner } from "@/components/agent-updates";
 import { MENU_ITEM, Menu } from "@/components/menu";
 import { useTimeline } from "@/components/day-track";
 import { WakeButton } from "@/components/device-ui";
+import { OsLogo } from "@/components/os-logo";
 import { deviceHref, lanAddress, memPercent, osLabel, sortDevices, tailnetAddress } from "@/lib/device";
 import { doingNow } from "@/lib/now";
 import { formatShare } from "@/lib/uptime";
@@ -51,13 +52,14 @@ function DeviceRow({ device: d, probe, uptime }: { device: Device; probe?: Devic
       <div className="min-w-0">
         <Link
           href={deviceHref(d.id)}
-          title={d.name}
+          title={[d.name, d.os_version || osLabel(d.os)].filter(Boolean).join(", ")}
           className={cn(
-            "block truncate text-base font-semibold after:absolute after:inset-0 after:content-[''] focus-visible:outline-none focus-visible:after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-ring",
+            "flex items-center gap-2 text-base font-semibold after:absolute after:inset-0 after:content-[''] focus-visible:outline-none focus-visible:after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-ring",
             online ? "text-foreground" : "text-muted-foreground"
           )}
         >
-          {d.name}
+          <OsLogo device={d} />
+          <span className="truncate">{d.name}</span>
         </Link>
         <p className="flex items-center gap-2 text-sm text-foreground">
           <span aria-hidden="true" className={cn("h-2 w-2 shrink-0 rounded-full", online ? "bg-success" : "bg-border-strong")} />
