@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"path"
 	"slices"
@@ -35,6 +36,7 @@ type pendingSSHTicket struct {
 	Port      int
 	Username  string
 	Signer    ssh.Signer
+	AcceptKey string // the new host key the person decided to trust
 	Cols      int
 	Rows      int
 	ExpiresAt time.Time
@@ -101,6 +103,8 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 		SSHUsername   string `json:"ssh_username"`
 		PrivateKeyPEM string `json:"private_key_pem"`
 		Passphrase    string `json:"passphrase"`
+		Password      string `json:"password"`        // for the server's own key
+		AcceptHostKey string `json:"accept_host_key"` // after the device's key changed
 		Cols          int    `json:"cols"`
 		Rows          int    `json:"rows"`
 	}
@@ -132,10 +136,28 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 	if host == "" {
 		host = dev.LANAddress()
 	}
-	if _, err := sessions.ValidatePrivateHost(host); err != nil {
+	ip, err := sessions.ValidatePrivateHost(host)
+	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_host", err.Error())
 		return
 	}
+	// The rules are per device, so the address must be one of this device, and
+	// the rules of every other device that has it count too.
+	if !dev.HasAddress(ip) {
+		writeError(w, http.StatusBadRequest, "invalid_host", "This is not an address of "+dev.Name+". Enter it in the device's settings first.")
+		return
+	}
+	all, err := s.store.ListDevices(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to load the devices")
+		return
+	}
+	for _, other := range all {
+		if other.ID != dev.ID && other.HasAddress(ip) && !s.allowed(w, r, u, other.ID, perm) {
+			return
+		}
+	}
+	host = ip.String()
 
 	port := req.TargetPort
 	if port <= 0 {
@@ -198,6 +220,15 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "missing_username", "ssh_username is required")
 		return
 	}
+	if strings.TrimSpace(req.PrivateKeyPEM) == "" && s.cfg.SSHKeyPath != "" {
+		if u.Role != model.RoleAdmin {
+			writeError(w, http.StatusForbidden, "forbidden", "Only an administrator can use the server's key. Use your own.")
+			return
+		}
+		if !s.confirmPassword(w, r, req.Password) {
+			return
+		}
+	}
 	signer, err := sessions.ParseSigner(req.PrivateKeyPEM, req.Passphrase, s.cfg.SSHKeyPath)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_ssh_key", err.Error())
@@ -226,6 +257,7 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 		Port:      port,
 		Username:  username,
 		Signer:    signer,
+		AcceptKey: strings.TrimSpace(req.AcceptHostKey),
 		Cols:      req.Cols,
 		Rows:      req.Rows,
 		ExpiresAt: time.Now().Add(60 * time.Second),
@@ -288,6 +320,7 @@ func (s *Server) handleSessionWS(w http.ResponseWriter, r *http.Request) {
 		return conn.Write(wctx, websocket.MessageText, b)
 	}
 
+	changedKey := ""
 	live, err := s.sessions.OpenSSH(r.Context(), sessions.OpenConfig{
 		SessionID: sessionID,
 		Host:      ticket.Host,
@@ -298,6 +331,14 @@ func (s *Server) handleSessionWS(w http.ResponseWriter, r *http.Request) {
 		Rows:      ticket.Rows,
 		IdleTTL:   s.cfg.SessionIdleTTL,
 		MaxTTL:    s.cfg.SessionMaxTTL,
+		CheckHostKey: func(fingerprint string) error {
+			trusted, err := s.store.TrustHostKey(r.Context(), ticket.DeviceID, net.JoinHostPort(ticket.Host, strconv.Itoa(ticket.Port)), fingerprint, ticket.AcceptKey)
+			if err == nil && !trusted {
+				changedKey = fingerprint
+				err = errors.New("the device shows another host key than before: " + fingerprint + ". If you did not set it up again, somebody may be between you and the device")
+			}
+			return err
+		},
 	})
 	if err != nil {
 		failed, _ := s.store.UpdateRemoteSessionStatus(context.Background(), sessionID, "failed", err.Error())
@@ -314,7 +355,7 @@ func (s *Server) handleSessionWS(w http.ResponseWriter, r *http.Request) {
 			IPAddress:    audit.ClientIP(r),
 			Details:      map[string]any{"host": ticket.Host, "error": err.Error()},
 		})
-		_ = sendFrame(r.Context(), map[string]any{"type": "error", "message": err.Error()})
+		_ = sendFrame(r.Context(), map[string]any{"type": "error", "message": err.Error(), "changed_host_key": changedKey})
 		return
 	}
 	defer func() {
@@ -345,7 +386,7 @@ func (s *Server) handleSessionWS(w http.ResponseWriter, r *http.Request) {
 		"max_duration_s": int(s.cfg.SessionMaxTTL.Seconds()),
 	})
 
-	ctx, cancel := s.track(r.Context(), u, ticket.DeviceID, model.PermSSH, model.RoleOperator)
+	ctx, cancel := s.track(r, u, ticket.DeviceID, model.PermSSH, model.RoleOperator)
 	defer cancel()
 
 	// Pump stdout & stderr to WebSocket.

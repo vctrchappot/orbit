@@ -1597,6 +1597,10 @@ export class ComputeHubClient {
       ssh_username?: string;
       private_key_pem?: string;
       passphrase?: string;
+      /** Needed for the server's own key, which only administrators can use. */
+      password?: string;
+      /** The fingerprint to trust after the device's host key changed. */
+      accept_host_key?: string;
       cols?: number;
       rows?: number;
     }
@@ -1778,6 +1782,8 @@ export class ComputeHubClient {
     role?: Role;
     scopes: string[];
     expires_in_days?: number;
+    /** The password of the signed-in administrator. */
+    password: string;
   }) {
     return this.request<{ api_token: APIToken; token: string }>("/api/v1/api-tokens", {
       method: "POST",

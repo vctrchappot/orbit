@@ -232,7 +232,8 @@ func (m *Manager) admit(e engine, req Request, cancel context.CancelCauseFunc) e
 		return errors.New("already running")
 	case len(m.jobs) >= m.opts.MaxJobs:
 		return errors.New("all job slots are in use")
-	case usedCPU > cpus || usedMem > mem:
+	// Each on its own first: the sum of absurd numbers can wrap around.
+	case req.CPUs > cpus || req.MemoryMB > mem || usedCPU > cpus || usedMem > mem:
 		return fmt.Errorf("needs %d CPUs and %d MB, more than this device grants to CI", req.CPUs, req.MemoryMB)
 	}
 	m.jobs[req.Name] = &job{req: req, cancel: cancel}

@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -68,14 +69,19 @@ type Browser struct {
 	roots      []Root
 	byID       map[string]Root
 	allowWrite bool
+	// protected folders and files stay closed even inside a root.
+	protected []string
 }
 
 // NewBrowser canonicalizes each configured root directory and drops invalid or
-// non-directory entries. Empty input yields a disabled browser.
-func NewBrowser(paths []string, allowWrite bool) *Browser {
+// non-directory entries. Empty input yields a disabled browser. The protected
+// folders and files stay closed: whoever reads the agent's configuration can act
+// as the device, and whoever writes it can allow themselves everything.
+func NewBrowser(paths []string, allowWrite bool, protected ...string) *Browser {
 	b := &Browser{
 		byID:       make(map[string]Root),
 		allowWrite: allowWrite,
+		protected:  protected,
 	}
 	seen := make(map[string]bool)
 	for i, raw := range paths {
@@ -194,8 +200,40 @@ func isWithinRoot(rootAbs, targetAbs string) bool {
 	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
+// closed reports whether a path inside a root is protected, or belongs to SSH,
+// whose keys have their own permission. A root that is itself a folder of SSH
+// was chosen on purpose.
+func (b *Browser) closed(root Root, resolved string) bool {
+	parent, _ := os.Stat(filepath.Dir(resolved))
+	for _, p := range b.protected {
+		// The agent keeps notes next to its configuration, under names that begin alike.
+		name := filepath.Base(resolved)
+		if n := len(filepath.Base(p)); len(name) < n || !strings.EqualFold(name[:n], filepath.Base(p)) {
+			continue
+		}
+		if dir, err := os.Stat(filepath.Dir(p)); err == nil && parent != nil && os.SameFile(dir, parent) {
+			return true
+		}
+	}
+	for dir := resolved; ; dir = filepath.Dir(dir) {
+		if dir != root.absPath && isWithinRoot(root.absPath, dir) && strings.EqualFold(filepath.Base(dir), ".ssh") {
+			return true
+		}
+		// Compared as files, because names may differ in case or by a link.
+		if info, err := os.Stat(dir); err == nil && slices.ContainsFunc(b.protected, func(p string) bool {
+			other, err := os.Stat(p)
+			return err == nil && other.IsDir() && os.SameFile(info, other)
+		}) {
+			return true
+		}
+		if dir == filepath.Dir(dir) {
+			return false
+		}
+	}
+}
+
 // resolveExisting ensures the path exists and its real (symlink-resolved) location stays within root.
-func resolveExisting(root Root, rel string) (string, string, error) {
+func (b *Browser) resolveExisting(root Root, rel string) (string, string, error) {
 	cleaned, err := cleanRel(rel)
 	if err != nil {
 		return "", "", err
@@ -211,6 +249,9 @@ func resolveExisting(root Root, rel string) (string, string, error) {
 	if !isWithinRoot(root.absPath, resolved) {
 		return "", "", errors.New("symlink target escapes allowlisted root")
 	}
+	if b.closed(root, resolved) {
+		return "", "", errors.New("this folder is never shared")
+	}
 	relOut, err := filepath.Rel(root.absPath, resolved)
 	if err != nil || relOut == "." {
 		relOut = ""
@@ -219,7 +260,7 @@ func resolveExisting(root Root, rel string) (string, string, error) {
 }
 
 func (b *Browser) handleList(root Root, rel string) Response {
-	target, normRel, err := resolveExisting(root, rel)
+	target, normRel, err := b.resolveExisting(root, rel)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return errResp("not_found", "Directory not found")
@@ -304,7 +345,7 @@ func (b *Browser) handleRead(root Root, rel string) Response {
 	if strings.TrimSpace(rel) == "" {
 		return errResp("invalid_path", "File path is required")
 	}
-	target, normRel, err := resolveExisting(root, rel)
+	target, normRel, err := b.resolveExisting(root, rel)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return errResp("not_found", "File not found")
@@ -381,7 +422,7 @@ func (b *Browser) handleWrite(root Root, rel, dataB64, expectedSHA string, overw
 	if parentRel == "." {
 		parentRel = ""
 	}
-	parentAbs, _, err := resolveExisting(root, parentRel)
+	parentAbs, _, err := b.resolveExisting(root, parentRel)
 	if err != nil {
 		return errResp("parent_not_found", "Target directory does not exist inside the allowlisted root")
 	}
@@ -395,8 +436,8 @@ func (b *Browser) handleWrite(root Root, rel, dataB64, expectedSHA string, overw
 		return errResp("invalid_path", "Invalid filename")
 	}
 	targetAbs := filepath.Join(parentAbs, baseName)
-	if !isWithinRoot(root.absPath, targetAbs) {
-		return errResp("path_rejected", "Target escapes allowlisted root")
+	if !isWithinRoot(root.absPath, targetAbs) || b.closed(root, targetAbs) {
+		return errResp("path_rejected", "This place is not open for uploads")
 	}
 
 	if fi, err := os.Lstat(targetAbs); err == nil {

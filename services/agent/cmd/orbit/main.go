@@ -115,6 +115,9 @@ func load() (config, error) {
 	}
 	// A saved session or token never travels to a different server.
 	if v := strings.TrimRight(os.Getenv("ORBIT_URL"), "/"); v != "" && v != c.Server {
+		if v, err = checkServer(v); err != nil {
+			return c, fmt.Errorf("ORBIT_URL: %w", err)
+		}
 		c = config{Server: v}
 	}
 	if v := os.Getenv("ORBIT_TOKEN"); v != "" {

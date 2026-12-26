@@ -169,3 +169,29 @@ func TestContractWithTheHelper(t *testing.T) {
 		t.Fatalf("contracts/helper-command.json is out of date:\n%s", got)
 	}
 }
+
+// The helper on the device marks the same steps; it has the last word.
+func TestLoosenedSettingsAreMarked(t *testing.T) {
+	r := Report{OS: "linux", SSH: &SSH{Installed: true, Config: &SSHConfig{RootLogin: "forced-commands-only", AllowUsers: []string{"ann", "bob"}}},
+		Firewall: &FirewallState{Complete: true, Features: []string{"rules"}}}
+	rule := func(iface, source string) Change {
+		return Change{Firewall: &FirewallSettings{Rules: &[]Rule{{Action: "allow", Protocol: "tcp", Port: 22, Interface: iface, Source: source}}}}
+	}
+	for name, c := range map[string]struct {
+		want    Change
+		weakens bool
+	}{
+		"another user":     {Change{SSH: &SSHSettings{AllowUsers: &[]string{"ann", "eve"}}}, true},
+		"fewer users":      {Change{SSH: &SSHSettings{AllowUsers: &[]string{"ann"}}}, false},
+		"root with a key":  {Change{SSH: &SSHSettings{RootLogin: ptr("prohibit-password")}}, true},
+		"a rule for all":   {rule("", ""), true},
+		"a public adapter": {rule("eth0", ""), true},
+		"a public network": {rule("", "8.8.8.0/24"), true},
+		"the tailnet":      {rule("tailscale0", ""), false},
+		"the home network": {rule("eth0", "192.168.1.0/24"), false},
+	} {
+		if steps, _ := Compare(c.want, r); len(steps) != 1 || steps[0].Weakens != c.weakens {
+			t.Errorf("%s: %+v", name, steps)
+		}
+	}
+}

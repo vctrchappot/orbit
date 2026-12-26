@@ -54,13 +54,20 @@ func lookupAccount(name string) (string, int, error) {
 }
 
 func prepareState(d helper.Dirs) error {
-	return errors.Join(helper.ProtectDir(filepath.Dir(d.State)), helper.ProtectDir(d.State))
+	if err := helper.ProtectDir(filepath.Dir(d.State)); err != nil {
+		return err
+	}
+	return helper.ProtectDir(d.State)
 }
 
 func installFiles(cfg helper.Config) error {
 	dirs := helper.DefaultDirs()
 	program := helper.Program()
-	if err := errors.Join(prepareState(dirs), helper.ProtectDir(filepath.Dir(program))); err != nil {
+	err := prepareState(dirs)
+	if err == nil {
+		err = helper.ProtectDir(filepath.Dir(program))
+	}
+	if err != nil {
 		return err
 	}
 	self, err := os.Executable()

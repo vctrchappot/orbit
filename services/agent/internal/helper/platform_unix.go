@@ -48,3 +48,6 @@ func checkPeer(conn net.Conn, cfg Config) error {
 	}
 	return nil
 }
+
+// TrustedDir has nothing to check here: only root can write to these places.
+func TrustedDir(string) error { return nil }

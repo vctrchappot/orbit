@@ -112,3 +112,66 @@ func TestBrowserWriteOptInAndChecksum(t *testing.T) {
 		t.Fatalf("expected overwrite ok, got %+v", yesOv)
 	}
 }
+
+func TestPrivateFoldersStayClosed(t *testing.T) {
+	home := t.TempDir()
+	own := filepath.Join(home, ".config", "compute-hub")
+	for _, dir := range []string{own, filepath.Join(home, ".ssh"), filepath.Join(home, "docs")} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "file"), []byte("secret"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = os.Symlink(own, filepath.Join(home, "docs", "link")) // not everywhere on Windows
+	b := NewBrowser([]string{home}, true, own)
+	for path, open := range map[string]bool{"docs": true, ".config": true, ".ssh": false, ".config/compute-hub": false, "docs/link": false, ".SSH": false} {
+		if got := b.Handle(Request{Op: "list", RootID: "root_1", RelPath: path}).OK; got != open {
+			t.Errorf("list %s: %v", path, got)
+		}
+		file := path + "/file"
+		if path == ".config" {
+			continue
+		}
+		if f, _, err := b.OpenRead("root_1", file); (err == nil) != open {
+			t.Errorf("read %s: %v", file, err)
+		} else if err == nil {
+			f.Close()
+		}
+		if got := b.Handle(Request{Op: "read", RootID: "root_1", RelPath: file}).OK; got != open {
+			t.Errorf("preview %s: %v", file, got)
+		}
+		if u, err := b.Create("root_1", path+"/new", false); (err == nil) != open {
+			t.Errorf("upload to %s: %v", path, err)
+		} else if err == nil {
+			u.Abort()
+		}
+		if got := b.Handle(Request{Op: "write", RootID: "root_1", RelPath: path + "/new2", DataBase64: "eA=="}).OK; got != open {
+			t.Errorf("write to %s: %v", path, got)
+		}
+	}
+	// A configuration somewhere else closes itself, not the folder around it.
+	b = NewBrowser([]string{home}, true, filepath.Join(home, "agent.json"))
+	for name, open := range map[string]bool{"agent.json": false, "AGENT.JSON": false, "agent.json.update.json": false, "notes.txt": true} {
+		if u, err := b.Create("root_1", name, true); (err == nil) != open {
+			t.Errorf("upload %s: %v", name, err)
+		} else if err == nil {
+			u.Abort()
+		}
+		if got := b.Handle(Request{Op: "write", RootID: "root_1", RelPath: name, DataBase64: "eA==", Overwrite: true}).OK; got != open {
+			t.Errorf("write %s: %v", name, got)
+		}
+		_ = os.WriteFile(filepath.Join(home, name), []byte("x"), 0o600)
+		if got := b.Handle(Request{Op: "read", RootID: "root_1", RelPath: name}).OK; got != open {
+			t.Errorf("read %s: %v", name, got)
+		}
+	}
+	// Sharing the folder with the token itself is refused too, one for SSH is a choice.
+	if NewBrowser([]string{own}, false, own).Handle(Request{Op: "list", RootID: "root_1"}).OK {
+		t.Error("the agent's own folder is shared")
+	}
+	if !NewBrowser([]string{filepath.Join(home, ".ssh")}, false, own).Handle(Request{Op: "list", RootID: "root_1"}).OK {
+		t.Error("a folder that the owner chose is closed")
+	}
+}

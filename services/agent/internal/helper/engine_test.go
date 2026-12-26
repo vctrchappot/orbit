@@ -457,3 +457,42 @@ func TestStateHoldsNoSecretsAndSurvives(t *testing.T) {
 		t.Fatal("status should show the short key only")
 	}
 }
+
+func TestLoosenedSSHIsMarked(t *testing.T) {
+	now := sshconf.Effective{RootLogin: "forced-commands-only", AllowUsers: []string{"ann", "bob"}}
+	for name, c := range map[string]struct {
+		want    sshconf.Settings
+		weakens bool
+	}{
+		"another user":    {sshconf.Settings{AllowUsers: &[]string{"ann", "eve"}}, true},
+		"everybody":       {sshconf.Settings{AllowUsers: &[]string{}}, true},
+		"fewer users":     {sshconf.Settings{AllowUsers: &[]string{"ann"}}, false},
+		"root with a key": {sshconf.Settings{RootLogin: ptr("prohibit-password")}, true},
+		"no root":         {sshconf.Settings{RootLogin: ptr("no")}, false},
+	} {
+		if steps := sshSteps(now, c.want); len(steps) != 1 || steps[0].Weakens != c.weakens {
+			t.Errorf("%s: %+v", name, steps)
+		}
+	}
+	if steps := sshSteps(sshconf.Effective{RootLogin: "no"}, sshconf.Settings{AllowUsers: &[]string{"ann"}}); steps[0].Weakens {
+		t.Error("a first list only narrows")
+	}
+}
+
+// Whoever has the server must not be able to push real changes out of the log.
+func TestLogKeepsRealChanges(t *testing.T) {
+	r := newRig(t, nil)
+	cmd := r.command(ActionPlan, nil)
+	cmd.Actor = strings.Repeat("x", maxActor+1)
+	r.want("bad_command", r.send(cmd))
+	r.e.log(logEntry{Action: ActionApply, ChangeID: "chg_real", Outcome: "ok"})
+	filler := logEntry{Action: ActionPlan, Outcome: "ok", Detail: strings.Repeat("x", 1<<20)}
+	for range 14 {
+		r.e.log(filler)
+		filler.Action, filler.Outcome = ActionApply, "refused"
+	}
+	log := r.m.Files[r.dirs.Log]
+	if !strings.Contains(log, "chg_real") || len(log) > maxLogBytes+2<<20 {
+		t.Fatalf("the change is gone from the log (%d bytes)", len(log))
+	}
+}

@@ -1,6 +1,7 @@
 package helper
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -118,9 +119,25 @@ func (e *Engine) log(entry logEntry) {
 	old, _ := e.sys.ReadFile(e.dirs.Log)
 	if len(old) > maxLogBytes {
 		_ = e.sys.WriteFile(e.dirs.Log+".1", old, 0o600)
-		old = nil
+		old = realChanges(old)
 	}
 	_ = e.sys.WriteFile(e.dirs.Log, append(append(old, raw...), '\n'), 0o600)
+}
+
+// realChanges keeps what was really done when a full log starts over. Otherwise
+// a server that was taken over could push it out with plans and refused commands.
+func realChanges(log []byte) []byte {
+	var kept []byte
+	for line := range bytes.Lines(log) {
+		var entry logEntry
+		if json.Unmarshal(line, &entry) == nil && entry.Action != ActionPlan && entry.Outcome != "refused" {
+			kept = append(kept, line...)
+		}
+	}
+	for len(kept) > maxLogBytes/2 {
+		_, kept, _ = bytes.Cut(kept, []byte{'\n'})
+	}
+	return kept
 }
 
 // Status needs no signature: it changes nothing and holds no secrets.

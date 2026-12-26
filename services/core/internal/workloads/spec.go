@@ -115,20 +115,43 @@ type ImageInfo struct {
 // list is fixed on purpose. Containers without Root have none.
 var RootCapabilities = []string{"CHOWN", "DAC_OVERRIDE", "FOWNER", "KILL", "SETGID", "SETUID"}
 
-// ShippedImages are the images of the built-in templates. All others need the
-// owner's permission on the device.
-var ShippedImages = []string{"docker.io/itzg/minecraft-server"}
+// Shipped is how a built-in template uses an image.
+type Shipped struct {
+	Health []string
+	// Env are the settings that a template or its options set.
+	Env []string
+}
 
-// Own reports whether the workload needs the owner's permission on the device: it
-// has an image that Orbit does not ship, or runs one as root, which no template does.
+// ShippedImages are the images of the built-in templates. All others need the
+// owner's permission on the device, and so does another use of these: many images
+// download and start any program when a setting tells them to.
+var ShippedImages = map[string]Shipped{
+	"docker.io/itzg/minecraft-server": {
+		Health: []string{"mc-health"},
+		Env: []string{"EULA", "TYPE", "VIEW_DISTANCE", "SIMULATION_DISTANCE", "ENABLE_WHITELIST", "ENFORCE_WHITELIST",
+			"WHITELIST", "OPS", "MAX_PLAYERS", "MEMORY"},
+	},
+}
+
+// Own reports whether the workload needs the owner's permission on the device:
+// it is not what a built-in template makes.
 func (w Workload) Own() bool {
-	for _, c := range w.Containers {
-		name, _, _ := strings.Cut(c.Image, "@")
-		if c.Root || !slices.Contains(ShippedImages, name) {
-			return true
+	return slices.ContainsFunc(w.Containers, func(c Container) bool { return !c.shipped() })
+}
+
+func (c Container) shipped() bool {
+	name, _, _ := strings.Cut(c.Image, "@")
+	known, ok := ShippedImages[name]
+	if !ok || c.Root || len(c.Args) > 0 || len(c.Secrets) > 0 || !slices.Equal(c.Health.Command, known.Health) {
+		return false
+	}
+	for k, v := range c.Env {
+		// Simple values only, so that none becomes an option or an address.
+		if !slices.Contains(known.Env, k) || !simpleRE.MatchString(v) {
+			return false
 		}
 	}
-	return false
+	return true
 }
 
 // Volume is storage that belongs to the workload and outlives its containers.
@@ -153,6 +176,7 @@ var (
 	imageRE  = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*\.[a-z]{2,}(:[0-9]{1,5})?(/[a-z0-9]+([._-]+[a-z0-9]+)*)+@sha256:[0-9a-f]{64}$`)
 	envRE    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
 	wordRE   = regexp.MustCompile(`^[A-Za-z0-9_./:=@,+-]{1,200}$`)
+	simpleRE = regexp.MustCompile(`^[A-Za-z0-9_,]*$`)
 	folderRE = regexp.MustCompile(`^(/[A-Za-z0-9_][A-Za-z0-9._-]*)+$`)
 )
 

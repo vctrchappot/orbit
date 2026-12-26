@@ -30,6 +30,28 @@ var (
 	ErrWeakPassword = errors.New("password must be at least 12 characters")
 )
 
+// Every check takes 64 MiB. The rest waits, so that many sign-ins at the same
+// time cannot use up the memory of the machine.
+var hashing = make(chan struct{}, 4)
+
+func derive(password string, salt []byte, iter, mem uint32, threads uint8, size uint32) []byte {
+	hashing <- struct{}{}
+	defer func() { <-hashing }()
+	return argon2.IDKey([]byte(password), salt, iter, mem, threads, size)
+}
+
+// NobodysHash has the form of a real one but belongs to no password.
+var NobodysHash = func() string {
+	b := make([]byte, saltLen+argonKeyLen)
+	_, _ = rand.Read(b)
+	return encodeHash(b[:saltLen], b[saltLen:])
+}()
+
+func encodeHash(salt, hash []byte) string {
+	return fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s", argon2.Version, argonMemory, argonTime, argonThreads,
+		base64.RawStdEncoding.EncodeToString(salt), base64.RawStdEncoding.EncodeToString(hash))
+}
+
 func HashPassword(password string) (string, error) {
 	if len(password) < 12 {
 		return "", ErrWeakPassword
@@ -38,15 +60,7 @@ func HashPassword(password string) (string, error) {
 	if _, err := rand.Read(salt); err != nil {
 		return "", fmt.Errorf("generate salt: %w", err)
 	}
-	hash := argon2.IDKey([]byte(password), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
-	return fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s",
-		argon2.Version,
-		argonMemory,
-		argonTime,
-		argonThreads,
-		base64.RawStdEncoding.EncodeToString(salt),
-		base64.RawStdEncoding.EncodeToString(hash),
-	), nil
+	return encodeHash(salt, derive(password, salt, argonTime, argonMemory, argonThreads, argonKeyLen)), nil
 }
 
 func VerifyPassword(password, encoded string) bool {
@@ -71,7 +85,7 @@ func VerifyPassword(password, encoded string) bool {
 	if err != nil || len(expected) == 0 {
 		return false
 	}
-	actual := argon2.IDKey([]byte(password), salt, iter, mem, threads, uint32(len(expected)))
+	actual := derive(password, salt, iter, mem, threads, uint32(len(expected)))
 	return subtle.ConstantTimeCompare(actual, expected) == 1
 }
 

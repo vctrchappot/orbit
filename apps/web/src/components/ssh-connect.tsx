@@ -91,9 +91,14 @@ export function SshConnect({ device, refreshKey }: { device: Device; refreshKey:
   const [port, setPort] = useState("22");
   const [privateKey, setPrivateKey] = useState("");
   const [passphrase, setPassphrase] = useState("");
+  const [password, setPassword] = useState("");
+  const [newKey, setNewKey] = useState("");
+  const [trustNewKey, setTrustNewKey] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [active, setActive] = useState<{ session: RemoteSession; wsPath: string } | null>(null);
   const canOperate = user?.role === "admin" || user?.role === "operator";
+  // The server's own key opens a shell without anybody proving who they are.
+  const serverKey = serverKeySet && user?.role === "admin";
 
   const load = useCallback(async () => {
     try {
@@ -123,9 +128,14 @@ export function SshConnect({ device, refreshKey }: { device: Device; refreshKey:
         ssh_username: username.trim(),
         private_key_pem: privateKey.trim() || undefined,
         passphrase: passphrase || undefined,
+        password: serverKey && !privateKey.trim() ? password : undefined,
+        accept_host_key: newKey && trustNewKey ? newKey : undefined,
       });
       setPrivateKey("");
       setPassphrase("");
+      setPassword("");
+      setNewKey("");
+      setTrustNewKey(false);
       if (res.ws_path) {
         setActive({ session: res.session, wsPath: res.ws_path });
         setShown(false);
@@ -166,6 +176,10 @@ export function SshConnect({ device, refreshKey }: { device: Device; refreshKey:
               <SshTerminal
                 session={active.session}
                 wsPath={active.wsPath}
+                onHostKeyChanged={(key) => {
+                  setNewKey(key);
+                  setShown(true);
+                }}
                 onEnded={() => {
                   setActive(null);
                   void load();
@@ -185,11 +199,11 @@ export function SshConnect({ device, refreshKey }: { device: Device; refreshKey:
                   <Input id="ssh-port" inputMode="numeric" pattern="[0-9]*" value={port} onChange={(e) => setPort(e.target.value)} />
                 </Field>
               </div>
-              <Field label={serverKeySet ? "Private key (optional, the server has one)" : "Private key"} htmlFor="ssh-key">
+              <Field label={serverKey ? "Private key (optional, the server has one)" : "Private key"} htmlFor="ssh-key">
                 <textarea
                   id="ssh-key"
                   rows={4}
-                  required={!serverKeySet}
+                  required={!serverKey}
                   spellCheck={false}
                   value={privateKey}
                   onChange={(e) => setPrivateKey(e.target.value)}
@@ -200,6 +214,22 @@ export function SshConnect({ device, refreshKey }: { device: Device; refreshKey:
               <Field label="Passphrase (if the key has one)" htmlFor="ssh-pass" className="max-w-sm">
                 <SecretInput id="ssh-pass" value={passphrase} onChange={(e) => setPassphrase(e.target.value)} />
               </Field>
+              {serverKey && !privateKey.trim() && (
+                <Field label="Your Orbit password (to use the server's key)" htmlFor="ssh-password" className="max-w-sm">
+                  <Input id="ssh-password" type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
+                </Field>
+              )}
+              {newKey && (
+                <div className="space-y-2 text-sm">
+                  <p className="text-warning">
+                    The device showed another host key than before: <span className="break-all font-mono">{newKey}</span>
+                  </p>
+                  <label className="flex min-h-8 items-center gap-2.5 text-foreground max-sm:min-h-10">
+                    <input type="checkbox" checked={trustNewKey} onChange={(e) => setTrustNewKey(e.target.checked)} />
+                    I set the device up again. Trust this key from now on.
+                  </label>
+                </div>
+              )}
               <div className="flex gap-2">
                 <Button type="submit" loading={connecting}>
                   Connect
@@ -210,6 +240,7 @@ export function SshConnect({ device, refreshKey }: { device: Device; refreshKey:
                     setShown(false);
                     setPrivateKey("");
                     setPassphrase("");
+                    setPassword("");
                   }}
                 >
                   Cancel

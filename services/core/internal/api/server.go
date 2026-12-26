@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"slices"
 	"strconv"
@@ -55,17 +56,21 @@ type Server struct {
 	mux        *http.ServeMux
 	startedAt  time.Time
 
-	remoteTickets    map[string]remoteTicket // guarded by ticketMu
-	passwordFailures map[string][]time.Time  // guarded by ticketMu
-	tunnels          *tunnel.Manager
-	updateMu         sync.Mutex // one server update request at a time
-	queueMu          sync.Mutex // one dispatch of queued agent updates at a time
-	startUpdater     func(context.Context, string) error
+	remoteTickets   map[string]remoteTicket // guarded by ticketMu
+	passwordGuesses *attempts               // by user
+	loginGuesses    *attempts               // by address
+	tunnels         *tunnel.Manager
+	updateMu        sync.Mutex // one server update request at a time
+	queueMu         sync.Mutex // one dispatch of queued agent updates at a time
+	startUpdater    func(context.Context, string) error
 }
 
 type ctxKey string
 
-const userCtxKey ctxKey = "auth_user"
+const (
+	userCtxKey   ctxKey = "auth_user"
+	scopesCtxKey ctxKey = "api_token_scopes"
+)
 
 func NewServer(cfg config.Config, st *store.Store, h *hub.Hub, aud *audit.Recorder, wolSender wol.Sender, setupGate *auth.SetupTokenGate, logger *slog.Logger) *Server {
 	s := &Server{
@@ -87,9 +92,10 @@ func NewServer(cfg config.Config, st *store.Store, h *hub.Hub, aud *audit.Record
 		security:     newSecurityState(cfg, logger),
 		workloads:    newWorkloadState(),
 
-		remoteTickets:    map[string]remoteTicket{},
-		passwordFailures: map[string][]time.Time{},
-		tunnels:          &tunnel.Manager{Host: cfg.TunnelHost},
+		remoteTickets:   map[string]remoteTicket{},
+		passwordGuesses: newAttempts(5, 5*time.Minute),
+		loginGuesses:    newAttempts(loginLimit, loginWindow),
+		tunnels:         &tunnel.Manager{Host: cfg.TunnelHost},
 	}
 	if s.tunnels.Host == "" {
 		s.tunnels.Host = tunnel.DefaultHost()
@@ -292,6 +298,7 @@ func (s *Server) requireAuth(minRole model.Role, next http.Handler) http.Handler
 				u = tokUser
 				ok = true
 				actorType = "mcp"
+				r = r.WithContext(context.WithValue(r.Context(), scopesCtxKey, tok.Scopes))
 			}
 		} else if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
 			if !auth.IsOriginAllowed(r, s.cfg.AllowedOrigins) {
@@ -331,6 +338,12 @@ func (s *Server) requireAuth(minRole model.Role, next http.Handler) http.Handler
 func userFromCtx(r *http.Request) model.User {
 	u, _ := r.Context().Value(userCtxKey).(model.User)
 	return u
+}
+
+// mayReadAudit is false for API tokens that do not have the scope for it.
+func mayReadAudit(r *http.Request) bool {
+	scopes, token := r.Context().Value(scopesCtxKey).([]string)
+	return !token || slices.Contains(scopes, "read:audit")
 }
 
 // ---------- JSON Helpers ----------
@@ -526,12 +539,17 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	user, hash, err := s.store.GetUserByEmail(r.Context(), req.Email)
-	if s.loginBlocked(r) {
+	ip := audit.ClientIP(r)
+	guesses, ok := s.loginGuesses.begin(ip)
+	if !ok {
 		writeError(w, http.StatusTooManyRequests, "too_many_attempts", "Too many failed attempts. Wait a few minutes.")
 		return
 	}
-	if err != nil || !auth.VerifyPassword(req.Password, hash) || user.Disabled {
-		s.noteFailedLogin(r, req.Email)
+	if err != nil {
+		hash = auth.NobodysHash // as much work as for a real account, so that the time tells nothing
+	}
+	if !auth.VerifyPassword(req.Password, hash) || err != nil || user.Disabled {
+		s.noteFailedLogin(r, req.Email, guesses)
 		s.audit.Record(r.Context(), audit.Entry{
 			ActorEmail:   strings.ToLower(strings.TrimSpace(req.Email)),
 			ActorType:    "user",
@@ -544,6 +562,7 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "invalid_credentials", "Invalid email or password")
 		return
 	}
+	s.loginGuesses.succeeded(ip)
 
 	rawSess, sessHash, _, err := auth.GenerateToken("chs_", 32)
 	if err != nil {
@@ -579,6 +598,7 @@ func (s *Server) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
 	u, authed := s.currentUser(r)
 	if c, err := r.Cookie(auth.SessionCookieName); err == nil && c.Value != "" {
 		_ = s.store.DeleteSession(r.Context(), auth.HashToken(c.Value))
+		s.CutEndedSessions(r.Context())
 	}
 	s.clearSessionCookie(w)
 	if authed {
@@ -649,7 +669,10 @@ func (s *Server) handleGetDevice(w http.ResponseWriter, r *http.Request) {
 	metrics, _ := s.store.ListDeviceMetrics(r.Context(), id, 60)
 	wakes, _ := s.store.ListWakeRequests(r.Context(), id, 20)
 	acts, _ := s.store.ListDeviceActions(r.Context(), id, 25)
-	logs, _ := s.store.ListAuditLogs(r.Context(), id, "", 30)
+	logs := []model.AuditLog{}
+	if mayReadAudit(r) {
+		logs, _ = s.store.ListAuditLogs(r.Context(), id, "", 30)
+	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"device":        dev,
@@ -658,6 +681,21 @@ func (s *Server) handleGetDevice(w http.ResponseWriter, r *http.Request) {
 		"actions":       acts,
 		"audit_logs":    logs,
 	})
+}
+
+// validAddresses checks the addresses of a device that a person enters, and
+// trims them. They end up in commands and links that people open.
+func validAddresses(w http.ResponseWriter, fields ...*string) bool {
+	for _, f := range fields {
+		if f == nil {
+			continue
+		}
+		if *f = strings.TrimSpace(*f); *f != "" && net.ParseIP(*f) == nil {
+			writeError(w, http.StatusBadRequest, "invalid_address", "Not an IP address: "+*f)
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Server) handleCreateDevice(w http.ResponseWriter, r *http.Request) {
@@ -698,6 +736,9 @@ func (s *Server) handleCreateDevice(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Kind != "" && !slices.Contains([]string{"laptop", "desktop", "server", "computer"}, req.Kind) {
 		writeError(w, http.StatusBadRequest, "invalid_kind", "Invalid device kind")
+		return
+	}
+	if !validAddresses(w, &req.TailscaleIP, &req.LANIP, &req.BroadcastAddress) {
 		return
 	}
 	dev, err := s.store.CreateDevice(r.Context(), store.CreateDeviceInput{
@@ -774,6 +815,9 @@ func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Kind != nil && !slices.Contains([]string{"laptop", "desktop", "server", "computer"}, *req.Kind) {
 		writeError(w, http.StatusBadRequest, "invalid_kind", "Invalid device kind")
+		return
+	}
+	if !validAddresses(w, req.TailscaleIP, req.LANIP, req.BroadcastAddress) {
 		return
 	}
 	dev, err := s.store.UpdateDevice(r.Context(), id, store.UpdateDeviceInput{
@@ -1590,7 +1634,7 @@ func (s *Server) handleEventsWS(w http.ResponseWriter, r *http.Request) {
 	ch, unsub := s.hub.Subscribe()
 	defer unsub()
 
-	ctx, cancel := s.track(r.Context(), userFromCtx(r), "", "", model.RoleViewer)
+	ctx, cancel := s.track(r, userFromCtx(r), "", "", model.RoleViewer)
 	defer cancel()
 
 	// Drain reader to detect client disconnect promptly.

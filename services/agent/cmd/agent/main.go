@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/netip"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -66,6 +68,23 @@ func usage() {
 	fmt.Println("Usage: compute-hub-agent <enroll|run|status|configure|app|helper|security|workloads|metrics|version> [flags]")
 }
 
+// safeServer refuses to send the tokens in the clear. Inside a tailnet, plain
+// http is encrypted by Tailscale.
+func safeServer(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
+		return errors.New("--server must look like https://host.example.ts.net")
+	}
+	if u.Scheme == "https" || u.Hostname() == "localhost" || strings.HasSuffix(u.Hostname(), ".ts.net") {
+		return nil
+	}
+	ip, err := netip.ParseAddr(u.Hostname())
+	if err == nil && (ip.IsLoopback() || netip.MustParsePrefix("100.64.0.0/10").Contains(ip) || netip.MustParsePrefix("fd7a:115c:a1e0::/48").Contains(ip)) {
+		return nil
+	}
+	return errors.New("use https: plain http is only allowed for this computer and inside your tailnet")
+}
+
 func cmdEnroll(args []string) error {
 	fs := flag.NewFlagSet("enroll", flag.ContinueOnError)
 	serverURL := fs.String("server", "", "Control plane base URL (e.g. https://vivo.tailnet.ts.net)")
@@ -92,11 +111,17 @@ func cmdEnroll(args []string) error {
 	if *serverURL == "" || *token == "" {
 		return fmt.Errorf("--server and --token are required")
 	}
+	if err := safeServer(*serverURL); err != nil {
+		return err
+	}
 	fileRoots := parseCSVPaths(*fileRootsRaw)
 
 	res, err := client.Enroll(context.Background(), *serverURL, *token, *name, *allowPower, *allowService, fileRoots, *allowFileWrite)
 	if err != nil {
 		return err
+	}
+	if !config.ValidDeviceID(res.DeviceID) {
+		return errors.New("the server answered with an invalid device id")
 	}
 	cfg := config.Config{
 		ServerURL:                *serverURL,
@@ -160,6 +185,7 @@ func cmdRun(args []string) error {
 		exe = ""
 	}
 	runner := client.NewRunner(cfg, logger)
+	runner.KeepPrivate(*configPath)
 	runner.EnablePauses(*configPath + ".pauses.json")
 	if cfg.WorkloadAgent {
 		home, err := os.UserHomeDir()

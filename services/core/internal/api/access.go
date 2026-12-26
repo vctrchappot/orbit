@@ -7,6 +7,7 @@ package api
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"github.com/vctr/compute-hub/services/core/internal/auth"
 	"github.com/vctr/compute-hub/services/core/internal/model"
 	"github.com/vctr/compute-hub/services/core/internal/store"
+	"github.com/vctr/compute-hub/services/core/internal/workflows"
 )
 
 // routePermissions names the permission of endpoints whose path has the device.
@@ -146,10 +148,6 @@ func (s *Server) allowedSteps(w http.ResponseWriter, r *http.Request, steps []mo
 // stepAllowed is asked again before each step. A scheduled run counts as one of
 // the person who made the workflow.
 func (s *Server) stepAllowed(ctx context.Context, jobID string, st model.WorkflowStep, userID *string) error {
-	perm := stepPermission(st)
-	if perm == "" {
-		return nil
-	}
 	if userID == nil {
 		job, err := s.store.GetJob(ctx, jobID)
 		if err != nil || job.WorkflowID == nil {
@@ -167,7 +165,10 @@ func (s *Server) stepAllowed(ctx context.Context, jobID string, st model.Workflo
 	if err != nil {
 		return err
 	}
-	if !s.permitted(ctx, u, st.DeviceID, perm) {
+	if _, role := workflows.AssessRisk([]model.WorkflowStep{st}); u.Disabled || !u.Role.Allows(role) {
+		return errors.New(u.Email + " may no longer do this")
+	}
+	if !s.permitted(ctx, u, st.DeviceID, stepPermission(st)) {
 		return errors.New("an access rule does not let " + u.Email + " do this on the device")
 	}
 	return nil
@@ -178,15 +179,20 @@ func (s *Server) stepAllowed(ctx context.Context, jobID string, st model.Workflo
 // liveUse is a connection that ends when its permission does.
 type liveUse struct {
 	userID, deviceID, permission string
+	session                      string // hash of the browser session, empty without one
 	role                         model.Role
 	cancel                       context.CancelFunc
 }
 
-// track ties a connection to the user's rights. Call the returned function
-// when it is over.
-func (s *Server) track(ctx context.Context, u model.User, deviceID, permission string, role model.Role) (context.Context, func()) {
-	ctx, cancel := context.WithCancel(ctx)
-	use := &liveUse{u.ID, deviceID, permission, role, cancel}
+// track ties a connection to the user's rights and browser session. Call the
+// returned function when it is over.
+func (s *Server) track(r *http.Request, u model.User, deviceID, permission string, role model.Role) (context.Context, func()) {
+	ctx, cancel := context.WithCancel(r.Context())
+	use := &liveUse{userID: u.ID, deviceID: deviceID, permission: permission, role: role, cancel: cancel}
+	if _, ok := s.currentUser(r); ok {
+		c, _ := r.Cookie(auth.SessionCookieName)
+		use.session = auth.HashToken(c.Value)
+	}
 	s.liveMu.Lock()
 	s.live[use] = true
 	s.liveMu.Unlock()
@@ -195,6 +201,25 @@ func (s *Server) track(ctx context.Context, u model.User, deviceID, permission s
 		s.liveMu.Lock()
 		delete(s.live, use)
 		s.liveMu.Unlock()
+	}
+}
+
+func (s *Server) liveUses() []*liveUse {
+	s.liveMu.Lock()
+	defer s.liveMu.Unlock()
+	return slices.Collect(maps.Keys(s.live))
+}
+
+// CutEndedSessions ends the connections of browsers that are signed out, whose
+// session ran out or whose password was changed.
+func (s *Server) CutEndedSessions(ctx context.Context) {
+	for _, use := range s.liveUses() {
+		if use.session == "" {
+			continue
+		}
+		if _, err := s.store.GetSessionUser(ctx, use.session); errors.Is(err, store.ErrNotFound) {
+			use.cancel()
+		}
 	}
 }
 
@@ -213,13 +238,8 @@ func (s *Server) cutWithdrawn(ctx context.Context) {
 	lost := func(u model.User, known bool, role model.Role, deviceID, permission string) bool {
 		return !known || !u.Role.Allows(role) || !s.permitted(ctx, u, deviceID, permission)
 	}
-	s.liveMu.Lock()
-	uses := make([]*liveUse, 0, len(s.live))
-	for use := range s.live {
-		uses = append(uses, use)
-	}
-	s.liveMu.Unlock()
-	for _, use := range uses {
+	s.CutEndedSessions(ctx)
+	for _, use := range s.liveUses() {
 		if u, ok := byID[use.userID]; lost(u, ok, use.role, use.deviceID, use.permission) {
 			use.cancel()
 		}
@@ -234,6 +254,15 @@ func (s *Server) cutWithdrawn(ctx context.Context) {
 	clear(s.sshTickets)
 	clear(s.remoteTickets)
 	s.ticketMu.Unlock()
+}
+
+// closeTunnelsOf ends what a person left open, after a new password.
+func (s *Server) closeTunnelsOf(email string) {
+	for _, t := range s.tunnels.List() {
+		if t.CreatedBy == email {
+			s.tunnels.Close(t.ID)
+		}
+	}
 }
 
 // ---------- rules ----------
@@ -480,6 +509,9 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	s.cutWithdrawn(r.Context())
 	s.auditSecurity(r, "", "user.updated", "user", id, details)
 	u, err := s.store.GetUser(r.Context(), id)
+	if err == nil && hash != "" {
+		s.closeTunnelsOf(u.Email)
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to load the user")
 		return
@@ -554,6 +586,8 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.setSessionCookie(w, raw)
+	s.closeTunnelsOf(u.Email)
+	s.CutEndedSessions(r.Context())
 	s.auditSecurity(r, "", "auth.password_changed", "user", u.ID, nil)
 	w.WriteHeader(http.StatusNoContent)
 }

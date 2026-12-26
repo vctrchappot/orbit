@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"syscall"
@@ -146,6 +147,10 @@ func cmdInstall(args []string) error {
 		return err
 	}
 	if err := needAdmin(); err != nil {
+		return err
+	}
+	// Before the old policy is read, because it is kept.
+	if err := helper.TrustedDir(filepath.Dir(helper.DefaultDirs().Config)); err != nil {
 		return err
 	}
 	account, uid, err := lookupAccount(*user)

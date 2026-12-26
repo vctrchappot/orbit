@@ -27,12 +27,12 @@ func main() {
 
 	token := strings.TrimSpace(os.Getenv("COMPUTE_HUB_MCP_TOKEN"))
 	if token == "" && *tokenFile != "" {
-		b, err := os.ReadFile(*tokenFile)
+		fromFile, err := mcp.ReadTokenFile(*tokenFile)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "error reading token file: %v\n", err)
 			os.Exit(1)
 		}
-		token = strings.TrimSpace(string(b))
+		token = fromFile
 	}
 
 	cfg := mcp.Config{

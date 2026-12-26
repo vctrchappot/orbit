@@ -4,7 +4,7 @@ Stdio Model Context Protocol (JSON-RPC 2.0) server exposing Orbit to AI assistan
 
 ## Security Model
 
-- Communicates **exclusively** with `services/core` REST APIs over HTTPS/Tailscale or loopback (never touches SQLite directly).
+- Communicates **exclusively** with `services/core` REST APIs over HTTPS/Tailscale or loopback; plain `http://` to any other address is refused (never touches SQLite directly).
 - Uses dedicated, scoped, revocable API tokens (`chm_...`) minted in **Settings → Access**.
 - **Read-only by default**: mutating tools (`wake_device`, `run_device_action`, `run_workflow`) are hidden and rejected unless started with `--allow-mutations`.
 - Even with `--allow-mutations`, the control plane independently enforces token scopes (`write:wake`, `write:actions`, `write:workflows`), RBAC, and `confirm: true` for destructive operations.

@@ -144,7 +144,7 @@ func list[T any](items []T, none string) string {
 	return strings.Join(parts, ", ")
 }
 
-var rootName = map[string]string{"no": "off", "prohibit-password": "with key only", "yes": "on"}
+var rootName = map[string]string{"no": "off", "forced-commands-only": "for fixed commands only", "prohibit-password": "with key only", "yes": "on"}
 
 // Compare lists where a device differs from the wanted settings and returns the
 // change that would make it match. Unknown settings are skipped, not guessed.
@@ -161,7 +161,7 @@ func Compare(want Change, r Report) ([]Step, Change) {
 			f.PubkeyAuth = w.PubkeyAuth
 			steps = append(steps, Step{"Key login", onOff(now.PubkeyAuth), onOff(*w.PubkeyAuth), !*w.PubkeyAuth})
 		}
-		rank := map[string]int{"no": 0, "prohibit-password": 1, "yes": 2}
+		rank := map[string]int{"no": 0, "forced-commands-only": 1, "prohibit-password": 2, "yes": 3}
 		if w.RootLogin != nil && *w.RootLogin != now.RootLogin {
 			f.RootLogin = w.RootLogin
 			steps = append(steps, Step{"Root login", rootName[now.RootLogin], rootName[*w.RootLogin], rank[*w.RootLogin] > rank[now.RootLogin]})
@@ -172,7 +172,7 @@ func Compare(want Change, r Report) ([]Step, Change) {
 		}
 		if w.AllowUsers != nil && !slices.Equal(*w.AllowUsers, now.AllowUsers) && len(*w.AllowUsers)+len(now.AllowUsers) > 0 {
 			f.AllowUsers = w.AllowUsers
-			steps = append(steps, Step{"Allowed users", list(now.AllowUsers, "everybody"), list(*w.AllowUsers, "everybody"), len(*w.AllowUsers) == 0})
+			steps = append(steps, Step{"Allowed users", list(now.AllowUsers, "everybody"), list(*w.AllowUsers, "everybody"), admitsMore(now.AllowUsers, *w.AllowUsers)})
 		}
 		if w.MaxAuthTries != nil && *w.MaxAuthTries != now.MaxAuthTries {
 			f.MaxAuthTries = w.MaxAuthTries
@@ -210,7 +210,7 @@ func Compare(want Change, r Report) ([]Step, Change) {
 			for _, rule := range *w.Rules {
 				if !slices.ContainsFunc(now.Rules, same(rule)) {
 					changed = true
-					steps = append(steps, Step{"Rule", "none", rule.Describe(), rule.Action == "allow" && rule.Source == "" && rule.Interface == ""})
+					steps = append(steps, Step{"Rule", "none", rule.Describe(), rule.Public()})
 				}
 			}
 			for _, rule := range now.Rules {
@@ -228,6 +228,40 @@ func Compare(want Change, r Report) ([]Step, Change) {
 		}
 	}
 	return steps, fix
+}
+
+// onTailscale reports whether only the tailnet can use the rule. No other
+// adapter says who is behind it.
+func (r Rule) onTailscale() bool {
+	return strings.EqualFold(r.Interface, "tailscale0") || strings.EqualFold(r.Interface, "Tailscale")
+}
+
+// Public reports whether a rule may let the whole world in.
+func (r Rule) Public() bool {
+	if r.Action != "allow" || r.onTailscale() {
+		return false
+	}
+	if r.Source == "" {
+		return true
+	}
+	p, err := netip.ParsePrefix(r.Source)
+	return err != nil || !privateNetwork(p)
+}
+
+var private = []netip.Prefix{
+	netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("172.16.0.0/12"), netip.MustParsePrefix("192.168.0.0/16"),
+	netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("169.254.0.0/16"),
+	netip.MustParsePrefix("fc00::/7"), netip.MustParsePrefix("fe80::/10"), netip.MustParsePrefix("::1/128"),
+}
+
+func privateNetwork(p netip.Prefix) bool {
+	return slices.ContainsFunc(private, func(n netip.Prefix) bool { return n.Contains(p.Addr()) && p.Bits() >= n.Bits() })
+}
+
+// admitsMore reports whether a list of allowed users lets somebody in who could
+// not sign in before. An empty list means everybody.
+func admitsMore(now, want []string) bool {
+	return len(now) > 0 && (len(want) == 0 || slices.ContainsFunc(want, func(u string) bool { return !slices.Contains(now, u) }))
 }
 
 func (r Rule) Describe() string {

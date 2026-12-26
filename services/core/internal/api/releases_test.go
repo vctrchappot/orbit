@@ -68,7 +68,7 @@ func TestAgentUpdateFlow(t *testing.T) {
 	}
 
 	// An API token with write:actions still cannot install software.
-	tokResp := postJSON(t, client, ts.URL+"/api/v1/api-tokens", map[string]any{"name": "bot", "scopes": []string{"write:actions"}, "role": "admin"})
+	tokResp := postJSON(t, client, ts.URL+"/api/v1/api-tokens", map[string]any{"name": "bot", "scopes": []string{"write:actions"}, "role": "admin", "password": ownerPassword})
 	var tok struct {
 		Secret string `json:"token"`
 	}

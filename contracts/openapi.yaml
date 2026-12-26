@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Orbit Control Plane API
-  version: 0.15.0
+  version: 0.16.0
   description: |
     Self-hosted personal infrastructure control plane API.
     All management endpoints require authentication and role-based authorization.
@@ -1060,10 +1060,23 @@ paths:
   /devices/{id}/sessions:
     post:
       tags: [Devices]
-      summary: Open a brokered SSH session (private/Tailscale IP only) or log a remote desktop launch (operator+)
+      summary: Open a brokered SSH session or log a remote desktop launch (operator+)
+      description: |
+        target_host must be an address of this device: entered in its settings,
+        detected, or on one of its physical adapters. Without private_key_pem the
+        server's own key is used, which needs an admin and their password.
+        The host key of the first connection is remembered. When another one
+        appears, the WebSocket ends with an error frame that has its fingerprint in
+        changed_host_key; accept_host_key with that fingerprint trusts it.
+      requestBody:
+        description: '{kind, target_host?, target_port?, ssh_username?, private_key_pem?, passphrase?, password?, accept_host_key?, cols?, rows?}'
+        content:
+          application/json:
+            schema: { type: object }
       responses:
         "201": { description: Session created (with ephemeral ws_path for SSH) }
-        "400": { description: Public IP rejected or invalid SSH key }
+        "400": { description: Not an address of this device or invalid SSH key }
+        "403": { description: "Access rule, wrong password, or the server's key without the admin role" }
   /sessions/{id}/ws:
     get:
       tags: [System]
@@ -1167,8 +1180,14 @@ paths:
     post:
       tags: [Auth]
       summary: Mint a scoped, revocable chm_ API token for services/mcp (admin session cookie only)
+      requestBody:
+        description: '{name, scopes[], role?, expires_in_days?, password}. password is the one of the signed-in admin.'
+        content:
+          application/json:
+            schema: { type: object }
       responses:
         "201": { description: Created token (raw secret returned once) }
+        "403": { description: Wrong password or too many attempts }
   /api-tokens/{id}:
     delete:
       tags: [Auth]

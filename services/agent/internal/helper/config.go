@@ -71,8 +71,8 @@ func (c Config) Validate() error {
 	if _, err := ParseKey(c.ServerKey); err != nil {
 		return err
 	}
-	if c.DeviceID == "" || c.User == "" {
-		return fmt.Errorf("the device id and the user are required")
+	if !changeRE.MatchString(c.DeviceID) || c.User == "" {
+		return fmt.Errorf("a valid device id and the user are required")
 	}
 	for _, a := range c.Allow {
 		if !slices.Contains(Areas, a) {
@@ -82,7 +82,7 @@ func (c Config) Validate() error {
 	return nil
 }
 
-var rootRank = map[string]int{"no": 0, "prohibit-password": 1, "yes": 2}
+var rootRank = map[string]int{"no": 0, "forced-commands-only": 1, "prohibit-password": 2, "yes": 3}
 
 func onOff(b bool) string {
 	if b {
@@ -117,17 +117,16 @@ func sshSteps(now sshconf.Effective, want sshconf.Settings) []Step {
 		add("Key login", onOff(now.PubkeyAuth), onOff(*want.PubkeyAuth), !*want.PubkeyAuth)
 	}
 	if want.RootLogin != nil {
-		label := map[string]string{"no": "off", "prohibit-password": "with key only", "yes": "on"}
+		label := map[string]string{"no": "off", "forced-commands-only": "for fixed commands only", "prohibit-password": "with key only", "yes": "on"}
 		add("Root login", label[now.RootLogin], label[*want.RootLogin], rootRank[*want.RootLogin] > rootRank[now.RootLogin])
 	}
 	if want.Ports != nil {
 		add("SSH port", list(now.Ports, "22"), list(want.Ports, "22"), false)
 	}
 	if want.AllowUsers != nil {
-		weakens := len(now.AllowUsers) > 0 && len(*want.AllowUsers) == 0
-		if slices.Contains(*want.AllowUsers, "root") && len(now.AllowUsers) > 0 && !slices.Contains(now.AllowUsers, "root") {
-			weakens = true
-		}
+		// An empty list means everybody.
+		weakens := len(now.AllowUsers) > 0 && (len(*want.AllowUsers) == 0 ||
+			slices.ContainsFunc(*want.AllowUsers, func(u string) bool { return !slices.Contains(now.AllowUsers, u) }))
 		add("Allowed users", list(now.AllowUsers, "everybody"), list(*want.AllowUsers, "everybody"), weakens)
 	}
 	if want.MaxAuthTries != nil {

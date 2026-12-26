@@ -74,7 +74,8 @@ application with its database, under Services → Add an app (`POST /api/v1/devi
 
 1. The owner allows it once on the device with `workloads setup --allow-own-images`. The answer is a file of
    root on the device, so somebody who takes over Orbit cannot give this permission. Taking it back stops these
-   applications and keeps their data.
+   applications and keeps their data. Images of the templates need it too when they get other settings,
+   arguments or secrets than the template: many images start any program that a setting names.
 2. `POST …/workloads/image` turns a name such as `grafana/grafana:12` into a fixed digest and says which ports,
    folders and user the image has. The device asks the registry; core does not connect to addresses that
    somebody typed.

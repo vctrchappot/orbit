@@ -18,7 +18,7 @@ import (
 func sample() Workload {
 	return Workload{ID: "wl_0123456789ab", Name: "Game night", Revision: 1, Wanted: Running, Containers: []Container{{
 		Name: "server", Image: "docker.io/itzg/minecraft-server@sha256:" + strings.Repeat("4", 64),
-		Env: map[string]string{"TYPE": "VANILLA", "EULA": "TRUE", "MOTD": "Hello there; all"}, User: 1000,
+		Env: map[string]string{"TYPE": "VANILLA", "EULA": "TRUE"}, User: 1000,
 		MemoryMB: 3584, CPUs: 1.5, PIDs: 512, StopSeconds: 60,
 		Health:  Health{Command: []string{"mc-health"}, IntervalSeconds: 10, StartSeconds: 600},
 		Volumes: []Volume{{Name: "data", Path: "/data"}}, Ports: []Port{{Container: 25565, Host: PortMin}},
@@ -26,7 +26,9 @@ func sample() Workload {
 }
 
 func TestQuadletFiles(t *testing.T) {
-	files, err := Files(sample())
+	w := sample()
+	w.Containers[0].Env["MOTD"] = "Hello there; all"
+	files, err := Files(w)
 	if err != nil {
 		t.Fatal(err)
 	}

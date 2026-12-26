@@ -119,3 +119,15 @@ func TestDesktopFirewalls(t *testing.T) {
 		t.Fatal("an unreadable firewall must stay unknown")
 	}
 }
+
+// An adapter other than Tailscale's says nothing about who is behind it.
+func TestInterfaceDoesNotHideAPublicRule(t *testing.T) {
+	for name, want := range map[string]bool{"tailscale0": false, "Tailscale": false, "eth0": true, "Ethernet": true, "tailscale-guest": true} {
+		if (Rule{Action: "allow", Protocol: "tcp", Port: 22, Interface: name}).Public() != want {
+			t.Errorf("%s: want %v", name, want)
+		}
+	}
+	if (Rule{Action: "allow", Protocol: "tcp", Port: 22, Interface: "eth0", Source: "192.168.1.0/24"}).Public() {
+		t.Error("a home network is not the whole world")
+	}
+}

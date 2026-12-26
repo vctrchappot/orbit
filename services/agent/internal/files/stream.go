@@ -20,7 +20,7 @@ func (b *Browser) OpenRead(rootID, rel string) (*os.File, int64, error) {
 	if !ok {
 		return nil, 0, errors.New("unknown file root")
 	}
-	target, _, err := resolveExisting(root, rel)
+	target, _, err := b.resolveExisting(root, rel)
 	if err != nil {
 		return nil, 0, errors.New("file not found inside the allowlisted folder")
 	}
@@ -64,13 +64,13 @@ func (b *Browser) Create(rootID, rel string, overwrite bool) (*Upload, error) {
 	if parentRel == "." {
 		parentRel = ""
 	}
-	parent, _, err := resolveExisting(root, parentRel)
+	parent, _, err := b.resolveExisting(root, parentRel)
 	if err != nil {
 		return nil, errors.New("the target folder does not exist inside the allowlisted folder")
 	}
 	target := filepath.Join(parent, filepath.Base(cleaned))
-	if !isWithinRoot(root.absPath, target) {
-		return nil, errors.New("target escapes the allowlisted folder")
+	if !isWithinRoot(root.absPath, target) || b.closed(root, target) {
+		return nil, errors.New("this place is not open for uploads")
 	}
 	if fi, err := os.Lstat(target); err == nil {
 		if !fi.Mode().IsRegular() {

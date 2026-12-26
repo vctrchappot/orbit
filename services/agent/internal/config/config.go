@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/vctr/compute-hub/services/agent/internal/services"
@@ -53,6 +54,12 @@ func DefaultPath() string {
 	return defaultPath()
 }
 
+var deviceRE = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+// ValidDeviceID checks what the server calls this device. The id becomes part of
+// commands that a person starts with administrator rights.
+func ValidDeviceID(id string) bool { return deviceRE.MatchString(id) }
+
 func Load(path string) (Config, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -68,6 +75,9 @@ func Load(path string) (Config, error) {
 	}
 	if c.ServerURL == "" || c.AgentToken == "" || c.DeviceID == "" {
 		return Config{}, fmt.Errorf("config missing required fields (server_url, device_id, agent_token)")
+	}
+	if !ValidDeviceID(c.DeviceID) {
+		return Config{}, fmt.Errorf("config has an invalid device_id")
 	}
 	return c, nil
 }

@@ -84,7 +84,7 @@ func fetchHelper(cfg config.Config) (path string, cleanup func(), err error) {
 		return "", nil, err
 	}
 	cleanup = func() { _ = os.RemoveAll(dir) }
-	path, version, err := update.FetchHelper(context.Background(), update.HTTPSource{ServerURL: cfg.ServerURL, Token: cfg.AgentToken, Helper: true}, pub, runtime.GOOS, runtime.GOARCH, dir)
+	path, version, err := update.FetchHelper(context.Background(), update.HTTPSource{ServerURL: cfg.ServerURL, Token: cfg.AgentToken, Helper: true}, pub, runtime.GOOS, runtime.GOARCH, client.AgentVersion, dir)
 	if err != nil {
 		cleanup()
 		return "", nil, err
@@ -104,13 +104,36 @@ func serverKey(cfg config.Config) (string, error) {
 	return v.ServerKey, err
 }
 
+// windowsArg quotes one argument the way Windows programs take their command
+// line apart, so that it always stays one argument.
+func windowsArg(a string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	slashes := 0
+	for _, r := range a {
+		if r == '\\' {
+			slashes++
+			continue
+		}
+		if r == '"' {
+			slashes = 2*slashes + 1
+		}
+		b.WriteString(strings.Repeat(`\`, slashes))
+		slashes = 0
+		b.WriteRune(r)
+	}
+	b.WriteString(strings.Repeat(`\`, 2*slashes))
+	b.WriteByte('"')
+	return b.String()
+}
+
 // elevated starts the helper with administrator rights. The person at the
 // device grants them: with their password for sudo, or in the Windows dialog.
 func elevated(program string, args ...string) *exec.Cmd {
 	if runtime.GOOS == "windows" {
 		quoted := make([]string, len(args))
 		for i, a := range args {
-			quoted[i] = "'" + strings.ReplaceAll(`"`+a+`"`, "'", "''") + "'"
+			quoted[i] = "'" + strings.ReplaceAll(windowsArg(a), "'", "''") + "'"
 		}
 		script := "$p=Start-Process -FilePath '" + strings.ReplaceAll(program, "'", "''") + "' -ArgumentList " + strings.Join(quoted, ",") + " -Verb RunAs -Wait -PassThru; exit $p.ExitCode"
 		return exec.Command("powershell.exe", "-NoProfile", "-Command", script)

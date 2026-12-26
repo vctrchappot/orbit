@@ -1,3 +1,7 @@
 packages:
   - "apps/*"
   - "packages/*"
+
+# next pins an old version with known vulnerabilities; it is only used while building.
+overrides:
+  "next>postcss": "^8.5.35"
