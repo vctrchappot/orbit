@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -64,6 +65,12 @@ func (f *fakeEngine) write(id, volume, text string) {
 }
 
 func newBackupBench(t *testing.T) (*managerBench, *fakeEngine, Workload) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		// Workloads run on Linux only. Windows does not delete a file that another
+		// goroutine is reading, so these tests would fail there now and then.
+		t.Skip("backups are made on Linux only")
+	}
 	w := notes()
 	e := &fakeEngine{memory: 4096, own: true, state: map[string]string{}, data: map[string]string{}}
 	b := newManagerBench(t, e, filepath.Join(t.TempDir(), "list.json"))
