@@ -67,7 +67,7 @@ function DeviceRow({ device: d, probe, uptime }: { device: Device; probe?: Devic
           <span className="truncate">{d.is_demo ? "Demo record" : doingNow(d)}</span>
         </p>
         {uptime && <p className="text-sm text-muted-foreground">{formatShare(uptime)} uptime in 18 hours</p>}
-        <p className="truncate text-sm text-muted-foreground">{[osLabel(d.os), d.cpu_model].filter(Boolean).join(", ")}</p>
+        <p className="truncate text-sm text-muted-foreground">{[d.os_version || osLabel(d.os), d.cpu_model].filter(Boolean).join(", ")}</p>
       </div>
       <div className={cn("space-y-1 max-md:order-last max-md:col-span-2", !online && "max-md:hidden")}>
         {online && (
