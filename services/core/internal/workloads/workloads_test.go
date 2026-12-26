@@ -54,7 +54,7 @@ func TestEveryTemplateIsValid(t *testing.T) {
 			t.Fatal(tpl.ID, err)
 		}
 		if (Workload{Containers: containers}).Own() {
-			t.Errorf("%s: its image is missing in ShippedImages, so devices would refuse it", tpl.ID)
+			t.Errorf("%s: ShippedImages does not describe it, so devices would refuse it", tpl.ID)
 		}
 		for _, c := range containers {
 			if c.User == 0 || c.Root || c.Writable || len(c.Health.Command) == 0 {

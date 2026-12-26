@@ -60,7 +60,7 @@ export function changeOpen(status: SecurityChangeStatus): boolean {
 }
 
 export const FIREWALL_NAME: Record<string, string> = { ufw: "ufw", firewalld: "firewalld", macos: "macOS firewall", windows: "Windows firewall" };
-export const ROOT_LOGIN: Record<string, string> = { no: "Off", "prohibit-password": "Only with a key", yes: "Also with a password" };
+export const ROOT_LOGIN: Record<string, string> = { no: "Off", "forced-commands-only": "Only for fixed commands", "prohibit-password": "Only with a key", yes: "Also with a password" };
 export const SCOPE: Record<string, { label: string; open: boolean }> = {
   loopback: { label: "This device only", open: false },
   tailnet: { label: "Tailscale only", open: false },

@@ -48,9 +48,8 @@ type securityState struct {
 	synced   map[string]string    // key list a device last confirmed
 	retryAt  map[string]time.Time // when to try the keys again after an error
 	locks    map[string]*sync.Mutex
-	logins   map[string][]time.Time // failed sign-ins per address
-	ways     map[string]access      // what was tested before a change made by hand
-	deciding sync.Mutex             // one keep or undo at a time
+	ways     map[string]access // what was tested before a change made by hand
+	deciding sync.Mutex        // one keep or undo at a time
 
 	// Shortened and replaced by tests.
 	pause time.Duration
@@ -60,7 +59,7 @@ type securityState struct {
 func newSecurityState(cfg config.Config, logger *slog.Logger) *securityState {
 	st := &securityState{
 		scanned: map[string]time.Time{}, scanning: map[string]bool{}, probes: map[string]keyGrant{}, synced: map[string]string{},
-		retryAt: map[string]time.Time{}, locks: map[string]*sync.Mutex{}, logins: map[string][]time.Time{}, ways: map[string]access{},
+		retryAt: map[string]time.Time{}, locks: map[string]*sync.Mutex{}, ways: map[string]access{},
 		pause: 3 * time.Second, dial: trySSH,
 	}
 	path := cfg.HelperKeyPath
@@ -366,30 +365,10 @@ func (s *Server) drift(ctx context.Context, deviceID string, r security.Report) 
 
 // ---------- failed sign-ins to Orbit ----------
 
-func (s *Server) loginBlocked(r *http.Request) bool {
-	s.security.mu.Lock()
-	defer s.security.mu.Unlock()
-	ip, recent := audit.ClientIP(r), []time.Time{}
-	for _, t := range s.security.logins[ip] {
-		if time.Since(t) < loginWindow {
-			recent = append(recent, t)
-		}
-	}
-	if len(recent) == 0 {
-		delete(s.security.logins, ip)
-		return false
-	}
-	s.security.logins[ip] = recent
-	return len(recent) >= loginLimit
-}
-
-func (s *Server) noteFailedLogin(r *http.Request, email string) {
-	ip := audit.ClientIP(r)
-	s.security.mu.Lock()
-	s.security.logins[ip] = append(s.security.logins[ip], time.Now())
-	n := len(s.security.logins[ip])
-	s.security.mu.Unlock()
+// noteFailedLogin tells the administrators once an address reaches the limit.
+func (s *Server) noteFailedLogin(r *http.Request, email string, n int) {
 	if n == loginLimit {
+		ip := audit.ClientIP(r)
 		s.send(context.WithoutCancel(r.Context()), notify.Message{Kind: model.NotifySecurity, Title: "Many failed sign-ins to Orbit", URL: "/activity", Topic: "orbit-logins:" + ip,
 			Body: fmt.Sprintf("%d attempts from %s, the last one for %s. Orbit refuses more for a few minutes.", n, ip, email)})
 	}

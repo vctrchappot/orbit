@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -211,5 +212,16 @@ func TestNoNewPrivileges(t *testing.T) {
 		if noNewPrivileges(path) != want {
 			t.Errorf("%q: want %v", content, want)
 		}
+	}
+}
+
+func TestAbsurdSizesDoNotWrapAround(t *testing.T) {
+	m := New(Options{Enabled: true, CPUs: 4, MemoryMB: 4096, MaxJobs: 2}, slog.New(slog.DiscardHandler))
+	e := engine{cpus: 8, memoryMB: 8192}
+	if err := m.admit(e, Request{Name: "a", CPUs: 1, MemoryMB: 1024}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.admit(e, Request{Name: "b", CPUs: math.MaxInt, MemoryMB: math.MaxInt}, nil); err == nil {
+		t.Fatal("more than the whole device")
 	}
 }

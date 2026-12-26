@@ -22,8 +22,11 @@ var migrationsFS embed.FS
 func Open(ctx context.Context, path string, logger *slog.Logger) (*sql.DB, error) {
 	if path != ":memory:" && !strings.HasPrefix(path, "file::memory:") {
 		dir := filepath.Dir(path)
-		if err := os.MkdirAll(dir, 0o750); err != nil {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return nil, fmt.Errorf("create database directory %s: %w", dir, err)
+		}
+		if err := private(path); err != nil {
+			return nil, fmt.Errorf("protect the database: %w", err)
 		}
 	}
 
@@ -53,6 +56,23 @@ func Open(ctx context.Context, path string, logger *slog.Logger) (*sql.DB, error
 	}
 
 	return sqlDB, nil
+}
+
+// private makes the database readable for its own account only: it holds
+// password and token hashes. SQLite gives its other files the same mode.
+func private(path string) error {
+	name, _, _ := strings.Cut(strings.TrimPrefix(path, "file:"), "?")
+	f, err := os.OpenFile(name, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return err
+	}
+	_ = f.Close()
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		if err := os.Chmod(name+suffix, 0o600); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return nil
 }
 
 func migrate(ctx context.Context, sqlDB *sql.DB, logger *slog.Logger) error {

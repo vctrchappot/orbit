@@ -2,13 +2,16 @@ package update
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -104,5 +107,15 @@ func TestInstallVerifiesAndRestores(t *testing.T) {
 				t.Fatalf("leftover files: %v", entries)
 			}
 		})
+	}
+}
+
+func TestOldHelperIsRefused(t *testing.T) {
+	pub, key, _ := ed25519.GenerateKey(nil)
+	raw := []byte(`{"version":"1.2.0","artifacts":[{"os":"linux","arch":"amd64","name":"orbit-helper","size":1,"sha256":"` + strings.Repeat("0", 64) + `"}]}`)
+	src := fakeSource{manifest: raw, sig: base64.StdEncoding.EncodeToString(ed25519.Sign(key, raw))}
+	_, _, err := FetchHelper(context.Background(), src, pub, "linux", "amd64", "1.3.0", t.TempDir())
+	if err == nil || !strings.Contains(err.Error(), "older") {
+		t.Fatal(err)
 	}
 }

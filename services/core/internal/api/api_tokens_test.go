@@ -35,8 +35,9 @@ func TestScopedAPITokensAndAuditTrail(t *testing.T) {
 
 	// 1. Mint a read-only MCP token
 	roResp := postJSON(t, client, ts.URL+"/api/v1/api-tokens", map[string]any{
-		"name":   "MCP Read Only",
-		"scopes": []string{"read:devices", "read:audit"},
+		"name":     "MCP Read Only",
+		"password": "a-very-strong-password-123",
+		"scopes":   []string{"read:devices", "read:audit"},
 	})
 	var roData struct {
 		APIToken model.APIToken `json:"api_token"`
@@ -79,8 +80,9 @@ func TestScopedAPITokensAndAuditTrail(t *testing.T) {
 
 	// 2. Mint a token with write:wake scope and verify wake succeeds + logs actor_type="mcp"
 	rwResp := postJSON(t, client, ts.URL+"/api/v1/api-tokens", map[string]any{
-		"name":   "MCP Wake",
-		"scopes": []string{"read:devices", "write:wake"},
+		"name":     "MCP Wake",
+		"password": "a-very-strong-password-123",
+		"scopes":   []string{"read:devices", "write:wake"},
 	})
 	var rwData struct {
 		APIToken model.APIToken `json:"api_token"`

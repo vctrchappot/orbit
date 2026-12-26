@@ -104,6 +104,8 @@ type OpenConfig struct {
 	IdleTTL    time.Duration
 	MaxTTL     time.Duration
 	DialTimout time.Duration
+	// CheckHostKey decides whether the device is the one it claims to be.
+	CheckHostKey func(fingerprint string) error
 }
 
 type LiveSSH struct {
@@ -197,6 +199,9 @@ func (b *Broker) OpenSSH(ctx context.Context, cfg OpenConfig) (*LiveSSH, error) 
 	if cfg.Signer == nil {
 		return nil, errors.New("ssh signer is required")
 	}
+	if cfg.CheckHostKey == nil {
+		return nil, errors.New("a host key check is required")
+	}
 	if cfg.Cols <= 0 {
 		cfg.Cols = 100
 	}
@@ -220,9 +225,11 @@ func (b *Broker) OpenSSH(ctx context.Context, cfg OpenConfig) (*LiveSSH, error) 
 		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
 			sum := sha256.Sum256(key.Marshal())
 			hostFP = "SHA256:" + base64.RawStdEncoding.EncodeToString(sum[:])
-			return nil
+			return cfg.CheckHostKey(hostFP)
 		},
-		Timeout: cfg.DialTimout,
+		// A fixed order, so that a device with several keys always shows the same one.
+		HostKeyAlgorithms: []string{ssh.KeyAlgoED25519, ssh.KeyAlgoECDSA256, ssh.KeyAlgoECDSA384, ssh.KeyAlgoECDSA521, ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSASHA256},
+		Timeout:           cfg.DialTimout,
 	}
 
 	addr := net.JoinHostPort(ip.String(), fmt.Sprintf("%d", cfg.Port))

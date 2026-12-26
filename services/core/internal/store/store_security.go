@@ -446,6 +446,10 @@ func (s *Store) SetUserDisabled(ctx context.Context, id string, disabled bool) e
 
 func (s *Store) DeleteUser(ctx context.Context, id string) error {
 	return s.ChangeUser(ctx, id, func(tx *sql.Tx) error {
+		// What the person set up to run by itself stops, until somebody turns it on again.
+		if _, err := tx.ExecContext(ctx, `UPDATE workflows SET enabled = 0 WHERE created_by_user_id = ? AND (schedule_kind != 'manual' OR trigger_json != '')`, id); err != nil {
+			return err
+		}
 		return affected(tx.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, id))
 	})
 }
@@ -462,6 +466,24 @@ func (s *Store) WasSeen(ctx context.Context, deviceID, kind, value string) (bool
 	var n int
 	err := s.db.QueryRowContext(ctx, `SELECT COUNT(1) FROM security_seen WHERE device_id = ? AND kind = ? AND value = ?`, deviceID, kind, value).Scan(&n)
 	return n > 0, err
+}
+
+// TrustHostKey remembers the first SSH host key seen at an address of a device
+// and reports whether this one is the same. accept replaces the known key.
+func (s *Store) TrustHostKey(ctx context.Context, deviceID, address, fingerprint, accept string) (bool, error) {
+	kind := "host_key:" + address
+	if fingerprint == accept {
+		if _, err := s.db.ExecContext(ctx, `DELETE FROM security_seen WHERE device_id = ? AND kind = ?`, deviceID, kind); err != nil {
+			return false, err
+		}
+	}
+	if _, err := s.db.ExecContext(ctx, `
+		INSERT INTO security_seen (device_id, kind, value, first_seen_at)
+		SELECT ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM security_seen WHERE device_id = ? AND kind = ?)
+	`, deviceID, kind, fingerprint, formatTime(time.Now()), deviceID, kind); err != nil {
+		return false, err
+	}
+	return s.WasSeen(ctx, deviceID, kind, fingerprint)
 }
 
 // NoteSSHKeyProblem says why a device does not have the wanted state yet.

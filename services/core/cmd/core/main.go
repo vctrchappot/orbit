@@ -298,6 +298,7 @@ func runServer() error {
 			case <-t.C:
 				pruneMetrics()
 				_ = st.PruneExpiredSessions(ctx)
+				srv.CutEndedSessions(ctx)
 			}
 		}
 	}()

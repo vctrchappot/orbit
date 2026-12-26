@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/pem"
+	"errors"
 	"io"
 	"net"
 	"strings"
@@ -72,11 +73,7 @@ func TestBrokerOpenSSHAndTerminate(t *testing.T) {
 	}
 	defer ln.Close()
 
-	go func() {
-		conn, err := ln.Accept()
-		if err != nil {
-			return
-		}
+	serve := func(conn net.Conn) {
 		_, chans, reqs, err := ssh.NewServerConn(conn, serverCfg)
 		if err != nil {
 			return
@@ -114,6 +111,15 @@ func TestBrokerOpenSSHAndTerminate(t *testing.T) {
 				}
 			}()
 		}
+	}
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go serve(conn)
+		}
 	}()
 
 	signer, err := ParseSigner(string(pemBytes), "", "")
@@ -123,6 +129,14 @@ func TestBrokerOpenSSHAndTerminate(t *testing.T) {
 
 	broker := NewBroker()
 	port := ln.Addr().(*net.TCPAddr).Port
+	refused := errors.New("not this key")
+	if _, err := broker.OpenSSH(context.Background(), OpenConfig{Host: "127.0.0.1", Port: port, Username: "vctr", Signer: signer}); err == nil {
+		t.Fatal("connected without a host key check")
+	}
+	if _, err := broker.OpenSSH(context.Background(), OpenConfig{Host: "127.0.0.1", Port: port, Username: "vctr", Signer: signer,
+		CheckHostKey: func(string) error { return refused }}); !errors.Is(err, refused) {
+		t.Fatalf("a refused host key: %v", err)
+	}
 	live, err := broker.OpenSSH(context.Background(), OpenConfig{
 		SessionID: "ses_test",
 		Host:      "127.0.0.1",
@@ -133,6 +147,8 @@ func TestBrokerOpenSSHAndTerminate(t *testing.T) {
 		Rows:      24,
 		IdleTTL:   2 * time.Minute,
 		MaxTTL:    5 * time.Minute,
+
+		CheckHostKey: func(string) error { return nil },
 	})
 	if err != nil {
 		t.Fatalf("OpenSSH failed: %v", err)

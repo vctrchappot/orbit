@@ -138,8 +138,10 @@ func (in Installer) Install(ctx context.Context, actionID string) (Pending, erro
 	return p, nil
 }
 
-// FetchHelper downloads the verified helper for this platform into dir.
-func FetchHelper(ctx context.Context, src Source, pub ed25519.PublicKey, goos, goarch, dir string) (path, version string, err error) {
+// FetchHelper downloads the verified helper for this platform into dir. It gets
+// administrator rights, so an old release with known mistakes is refused even
+// though its signature is still valid.
+func FetchHelper(ctx context.Context, src Source, pub ed25519.PublicKey, goos, goarch, agent, dir string) (path, version string, err error) {
 	raw, sig, err := src.Manifest(ctx)
 	if err != nil {
 		return "", "", fmt.Errorf("fetch the helper: %w", err)
@@ -147,6 +149,9 @@ func FetchHelper(ctx context.Context, src Source, pub ed25519.PublicKey, goos, g
 	m, err := VerifyHelper(pub, raw, sig)
 	if err != nil {
 		return "", "", err
+	}
+	if Newer(agent, m.Version) {
+		return "", "", fmt.Errorf("the server offers helper %s, which is older than this agent (%s); update the server first", m.Version, agent)
 	}
 	for _, a := range m.Artifacts {
 		if a.OS == goos && a.Arch == goarch {

@@ -12,6 +12,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -202,10 +203,15 @@ func NewRunner(cfg config.Config, logger *slog.Logger) *Runner {
 		cfg:      cfg,
 		logger:   logger,
 		prober:   prober,
-		browser:  files.NewBrowser(cfg.FileRoots, cfg.AllowFileWrite),
+		browser:  files.NewBrowser(cfg.FileRoots, cfg.AllowFileWrite, filepath.Dir(config.DefaultPath())),
 		ci: ci.New(ci.Options{Enabled: cfg.AllowCI, CPUs: cfg.CICPUs, MemoryMB: cfg.CIMemoryMB,
 			MaxJobs: cfg.CIMaxJobs, Image: cfg.CIImage, AllowSudo: cfg.CIAllowSudo}, logger),
 	}
+}
+
+// KeepPrivate closes the agent's configuration for the file browser.
+func (r *Runner) KeepPrivate(configPath string) {
+	r.browser = files.NewBrowser(r.cfg.FileRoots, r.cfg.AllowFileWrite, configPath, filepath.Dir(config.DefaultPath()))
 }
 
 // EnablePauses lets the agent explain times without reports. path keeps its notes.

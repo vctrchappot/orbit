@@ -5,8 +5,10 @@
 Orbit's control plane brokers short-lived SSH PTY sessions (`/api/v1/devices/{id}/sessions` → `/api/v1/sessions/{id}/ws`) without adding any unrestricted shell execution API to the node agent.
 
 ### Security Controls
+- **Only the device itself**: The target must be an address of the device (entered in its settings, detected, or on one of its physical adapters), so a session cannot lead around the access rules of another device or to the server.
 - **Private & Tailscale targets only**: The broker validates that the target IP is RFC1918 LAN, Tailscale CGNAT (`100.64.0.0/10`), link-local, or loopback. Public internet IPs are rejected.
-- **No stored user SSH keys**: Per-session PEM keys (and optional passphrases) pasted in the UI are held strictly in memory for a single handshake inside a 60-second one-time ticket, then discarded. Optionally, the owner may configure a local `0600` key file on the VIVO laptop via `COMPUTE_HUB_SSH_KEY_PATH`.
+- **No stored user SSH keys**: Per-session PEM keys (and optional passphrases) pasted in the UI are held strictly in memory for a single handshake inside a 60-second one-time ticket, then discarded. Optionally, the owner may configure a local `0600` key file on the server via `COMPUTE_HUB_SSH_KEY_PATH`. Only an admin can use that key, and only after entering their password again.
+- **Known host keys**: Orbit remembers the host key of the first connection to an address. If another one appears, it does not connect and shows the new fingerprint; you can trust it if you set the device up again.
 - **Automatic timeouts & instant termination**: Sessions enforce `COMPUTE_HUB_SESSION_IDLE_TTL` (default `15m`) and `COMPUTE_HUB_SESSION_MAX_TTL` (default `60m`), and can be terminated immediately via `POST /api/v1/sessions/{id}/terminate`.
 - **Full audit trail**: Every session request, open (including server host key SHA-256 fingerprint), close, failure, and termination is recorded in `remote_sessions` and `audit_logs`.
 
@@ -32,6 +34,7 @@ Restart the agent after changing local opt-ins.
 
 ### Safety Guarantees
 - Canonicalized `filepath.EvalSymlinks` + `filepath.Rel` checks block `..` traversal and symlinks pointing outside allowlisted roots.
+- The agent's own configuration is never shared, and neither is a `.ssh` folder inside a shared one. To share `.ssh`, name it as a root yourself.
 - Special files (sockets, FIFOs, devices) are skipped.
 - Reads and uploads are capped at **5 MiB**, verified end-to-end with **SHA-256**, and written atomically via temp file + rename.
 - Every directory listing, file read/download, and upload is RBAC-enforced (`operator`+ for read, `admin` for upload) and logged in `audit_logs`.

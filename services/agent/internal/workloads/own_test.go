@@ -357,3 +357,21 @@ func TestRealRegistry(t *testing.T) {
 		t.Logf("%s: %+v %v", name, info, err)
 	}
 }
+
+// The images of the templates can run anything, given the right settings.
+func TestOtherUseOfAShippedImageNeedsPermission(t *testing.T) {
+	for name, change := range map[string]func(*Container){
+		"another setting":      func(c *Container) { c.Env = map[string]string{"CUSTOM_SERVER": "x"} },
+		"options in a value":   func(c *Container) { c.Env = map[string]string{"MEMORY": "1G -javaagent:x"} },
+		"an address":           func(c *Container) { c.Env = map[string]string{"TYPE": "https://example.com/x"} },
+		"a secret":             func(c *Container) { c.Secrets = []SecretRef{{Env: "OPS", Name: "ops"}} },
+		"arguments":            func(c *Container) { c.Args = []string{"sh"} },
+		"another check":        func(c *Container) { c.Health.Command = []string{"sh", "-c", "x"} },
+		"a similar image name": func(c *Container) { c.Image = strings.Replace(c.Image, "itzg/", "itzg2/", 1) },
+	} {
+		w := sample()
+		if change(&w.Containers[0]); !w.Own() {
+			t.Errorf("%s does not need the owner's permission", name)
+		}
+	}
+}

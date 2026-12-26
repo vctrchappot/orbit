@@ -154,26 +154,11 @@ func (s *Server) handleRemoteTicket(w http.ResponseWriter, r *http.Request) {
 
 // passwordAttempt allows five failures per user in five minutes.
 func (s *Server) passwordAttempt(userID string, verify func() bool) bool {
-	s.ticketMu.Lock()
-	recent := s.passwordFailures[userID][:0]
-	for _, t := range s.passwordFailures[userID] {
-		if time.Since(t) < 5*time.Minute {
-			recent = append(recent, t)
-		}
-	}
-	s.passwordFailures[userID] = recent
-	blocked := len(recent) >= 5
-	s.ticketMu.Unlock()
-	if blocked {
+	if _, ok := s.passwordGuesses.begin(userID); !ok || !verify() {
 		return false
 	}
-	if verify() {
-		return true
-	}
-	s.ticketMu.Lock()
-	s.passwordFailures[userID] = append(s.passwordFailures[userID], time.Now())
-	s.ticketMu.Unlock()
-	return false
+	s.passwordGuesses.succeeded(userID)
+	return true
 }
 
 func (s *Server) redeemTicket(r *http.Request, kind string) bool {
@@ -254,7 +239,7 @@ func (s *Server) browserStream(w http.ResponseWriter, r *http.Request, dev model
 	conn.SetReadLimit(1 << 20)
 	started := time.Now()
 	s.auditRemote(r, dev, "remote."+kind+".opened", "success", nil)
-	ctx, done := s.track(r.Context(), userFromCtx(r), dev.ID, routePermissions[r.Pattern], model.RoleAdmin)
+	ctx, done := s.track(r, userFromCtx(r), dev.ID, routePermissions[r.Pattern], model.RoleAdmin)
 	pipe(ctx, conn, st.Conn)
 	done()
 	s.auditRemote(r, dev, "remote."+kind+".closed", "success", map[string]any{"seconds": int(time.Since(started).Seconds())})

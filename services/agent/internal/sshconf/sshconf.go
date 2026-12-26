@@ -253,7 +253,7 @@ func (p Parsed) Effective() Effective {
 		AllowUsers:    []string{},
 		Overrides:     p.Overrides,
 	}
-	if e.RootLogin == "without-password" || e.RootLogin == "forced-commands-only" {
+	if e.RootLogin == "without-password" {
 		e.RootLogin = "prohibit-password"
 	}
 	if n, err := strconv.Atoi(p.first("maxauthtries", "6")); err == nil {

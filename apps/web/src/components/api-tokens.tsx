@@ -40,6 +40,7 @@ export function ApiTokens() {
   const [name, setName] = useState("");
   const [scopes, setScopes] = useState(READ_SCOPES);
   const [days, setDays] = useState("90");
+  const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [issued, setIssued] = useState("");
@@ -63,6 +64,7 @@ export function ApiTokens() {
     setName("");
     setScopes(READ_SCOPES);
     setDays("90");
+    setPassword("");
     setError("");
     setIssued("");
     setCreating(true);
@@ -77,7 +79,7 @@ export function ApiTokens() {
     setBusy(true);
     setError("");
     try {
-      setIssued((await api.createApiToken({ name: name.trim(), scopes, expires_in_days: Number(days) })).token);
+      setIssued((await api.createApiToken({ name: name.trim(), scopes, expires_in_days: Number(days), password })).token);
       await load();
     } catch (err) {
       setError(errorText(err, "Could not create the token"));
@@ -207,6 +209,9 @@ export function ApiTokens() {
                 </label>
               ))}
             </fieldset>
+            <Field label="Your Orbit password" htmlFor="token-password">
+              <Input id="token-password" type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
+            </Field>
             <FormError>{error}</FormError>
           </form>
         )}

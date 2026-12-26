@@ -2,6 +2,7 @@ package model
 
 import (
 	"net"
+	"slices"
 	"strings"
 )
 
@@ -108,6 +109,22 @@ func (d Device) TailnetAddress() string {
 		return s
 	}
 	return d.DetectedTailscaleIP
+}
+
+// HasAddress reports whether ip belongs to the device: entered by a person,
+// detected, or on one of its physical adapters.
+func (d Device) HasAddress(ip net.IP) bool {
+	known := []string{d.TailscaleIP, d.LANIP, d.DetectedTailscaleIP, d.DetectedLANIP}
+	if d.Metrics != nil {
+		for _, i := range d.Metrics.Interfaces {
+			if i.Physical() {
+				for _, a := range i.IPv4 {
+					known = append(known, a.IP)
+				}
+			}
+		}
+	}
+	return slices.ContainsFunc(known, func(s string) bool { return ip.Equal(net.ParseIP(strings.TrimSpace(s))) })
 }
 
 // Subnets lists the local networks the device's physical adapters are on.

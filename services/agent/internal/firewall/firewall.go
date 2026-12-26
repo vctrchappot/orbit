@@ -111,9 +111,15 @@ func (r Rule) Validate() error {
 	return nil
 }
 
-// Public reports whether a rule lets the whole world in.
+// onTailscale reports whether only the tailnet can use the rule. No other
+// adapter says who is behind it.
+func (r Rule) onTailscale() bool {
+	return strings.EqualFold(r.Interface, "tailscale0") || strings.EqualFold(r.Interface, "Tailscale")
+}
+
+// Public reports whether a rule may let the whole world in.
 func (r Rule) Public() bool {
-	if r.Action != "allow" || r.Interface != "" {
+	if r.Action != "allow" || r.onTailscale() {
 		return false
 	}
 	if r.Source == "" {

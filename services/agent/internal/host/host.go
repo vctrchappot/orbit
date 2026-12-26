@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -30,10 +31,34 @@ type System interface {
 type Real struct{}
 
 func (Real) OS() string                            { return runtime.GOOS }
-func (Real) ReadFile(path string) ([]byte, error)  { return os.ReadFile(path) }
 func (Real) Remove(path string) error              { return os.Remove(path) }
 func (Real) Glob(pattern string) ([]string, error) { return filepath.Glob(pattern) }
 func (Real) Exists(path string) bool               { _, err := os.Stat(path); return err == nil }
+
+// maxFile is far above any file that this code has to read.
+const maxFile = 16 << 20
+
+// ReadFile reads regular files only. Some belong to other users, who could put
+// a pipe or an endless device there to hold up a privileged reader.
+func (Real) ReadFile(path string) ([]byte, error) {
+	f, err := openNow(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", path)
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, maxFile+1))
+	if err == nil && len(raw) > maxFile {
+		err = fmt.Errorf("%s is too large", path)
+	}
+	return raw, err
+}
 
 // WriteFile replaces a file in one step, so no reader ever sees half of it. On
 // Windows it writes in place, because a new file would lose the access list.

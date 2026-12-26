@@ -114,6 +114,11 @@ Only a signed-in admin can change settings, keys, rules and people. Applying a c
 rotating a key and adding a person or giving them more also need the password. API tokens and MCP
 can neither read nor change the security of a device.
 
+Creating an API token needs the password too, because a token outlives the browser session. Signing
+out or changing a password ends open terminals, screens and forwards of that session at once. When a
+person is disabled or gets a lower role, their automations lose the rights as well. Deleting a person
+switches off what they had set up to run by itself.
+
 ## Platforms
 
 | | Linux | macOS | Windows |
@@ -129,3 +134,16 @@ can neither read nor change the security of a device.
 `helper.key` beside the database signs the changes (`COMPUTE_HUB_HELPER_KEY` moves it).
 Whoever has it and an agent's connection can send changes a helper accepts, so keep it private.
 If it is lost, run `helper setup` again on each device.
+
+## Releases
+
+CI only makes a draft. `make publish-release TAG=vX.Y.Z` runs on the machine with the release key: it
+builds all programs again from the tag, compares them byte by byte with the draft, and signs only if they
+are the same. Anybody can check a published release the same way:
+
+```bash
+gh release download vX.Y.Z --dir release
+scripts/verify-release.sh vX.Y.Z release
+```
+
+The web app is not part of that comparison, because Next.js does not build the same bytes twice.

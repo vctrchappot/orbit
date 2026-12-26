@@ -107,6 +107,7 @@ func (s *Server) handleCreateAPIToken(w http.ResponseWriter, r *http.Request) {
 		Role          model.Role `json:"role"`
 		Scopes        []string   `json:"scopes"`
 		ExpiresInDays *int       `json:"expires_in_days"`
+		Password      string     `json:"password"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_body", "Invalid JSON payload")
@@ -164,6 +165,10 @@ func (s *Server) handleCreateAPIToken(w http.ResponseWriter, r *http.Request) {
 		exp = &t
 	}
 
+	// A token outlives the browser session, so an open browser is not enough.
+	if !s.confirmPassword(w, r, req.Password) {
+		return
+	}
 	tok, raw, err := s.store.CreateAPIToken(r.Context(), name, u.ID, role, dedup, exp)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to create API token")

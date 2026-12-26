@@ -507,7 +507,7 @@ func TestSecurityIsForPeopleOnly(t *testing.T) {
 	d := newFakeDevice(t, b.ts, b.client, "box", true, nil)
 	b.scan(d)
 	var tok struct{ Token string }
-	decodeBody(t, postJSON(t, b.client, b.ts.URL+"/api/v1/api-tokens", map[string]any{"name": "all", "role": "operator", "scopes": []string{"read:devices", "write:actions", "write:wake"}, "expires_in_days": 1}), http.StatusCreated, &tok)
+	decodeBody(t, postJSON(t, b.client, b.ts.URL+"/api/v1/api-tokens", map[string]any{"name": "all", "role": "operator", "scopes": []string{"read:devices", "write:actions", "write:wake"}, "expires_in_days": 1, "password": ownerPassword}), http.StatusCreated, &tok)
 	_, viewer := addUser(t, b.ts, b.client, "viewer@example.com", model.RoleViewer)
 	_, operator := addUser(t, b.ts, b.client, "operator@example.com", model.RoleOperator)
 	dev := "/api/v1/devices/" + d.deviceID + "/security"
@@ -554,7 +554,7 @@ func TestAccessRules(t *testing.T) {
 	e := newFakeDevice(t, b.ts, b.client, "other", false, nil)
 	user, op := addUser(t, b.ts, b.client, "operator@example.com", model.RoleOperator)
 	var tok struct{ Token string }
-	decodeBody(t, postJSON(t, b.client, b.ts.URL+"/api/v1/api-tokens", map[string]any{"name": "mcp", "role": "operator", "scopes": []string{"write:actions"}, "expires_in_days": 1}), http.StatusCreated, &tok)
+	decodeBody(t, postJSON(t, b.client, b.ts.URL+"/api/v1/api-tokens", map[string]any{"name": "mcp", "role": "operator", "scopes": []string{"write:actions"}, "expires_in_days": 1, "password": ownerPassword}), http.StatusCreated, &tok)
 	rule := func(body map[string]any) string {
 		t.Helper()
 		var out struct{ Rule model.AccessRule }
@@ -655,7 +655,7 @@ func TestWithdrawnAccessEndsConnections(t *testing.T) {
 	b := newSecurityBench(t)
 	user, op := addUser(t, b.ts, b.client, "operator@example.com", model.RoleOperator)
 	open := func(perm string) context.Context {
-		ctx, done := b.srv.track(context.Background(), user, "dev", perm, model.RoleOperator)
+		ctx, done := b.srv.track(httptest.NewRequest("GET", "/", nil), user, "dev", perm, model.RoleOperator)
 		t.Cleanup(done)
 		return ctx
 	}

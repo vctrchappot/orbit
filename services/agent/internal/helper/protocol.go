@@ -36,6 +36,9 @@ const (
 
 const signingContext = "orbit-helper-v1\n"
 
+// maxActor bounds the only free text of a command. It goes into the log.
+const maxActor = 256
+
 // maxCommandAge bounds how long a signed command can be used.
 const maxCommandAge = 5 * time.Minute
 
@@ -175,7 +178,7 @@ func Open(pub ed25519.PublicKey, deviceID string, e Envelope, now time.Time) (Co
 	switch {
 	case c.DeviceID != deviceID:
 		return Command{}, refuse("wrong_device", "The command is meant for another device.")
-	case !nonceRE.MatchString(c.Nonce) || (c.ChangeID != "" && !changeRE.MatchString(c.ChangeID)) || (c.BackupID != "" && !changeRE.MatchString(c.BackupID)):
+	case len(c.Actor) > maxActor || !nonceRE.MatchString(c.Nonce) || (c.ChangeID != "" && !changeRE.MatchString(c.ChangeID)) || (c.BackupID != "" && !changeRE.MatchString(c.BackupID)):
 		return Command{}, refuse("bad_command", "The command is malformed.")
 	case now.Sub(c.IssuedAt) > maxCommandAge || c.IssuedAt.Sub(now) > maxCommandAge:
 		return Command{}, refuse("expired", "The command is too old, or the clocks of the server and this device differ by more than five minutes.")

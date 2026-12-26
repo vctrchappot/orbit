@@ -2,8 +2,21 @@ import type { NextConfig } from "next";
 
 const apiTarget = process.env.COMPUTE_HUB_CORE_URL || "http://127.0.0.1:8080";
 
+// Nobody may put the dashboard into a frame and have people click on it unseen,
+// and no injected tag may load a plug-in or move the address of our scripts.
+const securityHeaders = [
+  { key: "Content-Security-Policy", value: "frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'" },
+  { key: "X-Frame-Options", value: "DENY" },
+  { key: "X-Content-Type-Options", value: "nosniff" },
+  { key: "Referrer-Policy", value: "same-origin" },
+];
+
 const nextConfig: NextConfig = {
   output: "standalone",
+  poweredByHeader: false,
+  async headers() {
+    return [{ source: "/:path*", headers: securityHeaders }];
+  },
   transpilePackages: ["@compute-hub/ui", "@compute-hub/api-client"],
   webpack(config, { isServer }) {
     // noVNC uses top-level await; every browser that can run the viewer supports async.

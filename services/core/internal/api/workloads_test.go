@@ -337,7 +337,7 @@ func TestWorkloadRights(t *testing.T) {
 	}
 	// API tokens (and with them the MCP server) have no way in.
 	var api struct{ Token string }
-	decodeBody(t, sendAs(t, b.client, "POST", b.ts.URL+"/api/v1/api-tokens", "", map[string]any{"name": "t", "role": "admin", "scopes": []string{"read:devices", "write:actions"}}), http.StatusCreated, &api)
+	decodeBody(t, sendAs(t, b.client, "POST", b.ts.URL+"/api/v1/api-tokens", "", map[string]any{"name": "t", "role": "admin", "scopes": []string{"read:devices", "write:actions"}, "password": ownerPassword}), http.StatusCreated, &api)
 	decodeBody(t, sendAs(t, &http.Client{}, "GET", b.url, api.Token, nil), http.StatusUnauthorized, nil)
 	decodeBody(t, sendAs(t, &http.Client{}, "PUT", one+"/state", api.Token, stop), http.StatusUnauthorized, nil)
 

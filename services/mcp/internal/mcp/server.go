@@ -10,7 +10,10 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"net/url"
+	"os"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -508,10 +511,49 @@ func (s *Server) doAPI(ctx context.Context, method, path string, body any) (stri
 	return string(raw), false
 }
 
+// safeServer refuses to send the token in the clear. Inside a tailnet, plain
+// http is encrypted by Tailscale.
+func safeServer(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
+		return errors.New("COMPUTE_HUB_URL must look like https://host.example.ts.net")
+	}
+	if u.Scheme == "https" || u.Hostname() == "localhost" || strings.HasSuffix(u.Hostname(), ".ts.net") {
+		return nil
+	}
+	ip, err := netip.ParseAddr(u.Hostname())
+	if err == nil && (ip.IsLoopback() || netip.MustParsePrefix("100.64.0.0/10").Contains(ip) || netip.MustParsePrefix("fd7a:115c:a1e0::/48").Contains(ip)) {
+		return nil
+	}
+	return errors.New("use https: plain http is only allowed for this computer and inside your tailnet")
+}
+
+// ReadTokenFile reads a token that only its owner can read.
+func ReadTokenFile(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return "", err
+	}
+	// Windows has access lists instead of these modes.
+	if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
+		return "", fmt.Errorf("other accounts can read %s; run: chmod 600 %s", path, path)
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, 4096))
+	return strings.TrimSpace(string(raw)), err
+}
+
 // ValidateConfig checks basic configuration invariants before serving.
 func ValidateConfig(cfg Config) error {
 	if strings.TrimSpace(cfg.ServerURL) == "" {
 		return errors.New("COMPUTE_HUB_URL is required")
+	}
+	if err := safeServer(strings.TrimSpace(cfg.ServerURL)); err != nil {
+		return err
 	}
 	if strings.TrimSpace(cfg.Token) == "" {
 		return errors.New("COMPUTE_HUB_MCP_TOKEN (or COMPUTE_HUB_MCP_TOKEN_FILE) is required")

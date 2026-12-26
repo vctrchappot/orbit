@@ -10,13 +10,24 @@ interface Frame {
   host_key_fp?: string;
   idle_timeout_s?: number;
   message?: string;
+  changed_host_key?: string;
 }
 
 const fromBase64 = (text: string) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
 const toBase64 = (bytes: Uint8Array) => btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join(""));
 
 /** An SSH session with the user's own key, which the server opens. */
-export function SshTerminal({ session, wsPath, onEnded }: { session: RemoteSession; wsPath: string; onEnded: () => void }) {
+export function SshTerminal({
+  session,
+  wsPath,
+  onEnded,
+  onHostKeyChanged,
+}: {
+  session: RemoteSession;
+  wsPath: string;
+  onEnded: () => void;
+  onHostKeyChanged: (fingerprint: string) => void;
+}) {
   const connect = (out: TerminalOutput): TerminalLink => {
     const ws = new WebSocket(buildWsUrl(wsPath, process.env.NEXT_PUBLIC_CORE_WS_URL || undefined));
     const encoder = new TextEncoder();
@@ -40,6 +51,7 @@ export function SshTerminal({ session, wsPath, onEnded }: { session: RemoteSessi
         out.write(fromBase64(msg.data_b64));
       } else if (msg.type === "error") {
         out.end(msg.message || "Could not connect");
+        if (msg.changed_host_key) onHostKeyChanged(msg.changed_host_key);
       } else if (msg.type === "closed") {
         out.end("Session ended");
       }
