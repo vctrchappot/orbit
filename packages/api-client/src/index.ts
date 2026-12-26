@@ -168,6 +168,8 @@ export type ServiceId =
   | "portainer"
   | "postgres"
   | "redis"
+  /** What the device's own system keeps running, see units. */
+  | "system"
   | "process";
 
 /** A program or system service the device's owner registered on the device. */
@@ -178,6 +180,33 @@ export interface AppState {
   state: ServiceStatus;
   port?: number;
 }
+
+/** A service that the system of a device keeps running. Orbit only shows it. */
+export interface SystemUnit {
+  /** The name of its unit, such as nginx.service. */
+  id: string;
+  name: string;
+  state: "running" | "stopped" | "failed";
+  /** Installed by hand, reachable or failed. The rest belongs to the system. */
+  main: boolean;
+  /** Runs for the account of the agent. */
+  user?: boolean;
+  ports?: UnitPort[];
+  memory_bytes?: number;
+  since?: string;
+}
+
+export interface UnitPort {
+  port: number;
+  /** Only the device itself can reach it. */
+  local?: boolean;
+  /** Answers like a website, with this title. */
+  web?: boolean;
+  title?: string;
+}
+
+/** What identifies a unit in a watch of the service "system". */
+export const unitTarget = (u: SystemUnit) => (u.user ? `user/${u.id}` : u.id);
 
 export interface Watch {
   service: ServiceId;
@@ -317,6 +346,7 @@ export interface ServiceInfo {
   containers?: Container[];
   checked_at?: string;
   apps?: AppState[];
+  units?: SystemUnit[];
 }
 
 export type ServiceActionType = "service_start" | "service_stop" | "service_restart" | "model_unload";

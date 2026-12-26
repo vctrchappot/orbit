@@ -156,6 +156,7 @@ func testProber(t *testing.T, allow bool, ollama http.Handler) *Prober {
 	// What this machine has installed must not decide a test.
 	p.servers = nil
 	p.recognise = func() []App { return nil }
+	p.units = func(context.Context) ([]Unit, map[string][]Port, bool) { return nil, nil, false }
 	p.sshAddr = "127.0.0.1:1"      // nothing listens on port 1
 	p.sunshineAddr = "127.0.0.1:1" // ditto
 	if ollama != nil {

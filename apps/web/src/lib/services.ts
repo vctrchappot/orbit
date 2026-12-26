@@ -11,6 +11,7 @@ import {
   Gamepad2,
   House,
   Images,
+  Layers,
   Terminal,
   type LucideIcon,
 } from "lucide-react";
@@ -33,6 +34,7 @@ export const SERVICE_META: Record<ServiceId, { label: string; icon: LucideIcon; 
   portainer: { label: "Portainer", icon: Container, blurb: "Container management" },
   postgres: { label: "PostgreSQL", icon: Database, blurb: "Database" },
   redis: { label: "Redis", icon: Database, blurb: "In-memory database" },
+  system: { label: "System services", icon: Layers, blurb: "What the system of this device keeps running" },
   process: { label: "Process", icon: Terminal, blurb: "" },
 };
 

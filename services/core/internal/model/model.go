@@ -124,7 +124,29 @@ type Service struct {
 	Models      []OllamaModel `json:"models,omitempty"`
 	Containers  []Container   `json:"containers,omitempty"`
 	Apps        []AppState    `json:"apps,omitempty"`
+	Units       []Unit        `json:"units,omitempty"`
 	CheckedAt   *time.Time    `json:"checked_at,omitempty"`
+}
+
+// Unit is a service that the system of a device keeps running, found without
+// knowing it. Orbit only shows it.
+type Unit struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	State string `json:"state"` // running, stopped or failed
+	// Main marks what a person cares about; the rest belongs to the system.
+	Main        bool       `json:"main"`
+	User        bool       `json:"user,omitempty"`
+	Ports       []UnitPort `json:"ports,omitempty"`
+	MemoryBytes int64      `json:"memory_bytes,omitempty"`
+	Since       string     `json:"since,omitempty"`
+}
+
+type UnitPort struct {
+	Port  int    `json:"port"`
+	Local bool   `json:"local,omitempty"` // only the device itself can reach it
+	Web   bool   `json:"web,omitempty"`
+	Title string `json:"title,omitempty"`
 }
 
 // AppState is one locally registered program or system service.

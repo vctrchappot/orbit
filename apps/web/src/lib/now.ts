@@ -27,7 +27,7 @@ export function doingNow(d: Device): string {
   const apps = services.flatMap((s) => (s.id === "app" ? (s.apps ?? []) : [])).filter((a) => a.state === "running");
   if (apps.length > 2) return `${apps.length} apps running`;
   if (apps.length > 0) return `${join(apps.map((a) => a.name))} running`;
-  const running = services.filter((s) => s.id !== "app" && s.id !== "sshd" && s.status === "running");
+  const running = services.filter((s) => s.id !== "app" && s.id !== "sshd" && s.id !== "system" && s.status === "running");
   if (running.length > 2) return `${running.length} services running`;
   if (running.length > 0) return `${join(running.map((s) => s.name))} running`;
   return d.metrics?.uptime_seconds != null ? `Up ${formatUptime(d.metrics.uptime_seconds)}` : "Online";

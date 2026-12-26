@@ -96,7 +96,7 @@ paths:
         "200": { description: 'OK' }
     put:
       summary: 'Keep a service running, or stop doing so'
-      description: 'Operator (session only).'
+      description: 'Operator (session only). With service "system" the target is a unit that the device reports ("user/" in front for one of the account of the agent). Orbit cannot start those: it only tells when one stops.'
       requestBody:
         description: '{service, target?, enabled}'
         content:

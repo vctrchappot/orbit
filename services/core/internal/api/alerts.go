@@ -264,14 +264,18 @@ func (s *Server) serviceProblems(ctx context.Context, out findings, d model.Devi
 		if running {
 			continue
 		}
-		if w.Attempts < restoreAttempts {
+		if w.Service != store.SystemUnits && w.Attempts < restoreAttempts {
 			out.unknown[key] = true
 			continue
 		}
 		name := serviceName(d, w.Service, w.Target)
+		body := fmt.Sprintf("%d restarts did not help. Check it on the device.", restoreAttempts)
+		if w.Service == store.SystemUnits {
+			body = "Orbit only watches it. Check it on the device."
+		}
 		out.problems[key] = problem{hold: time.Minute, Message: notify.Message{
 			Kind: model.NotifyService, Title: name + " stopped on " + d.Name,
-			Body: fmt.Sprintf("%d restarts did not help. Check it on the device.", restoreAttempts), URL: "/devices/" + d.ID + "#services",
+			Body: body, URL: "/devices/" + d.ID + "#services",
 		}}
 	}
 	return nil
@@ -289,6 +293,14 @@ func serviceName(d model.Device, service, target string) string {
 				return c.Name
 			}
 		}
+		for _, u := range svc.Units {
+			if store.UnitTarget(u) == target {
+				return u.Name
+			}
+		}
+	}
+	if service == store.SystemUnits {
+		return strings.TrimSuffix(strings.TrimPrefix(target, "user/"), ".service")
 	}
 	return service
 }

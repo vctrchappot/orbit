@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -238,6 +239,50 @@ func TestAlertsSayOnceWhatIsWrongAndWhenItIsOver(t *testing.T) {
 	check() // a new round of restarts is no news
 	beat(60, "running")
 	check("Editor runs again on Box")
+
+	// A service of the system: Orbit only watches it.
+	units := func(state string) {
+		list := []map[string]any{{"id": "cron.service", "name": "Cron", "state": "running"}, {"id": "bad name", "state": "running"}}
+		if state != "" {
+			list = append(list, map[string]any{"id": "panel.service", "name": "Panel", "state": state, "main": true})
+		}
+		box.send(t, "heartbeat", "", map[string]any{
+			"agent_version": "0.3.0", "os": "linux", "arch": "amd64", "disk_total_bytes": int64(100e9), "disk_used_bytes": int64(60e9),
+			"capabilities": map[string]any{"actions": []string{"ping_agent", "service_start"}, "service_control_enabled": true},
+			"services":     []map[string]any{{"id": "system", "name": "System services", "status": "running", "units": list}},
+		})
+	}
+	watch := func(target string) int {
+		body, _ := json.Marshal(map[string]any{"service": "system", "target": target, "enabled": true})
+		req, _ := http.NewRequest("PUT", ts.URL+"/api/v1/devices/"+box.deviceID+"/watches", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		res, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return res.StatusCode
+	}
+	units("running")
+	check()
+	if a, b, c := watch("panel.service"), watch("other.service"), watch("bad name"); a != 204 || b != 409 || c != 409 {
+		t.Fatalf("watch: %d %d %d", a, b, c)
+	}
+	units("failed")
+	check() // it has to last
+	at = at.Add(2 * time.Minute)
+	check("Panel stopped on Box")
+	units("running")
+	check("Panel runs again on Box")
+	units("") // stopped by hand: the device no longer names it
+	check()
+	at = at.Add(2 * time.Minute)
+	check("panel stopped on Box")
+	units("running")
+	check("Panel runs again on Box")
+	if busy, err := st.HasInFlightAction(ctx, box.deviceID, "service_start"); err != nil || busy {
+		t.Fatalf("a service of the system must never be started: %v %v", busy, err)
+	}
 
 	// The daily backup, made outside the server.
 	backups := filepath.Join(dir, "backups")

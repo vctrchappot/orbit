@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CirclePlay, CircleStop, Eraser, RotateCw } from "lucide-react";
+import { CirclePlay, CircleStop, Eraser, ExternalLink, RotateCw } from "lucide-react";
 import {
   ApiError,
   formatBytes,
@@ -13,14 +13,17 @@ import {
   type ServiceActionType,
   type ServiceId,
   type ServiceInfo,
+  type SystemUnit,
   type Watch,
+  unitTarget,
 } from "@compute-hub/api-client";
-import { Badge, Button, cn } from "@compute-hub/ui";
+import { Badge, Button, buttonVariants, cn } from "@compute-hub/ui";
 import { api } from "@/lib/api";
 import { useApp } from "@/components/app-provider";
 import { ConfirmModal } from "@/components/modal";
 import { SERVICE_STATUS, installedServices, serviceMeta, shortId } from "@/lib/services";
-import { absoluteTime } from "@/lib/device";
+import { splitUnits, unitAddress, unitDetail } from "@/lib/units";
+import { absoluteTime, tailnetAddress } from "@/lib/device";
 
 interface ConfirmRequest {
   type: ServiceActionType;
@@ -128,7 +131,7 @@ export function useServiceActions(device: Device) {
     />
   );
 
-  return { request, isPending, canOperate, permitted, online, modal, watched, setWatch };
+  return { request, isPending, canOperate, permitted, online, modal, watches, watched, setWatch };
 }
 
 type Actions = ReturnType<typeof useServiceActions>;
@@ -341,6 +344,60 @@ function AppRow({ device, a, actions, controllable }: { device: Device; a: AppSt
   );
 }
 
+function UnitRow({ device, u, actions }: { device: Device; u: SystemUnit; actions: Actions }) {
+  const address = unitAddress(u, tailnetAddress(device));
+  const title = u.ports?.find((p) => p.title)?.title;
+  const target = unitTarget(u);
+  return (
+    <li className="flex items-center gap-3 py-2 text-xs">
+      <span
+        aria-hidden
+        className={cn("h-1.5 w-1.5 shrink-0 rounded-full", u.state === "running" ? "bg-success" : u.state === "failed" ? "bg-danger" : "bg-subtle-foreground/50")}
+      />
+      <div className="min-w-0 flex-1">
+        <p className="line-clamp-2 text-sm font-medium break-words text-foreground" title={u.id}>{title || u.name}</p>
+        <p className={cn("text-xs break-words", u.state === "failed" ? "text-danger" : "text-muted-foreground")}>{unitDetail(u)}</p>
+      </div>
+      <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-xs text-muted-foreground" title={`Tell me when ${u.name} stops`}>
+        <input
+          type="checkbox"
+          checked={actions.watched("system", target)}
+          disabled={!actions.canOperate}
+          onChange={(e) => void actions.setWatch("system", target, e.target.checked)}
+        />
+        Notify me
+      </label>
+      {address && (
+        <a href={address} target="_blank" rel="noopener noreferrer" aria-label={`Open ${title || u.name}`} className={buttonVariants({ variant: "outline", size: "xs" })}>
+          <ExternalLink className="h-3.5 w-3.5" />
+          <span className="hidden sm:inline">Open</span>
+        </a>
+      )}
+    </li>
+  );
+}
+
+function SystemUnits({ device, service, actions, className }: { device: Device; service: ServiceInfo; actions: Actions; className: string }) {
+  const [showAll, setShowAll] = useState(false);
+  const { main, rest } = splitUnits(service, actions.watches.filter((w) => w.service === "system").map((w) => w.target));
+  return (
+    <>
+      {(main.length > 0 || showAll) && (
+        <ul className={className}>
+          {[...main, ...(showAll ? rest : [])].map((u) => (
+            <UnitRow key={unitTarget(u)} device={device} u={u} actions={actions} />
+          ))}
+        </ul>
+      )}
+      {rest.length > 0 && (
+        <button type="button" onClick={() => setShowAll((v) => !v)} className="mb-3 ml-7 text-sm font-medium text-accent hover:underline">
+          {showAll ? "Show fewer" : `Show ${rest.length} more that belong to the system`}
+        </button>
+      )}
+    </>
+  );
+}
+
 /** One service adapter's latest report, with the controls the agent allows. */
 export function ServiceItem({ device, service, actions }: { device: Device; service: ServiceInfo; actions: Actions }) {
   const meta = serviceMeta(service.id);
@@ -397,7 +454,7 @@ export function ServiceItem({ device, service, actions }: { device: Device; serv
         <div className="min-w-0 flex-1 basis-40">
           <h3 className="flex flex-wrap items-center gap-x-2 text-sm font-medium text-foreground">
             {meta.label}
-            {service.id !== "app" && <Badge tone={status.tone}>{status.label}</Badge>}
+            {service.id !== "app" && service.id !== "system" && <Badge tone={status.tone}>{status.label}</Badge>}
             {service.version && <span className="font-mono text-xs font-normal text-muted-foreground">{service.version}</span>}
           </h3>
           <p className="text-sm break-words text-muted-foreground">
@@ -472,6 +529,8 @@ export function ServiceItem({ device, service, actions }: { device: Device; serv
           ))}
         </ul>
       )}
+
+      {service.id === "system" && <SystemUnits device={device} service={service} actions={actions} className={items} />}
 
       {service.id === "docker" && running && containers.length > 0 && (
         <>

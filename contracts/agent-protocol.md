@@ -142,6 +142,9 @@ Heartbeats carry `services`: the latest read-only probe of the local services, c
 | `sunshine` | TCP 127.0.0.1:47990 | none, read-only |
 | `app` | registered programs plus the agent's built-in catalog, listed in `apps` | start/stop/restart by id |
 | `plex`, `jellyfin`, `immich`, `homeassistant`, `syncthing`, `uptimekuma`, `grafana`, `portainer`, `postgres`, `redis` | identifying answer on the default port of 127.0.0.1; reported only once seen | none, read-only |
+| `system` | Linux: `systemctl show`, `ss -ltnHe` and the title of a website on a port of a service; listed in `units` | none, read-only |
+
+Each of `units` has `id` (the unit), `name`, `state` (`running`, `stopped`, `failed`), `main` (installed by hand, reachable or failed), `user` (runs for the agent's account), `ports` (`port`, `local`, `web`, `title`), `memory_bytes` and `since`. At most 80 units with 8 ports each are kept. If the agent could not ask, it leaves out the whole service.
 
 Service actions are `action_request`s with `params: {"service": "...", "target": "..."}`. The agent re-validates the params, re-reads live state, runs a fixed argv (never a shell), then **verifies the post-condition** before answering `succeeded`. For example: Ollama answers again after a start, the model is gone from `/api/ps` after an unload, and `docker inspect` agrees after a container stop.
 

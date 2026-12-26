@@ -60,6 +60,7 @@ type Service struct {
 	Models      []OllamaModel `json:"models,omitempty"`
 	Containers  []Container   `json:"containers,omitempty"`
 	Apps        []AppState    `json:"apps,omitempty"`
+	Units       []Unit        `json:"units,omitempty"`
 	CheckedAt   time.Time     `json:"checked_at"`
 }
 
@@ -95,6 +96,8 @@ type Prober struct {
 	servers      []server
 	seenServers  sync.Map     // ids that answered since the agent started
 	recognise    func() []App // programs known without registration
+	units        func(context.Context) ([]Unit, map[string][]Port, bool)
+	pages        webPages
 
 	mu     sync.Mutex
 	cache  []Service
@@ -112,6 +115,7 @@ func NewProber(allowControl bool) *Prober {
 		sunshineAddr: "127.0.0.1:47990",
 		servers:      servers,
 		recognise:    installedApps,
+		units:        systemUnitsNow,
 	}
 }
 
@@ -151,6 +155,9 @@ func (p *Prober) Snapshot(ctx context.Context, force bool) []Service {
 	others := p.probeServers(ctx)
 	wg.Wait()
 	results = append(results, others...)
+	if s, ok := p.probeUnits(ctx, results); ok {
+		results = append(results, s)
+	}
 
 	p.mu.Lock()
 	p.cache, p.cached = results, time.Now()

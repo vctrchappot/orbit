@@ -16,13 +16,18 @@ type Filter = "all" | ServiceId;
 
 const LINK = "text-foreground underline decoration-border-strong underline-offset-4 hover:decoration-foreground";
 
-/** Programs count one by one, everything else as one service. */
+/** Programs and system services count one by one, everything else as one service. */
 function tally(devices: Device[]) {
   let running = 0;
   let total = 0;
   for (const d of devices) {
     for (const s of installedServices(d)) {
-      const states = s.id === "app" ? (s.apps ?? []).filter((a) => a.state !== "not_installed").map((a) => a.state) : [s.status];
+      const states: string[] =
+        s.id === "app"
+          ? (s.apps ?? []).filter((a) => a.state !== "not_installed").map((a) => a.state)
+          : s.id === "system"
+            ? (s.units ?? []).filter((u) => u.main).map((u) => u.state)
+            : [s.status];
       total += states.length;
       if (d.status === "online") running += states.filter((x) => x === "running").length;
     }

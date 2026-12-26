@@ -55,6 +55,24 @@ Redis, each on its default port. Orbit checks what the port answers, so another 
 port is not mistaken for it, and it never signs in. A server shows up once it has answered; if it
 goes quiet later it is shown as stopped until the agent restarts.
 
+### System services
+
+On Linux, Orbit also lists what the device's own system keeps running, without having to know the
+program. It asks systemd for the services and the kernel for the ports they listen on, both as the
+agent's normal account and only to read.
+
+- **Shown first:** what was installed by hand (its unit is not from a package of the distribution),
+  what listens on a port, and what has failed. The services every Linux has are one click away.
+- **Name:** if a port answers with a website, its title is used, and "Open" leads to it over the
+  tailnet. Orbit asks each port once per start of the service, never signs in, and follows no link.
+  A port that only the device itself can reach has no link.
+- **Notify me:** Orbit sends a message when that service stops or fails, and when it runs again.
+- **No start or stop:** that needs administrator rights, which the agent does not have. To control a
+  service of your own account, register it with `app add`.
+
+A program that runs without a service, such as one started in a terminal, is not found. macOS and
+Windows are not covered yet.
+
 ### Enabling control
 
 Control is off by default. Turn it on per device:

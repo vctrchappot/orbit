@@ -15,12 +15,17 @@ import (
 // else an agent reports is dropped rather than rendered.
 var KnownServiceIDs = []string{
 	"app", "docker", "sshd", "sunshine", "ollama",
-	"plex", "jellyfin", "immich", "homeassistant", "syncthing", "uptimekuma", "grafana", "portainer", "postgres", "redis",
+	"plex", "jellyfin", "immich", "homeassistant", "syncthing", "uptimekuma", "grafana", "portainer", "postgres", "redis", SystemUnits,
 }
+
+// SystemUnits is the service that lists what a device's own system keeps running.
+const SystemUnits = "system"
 
 var (
 	knownServiceStatus = []string{"running", "stopped", "not_installed", "unknown"}
 	knownControls      = []string{"start", "stop", "restart", "unload_model"}
+	knownUnitStates    = []string{"running", "stopped", "failed"}
+	unitIDRe           = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9:_.\\@-]{0,119}\.service$`)
 	containerIDRe      = regexp.MustCompile(`^[a-f0-9]{12,64}$`)
 )
 
@@ -28,6 +33,8 @@ const (
 	maxGPUs       = 8
 	maxContainers = 50
 	maxModels     = 20
+	maxUnits      = 80
+	maxUnitPorts  = 8
 )
 
 func clip(s string, n int) string {
@@ -141,9 +148,49 @@ func SanitizeServices(in []model.Service) []model.Service {
 			apps = append(apps, a)
 		}
 		s.Apps = apps
+		s.Units = sanitizeUnits(s.Units)
 		out = append(out, s)
 	}
 	return out
+}
+
+func sanitizeUnits(in []model.Unit) []model.Unit {
+	out := []model.Unit{}
+	for _, u := range in {
+		if len(out) >= maxUnits || !unitIDRe.MatchString(u.ID) || !slices.Contains(knownUnitStates, u.State) {
+			continue
+		}
+		if slices.ContainsFunc(out, func(o model.Unit) bool { return o.ID == u.ID && o.User == u.User }) {
+			continue
+		}
+		u.Name = clip(u.Name, 120)
+		if u.Name == "" {
+			u.Name = strings.TrimSuffix(u.ID, ".service")
+		}
+		if _, err := time.Parse(time.RFC3339, u.Since); err != nil {
+			u.Since = ""
+		}
+		u.MemoryBytes = max(u.MemoryBytes, 0)
+		ports := []model.UnitPort{}
+		for _, p := range u.Ports {
+			if len(ports) < maxUnitPorts && p.Port > 0 && p.Port <= 65535 {
+				p.Title = clip(p.Title, 240)
+				ports = append(ports, p)
+			}
+		}
+		u.Ports = ports
+		out = append(out, u)
+	}
+	return out
+}
+
+// UnitTarget names a unit in a watch: those of the agent's own account may have
+// the same name as one of the system.
+func UnitTarget(u model.Unit) string {
+	if u.User {
+		return "user/" + u.ID
+	}
+	return u.ID
 }
 
 // GPUAggregate reduces several adapters to one history sample: the busiest
@@ -371,6 +418,17 @@ func ServiceState(dev model.Device, service, target string) (running, known bool
 			}
 		}
 		return false, false
+	case SystemUnits:
+		for _, u := range svc.Units {
+			if UnitTarget(u) == target {
+				return u.State == "running", true
+			}
+		}
+		// The device names what runs, so a service that is missing does not. Only
+		// a list that is cut off, or has nothing of that account, says nothing.
+		user := strings.HasPrefix(target, "user/")
+		complete := len(svc.Units) < maxUnits && slices.ContainsFunc(svc.Units, func(u model.Unit) bool { return u.User == user })
+		return false, complete
 	}
 	return svc.Status == "running", svc.Status == "running" || svc.Status == "stopped"
 }

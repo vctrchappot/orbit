@@ -85,7 +85,8 @@ func (s *Server) handleSetWatch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_body", "Invalid JSON payload")
 		return
 	}
-	if req.Service == "process" || actions.ValidateServiceParams("service_start", actions.ServiceParams{Service: req.Service, Target: req.Target}) != nil {
+	system := req.Service == store.SystemUnits
+	if !system && (req.Service == "process" || actions.ValidateServiceParams("service_start", actions.ServiceParams{Service: req.Service, Target: req.Target}) != nil) {
 		writeError(w, http.StatusBadRequest, "invalid_params", "This cannot be kept running")
 		return
 	}
@@ -94,7 +95,11 @@ func (s *Server) handleSetWatch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "Device not found")
 		return
 	}
-	if req.Enabled {
+	if system && req.Enabled && !reportsUnit(dev, req.Target) {
+		writeError(w, http.StatusConflict, "not_found", "The device does not report this service")
+		return
+	}
+	if req.Enabled && !system {
 		def, _ := actions.Lookup("service_start")
 		if _, err := checkServiceTarget(dev, def, actions.ServiceParams{Service: req.Service, Target: req.Target}); err != nil {
 			writeError(w, http.StatusConflict, "service_control_unavailable", err.Error())
@@ -115,6 +120,12 @@ func (s *Server) handleSetWatch(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func reportsUnit(dev model.Device, target string) bool {
+	return slices.ContainsFunc(dev.Services, func(s model.Service) bool {
+		return s.ID == store.SystemUnits && slices.ContainsFunc(s.Units, func(u model.Unit) bool { return store.UnitTarget(u) == target })
+	})
+}
+
 // restoreWatched starts watched services that stopped, a few times at most, so a
 // broken program is not restarted forever.
 func (s *Server) restoreWatched(ctx context.Context, dev model.Device) {
@@ -127,6 +138,9 @@ func (s *Server) restoreWatched(ctx context.Context, dev model.Device) {
 	}
 	now := time.Now().UTC()
 	for _, w := range watches {
+		if w.Service == store.SystemUnits {
+			continue // needs administrator rights, which the agent does not have
+		}
 		running, known := store.ServiceState(dev, w.Service, w.Target)
 		if !known {
 			continue
@@ -238,7 +252,9 @@ func (s *Server) deviceIssues(ctx context.Context, d model.Device, release strin
 		name := serviceName(d, w.Service, w.Target)
 		if running, known := store.ServiceState(d, w.Service, w.Target); online && known && !running {
 			detail := "It is being restarted."
-			if w.Attempts >= restoreAttempts {
+			if w.Service == store.SystemUnits {
+				detail = "Orbit only watches it. Check it on the device."
+			} else if w.Attempts >= restoreAttempts {
 				detail = fmt.Sprintf("%d restarts did not help. Check it on the device.", restoreAttempts)
 			}
 			add("error", name+" stopped", detail)
