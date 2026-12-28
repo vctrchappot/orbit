@@ -609,6 +609,17 @@ paths:
                 properties:
                   account: { $ref: "#/components/schemas/WorkloadAccount" }
                   workloads: { type: array, items: { $ref: "#/components/schemas/Workload" } }
+                  kept:
+                    type: array
+                    description: Removed workloads whose data is still on the device
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string }
+                        name: { type: string }
+                        template: { type: string }
+                        memory_mb: { type: integer }
+                        kept_at: { type: string, format: date-time }
     post:
       tags: [Workloads]
       summary: Install a template on a device (admin, browser session)
@@ -675,7 +686,9 @@ paths:
                 containers: { type: array, minItems: 1, items: { $ref: "#/components/schemas/WorkloadContainer" } }
                 access:
                   type: array
-                  description: Ways in over the tailnet (TCP)
+                  description: >-
+                    Ways in over the tailnet. The same number can be open for TCP and UDP; ways in that ask for the
+                    same number get the same.
                   items:
                     type: object
                     required: [name, container, container_port, port]
@@ -684,7 +697,8 @@ paths:
                       container: { type: string }
                       container_port: { type: integer }
                       port: { type: integer, minimum: 1024, description: "The next free one is used when it is taken" }
-                      web: { type: boolean, description: For browsers; Tailscale adds HTTPS }
+                      protocol: { type: string, enum: [tcp, udp], default: tcp }
+                      web: { type: boolean, description: "For browsers; Tailscale adds HTTPS. Not with udp" }
                 secrets:
                   type: object
                   description: A value for every secret that the containers name; Orbit makes one up for an empty value
@@ -891,6 +905,169 @@ paths:
       responses:
         "200": { description: Lines }
         "409": { description: The workload agent is offline }
+  /devices/{id}/workloads/{workload}/update:
+    get:
+      tags: [Workloads]
+      summary: Look for newer versions of the images (admin, browser session)
+      description: >-
+        The device asks the registries for the tag of every container. An application from a template is compared
+        with the version that this Orbit ships. Nothing changes.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: workload, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: What there is, by container
+          content:
+            application/json:
+              schema: { type: object, properties: { containers: { type: array, items: { $ref: "#/components/schemas/WorkloadNewest" } } } }
+        "409": { description: "Not set up, turned off, offline, or the agent is too old" }
+    post:
+      tags: [Workloads]
+      summary: Install newer versions, with a way back (admin, browser session, password, confirm)
+      description: >-
+        The device downloads the images while the old version runs, saves the data, starts the new version and waits
+        until it is healthy; without a health check it has to run for 30 seconds. Otherwise the old version comes
+        back with the data it had. `updating` is true until then, `last_update` says how it ended.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: workload, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password, confirm]
+              properties:
+                password: { type: string, format: password }
+                confirm: { type: boolean }
+                versions:
+                  type: object
+                  description: Other tags to move to, by container. Not for templates.
+                  additionalProperties: { type: string }
+      responses:
+        "202": { description: Saved and sent to the device }
+        "400": { description: "Not confirmed, unknown container, or the version was not found" }
+        "403": { description: Wrong password }
+        "409": { description: "Not running, already being updated, nothing newer, offline, or the agent is too old" }
+  /devices/{id}/workloads/{workload}/usage:
+    get:
+      tags: [Workloads]
+      summary: History of what a workload used (browser session)
+      description: Kept as long as the metrics of devices. Time without reports is missing.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: workload, in: path, required: true, schema: { type: string } }
+        - { name: range, in: query, schema: { type: string, enum: [1h, 6h, 24h, 7d], default: 1h } }
+      responses:
+        "200":
+          description: Buckets of the range
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  range: { type: string }
+                  bucket_seconds: { type: integer }
+                  from: { type: string, format: date-time }
+                  to: { type: string, format: date-time }
+                  points:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        t: { type: string, format: date-time }
+                        cpu_avg: { type: number, description: 100 is one processor core }
+                        cpu_max: { type: number }
+                        memory_avg: { type: number, description: Bytes }
+                        memory_max: { type: number }
+                        network_avg: { type: number, description: Bytes a second in both directions }
+  /devices/{id}/kept-workloads/{workload}:
+    post:
+      tags: [Workloads]
+      summary: Install a removed workload again with the data that stayed (admin, browser session, password)
+      description: It gets its old id, data, secrets and backups. Ports that others have by now are replaced by the next free ones.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: workload, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [password], properties: { password: { type: string, format: password } } }
+      responses:
+        "202": { description: Saved and sent to the device }
+        "403": { description: Wrong password }
+        "404": { description: There is no such data }
+        "409": { description: "Offline, not allowed by the owner, or not enough memory left" }
+    delete:
+      tags: [Workloads]
+      summary: Delete the data of a removed workload for good, with its backups and secrets (admin, browser session, confirm)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: workload, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [confirm], properties: { confirm: { type: boolean } } }
+      responses:
+        "202": { description: The device was asked to delete it }
+        "404": { description: There is no such data }
+  /devices/{id}/workload-registries:
+    get:
+      tags: [Workloads]
+      summary: Logins for private registries that the device has (admin, browser session)
+      responses:
+        "200":
+          description: Without passwords, which never leave the device
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  registries: { type: array, items: { type: object, properties: { host: { type: string }, username: { type: string } } } }
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Workloads]
+      summary: Add or replace a login for a registry (admin, browser session, password)
+      description: The device tries it at the registry and only then keeps it. Orbit does not store it.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password, host, username, secret]
+              properties:
+                password: { type: string, format: password, description: Password of the signed-in administrator }
+                host: { type: string, example: ghcr.io }
+                username: { type: string }
+                secret: { type: string, format: password, description: Password or token for the registry }
+      responses:
+        "204": { description: The registry accepted it and the device keeps it }
+        "400": { description: "Not a registry on the internet, or it refused the login" }
+        "403": { description: Wrong password }
+        "409": { description: "Offline, not allowed by the owner, or the agent is too old" }
+  /devices/{id}/workload-registries/{host}:
+    delete:
+      tags: [Workloads]
+      summary: Delete a login (admin, browser session, confirm)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: host, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [confirm], properties: { confirm: { type: boolean } } }
+      responses:
+        "204": { description: Deleted on the device }
+        "409": { description: The device is offline }
   /agent/workloads/enroll:
     post:
       tags: [Workloads]
@@ -1554,13 +1731,29 @@ components:
         cpus: { type: integer }
         own_images: { type: boolean, description: "The owner allows images that do not come with Orbit (--allow-own-images)" }
         problem: { type: string, description: Why nothing can run }
+        features:
+          type: array
+          description: What the agents of the device can do. Older ones lack some.
+          items: { type: string, enum: [udp, updates, registries] }
+    WorkloadNewest:
+      type: object
+      properties:
+        container: { type: string }
+        tag: { type: string, description: The version that was looked for }
+        current: { type: string }
+        newest: { type: string }
+        available: { type: boolean }
+        download_mb: { type: integer }
+        error: { type: string }
     WorkloadImage:
       type: object
       properties:
         image: { type: string, description: Full name with digest }
         user: { type: string }
         root: { type: boolean, description: "The image runs as root by itself, so the container needs another user or `root: true`" }
-        ports: { type: array, items: { type: integer } }
+        tag: { type: string, description: Empty when a digest was asked for }
+        ports: { type: array, items: { type: integer }, description: TCP ports }
+        udp_ports: { type: array, items: { type: integer } }
         volumes: { type: array, items: { type: string }, description: Folders that the image wants to keep }
         health: { type: array, items: { type: string } }
         download_mb: { type: integer }
@@ -1569,7 +1762,7 @@ components:
       properties:
         id: { type: string }
         created_at: { type: string, format: date-time }
-        kind: { type: string, enum: [daily, manual, before_restore] }
+        kind: { type: string, enum: [daily, manual, before_restore, before_update] }
         bytes: { type: integer }
         images: { type: object, additionalProperties: { type: string }, description: What ran then, by container }
         volumes: { type: array, items: { type: object } }
@@ -1581,6 +1774,7 @@ components:
       properties:
         name: { type: string, pattern: "^[a-z0-9]([a-z0-9_-]{0,38}[a-z0-9])?$", description: Other containers reach it under this name }
         image: { type: string, description: Full name with digest }
+        tag: { type: string, description: "The version that the person chose, to look for updates. The digest decides what runs." }
         args: { type: array, items: { type: string } }
         env: { type: object, additionalProperties: { type: string } }
         secrets:
@@ -1609,7 +1803,7 @@ components:
           items: { type: object, properties: { name: { type: string }, path: { type: string } } }
         ports:
           type: array
-          items: { type: object, properties: { container: { type: integer } } }
+          items: { type: object, properties: { container: { type: integer }, protocol: { type: string, enum: [tcp, udp], default: tcp } } }
     Workload:
       type: object
       properties:
@@ -1619,7 +1813,7 @@ components:
         wanted: { type: string, enum: [running, stopped, removed] }
         state:
           type: string
-          enum: [unknown, pending, downloading, starting, backing_up, restoring, running, unhealthy, stopping, stopped, failed, removed]
+          enum: [unknown, pending, downloading, starting, backing_up, restoring, updating, running, unhealthy, stopping, stopped, failed, removed]
         message: { type: string }
         memory_mb: { type: integer }
         memory_bytes: { type: integer, format: int64 }
@@ -1631,6 +1825,27 @@ components:
         backup_problem: { type: string, description: "Why the last attempt to make, restore or test a backup failed" }
         testing: { type: string, description: Id of the backup that is being tested }
         checking: { type: boolean, description: A backup is being read back while the workload runs }
+        updating: { type: boolean, description: The device has not decided about a newer version yet }
+        last_update:
+          type: object
+          properties:
+            revision: { type: integer }
+            ok: { type: boolean, description: "False: the version from before runs again, with its data" }
+            message: { type: string }
+            at: { type: string, format: date-time }
+        data_bytes: { type: integer, format: int64, description: Size of the kept folders, measured about once an hour }
+        usage:
+          type: array
+          description: What the containers use right now. What could not be measured is missing.
+          items:
+            type: object
+            properties:
+              container: { type: string }
+              cpu_percent: { type: number, description: 100 is one processor core }
+              memory_bytes: { type: integer, format: int64 }
+              pids: { type: integer }
+              restarts: { type: integer, description: How often it ended by itself since somebody started it }
+              network_rate: { type: number, description: "Bytes a second in both directions, also between containers" }
         access:
           type: array
           items:
@@ -1640,8 +1855,9 @@ components:
               port: { type: integer }
               address: { type: string }
               open: { type: boolean }
+              protocol: { type: string, enum: [tcp, udp] }
               web: { type: boolean, description: "Opens in a browser at https://address:port" }
               message: { type: string }
         containers:
           type: array
-          items: { type: object, properties: { name: { type: string }, image: { type: string }, memory_mb: { type: integer }, root: { type: boolean } } }
+          items: { type: object, properties: { name: { type: string }, image: { type: string }, memory_mb: { type: integer }, cpus: { type: number }, pids: { type: integer }, tag: { type: string }, root: { type: boolean } } }

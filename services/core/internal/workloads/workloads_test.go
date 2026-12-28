@@ -3,6 +3,7 @@ package workloads
 import (
 	"bytes"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -22,7 +23,7 @@ func TestAgentHasTheSameRules(t *testing.T) {
 	}
 }
 
-func build(t *testing.T, answers map[string]string, hosts, ports map[int]bool) Workload {
+func build(t *testing.T, answers map[string]string, hosts map[int]bool, ports map[Door]bool) Workload {
 	t.Helper()
 	tpl, ok := FindTemplate("minecraft")
 	if !ok {
@@ -74,7 +75,7 @@ func TestEveryTemplateIsValid(t *testing.T) {
 
 func TestBuildAnswersAndPorts(t *testing.T) {
 	tpl, _ := FindTemplate("minecraft")
-	hosts, ports := map[int]bool{PortMin: true}, map[int]bool{25565: true}
+	hosts, ports := map[int]bool{PortMin: true}, map[Door]bool{{Port: 25565}: true}
 	containers, access, err := tpl.Build(map[string]string{"players": "Ann_1, Ben", "memory_mb": "4096"}, hosts, ports)
 	if err != nil {
 		t.Fatal(err)
@@ -108,6 +109,12 @@ func TestBuildAnswersAndPorts(t *testing.T) {
 func TestValidateRefuses(t *testing.T) {
 	good := build(t, map[string]string{"players": "Ann"}, nil, nil)
 	if err := good.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	hidden := good
+	hidden.Containers = slices.Clone(good.Containers)
+	hidden.Containers[0].Volumes = []Volume{{"data", "/home/game/.server"}}
+	if err := hidden.Validate(); err != nil {
 		t.Fatal(err)
 	}
 	digest := "@sha256:" + strings.Repeat("a", 64)
@@ -145,14 +152,68 @@ func TestValidateRefuses(t *testing.T) {
 		"volume over /proc":    func(_ *Workload, c *Container) { c.Volumes = []Volume{{"data", "/proc/x"}} },
 		"volume over /etc":     func(_ *Workload, c *Container) { c.Volumes = []Volume{{"data", "/etc"}} },
 		"volume with ..":       func(_ *Workload, c *Container) { c.Volumes = []Volume{{"data", "/data/../etc"}} },
+		"hidden ..":            func(_ *Workload, c *Container) { c.Volumes = []Volume{{"data", "/data/.."}} },
 		"volume with options":  func(_ *Workload, c *Container) { c.Volumes = []Volume{{"data", "/data:exec"}} },
-		"port of core":         func(_ *Workload, c *Container) { c.Ports = []Port{{80, 8080}} },
-		"same port":            func(_ *Workload, c *Container) { c.Ports = []Port{{80, PortMin}, {81, PortMin}} },
+		"port of core":         func(_ *Workload, c *Container) { c.Ports = []Port{{Container: 80, Host: 8080}} },
+		"unknown protocol":     func(_ *Workload, c *Container) { c.Ports[0].Protocol = "sctp" },
+		"options in protocol":  func(_ *Workload, c *Container) { c.Ports[0].Protocol = "udp\nPodmanArgs=--privileged" },
+		"line in the version":  func(_ *Workload, c *Container) { c.Tag = "1\n2" },
+		"same port for both": func(_ *Workload, c *Container) {
+			c.Ports = []Port{{Container: 80, Host: PortMin}, {Container: 80, Host: PortMin, Protocol: UDP}}
+		},
+		"same port": func(_ *Workload, c *Container) {
+			c.Ports = []Port{{Container: 80, Host: PortMin}, {Container: 81, Host: PortMin}}
+		},
 	} {
 		w := build(t, map[string]string{"players": "Ann"}, nil, nil)
 		change(&w, &w.Containers[0])
 		if w.Validate() == nil {
 			t.Errorf("%s was accepted", name)
 		}
+	}
+}
+
+func TestConnectBothProtocols(t *testing.T) {
+	containers := func() []Container {
+		return []Container{{Name: "server", Ports: []Port{{Container: 27015, Protocol: "tcp"}, {Container: 27015, Protocol: UDP}}}}
+	}
+	way := func(protocol string, port int) Way {
+		return Way{Name: "Game " + protocol, Container: "server", ContainerPort: 27015, Port: port, Protocol: protocol}
+	}
+	list := containers()
+	access, err := Connect(list, []Way{way("tcp", 27015), way(UDP, 27015)}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if access[0].Door() != (Door{27015, ""}) || access[1].Door() != (Door{27015, UDP}) || access[0].Host == access[1].Host || list[0].Ports[0].Protocol != "" {
+		t.Fatalf("%+v %+v", access, list)
+	}
+	if ways := Ways(list, access); ways[0].Protocol != "" || ways[1].Protocol != UDP || ways[1].ContainerPort != 27015 {
+		t.Fatalf("%+v", ways)
+	}
+	// Somebody else has the number for one protocol: both move together.
+	for _, used := range []Door{{27015, ""}, {27015, UDP}} {
+		access, err = Connect(containers(), []Way{way("tcp", 27015), way(UDP, 27015)}, nil, map[Door]bool{used: true})
+		if err != nil || access[0].Port != 27016 || access[1].Port != 27016 {
+			t.Fatalf("%+v %v", access, err)
+		}
+	}
+	// The other protocol alone is no conflict.
+	access, _ = Connect(containers(), []Way{way(UDP, 27015)}, nil, map[Door]bool{{27015, ""}: true})
+	if access[0].Port != 27015 {
+		t.Fatalf("%+v", access)
+	}
+	for name, bad := range map[string]Way{
+		"a web page over UDP": {Name: "x", Container: "server", ContainerPort: 27015, Port: 8080, Protocol: UDP, Web: true},
+		"another protocol":    way("sctp", 27015),
+		"no such port":        {Name: "x", Container: "server", ContainerPort: 1, Port: 8080, Protocol: UDP},
+	} {
+		if _, err := Connect(containers(), []Way{bad}, nil, nil); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+	only := []Container{{Name: "server", Ports: []Port{{Container: 27015}}}}
+	if _, err := Connect(only, []Way{way(UDP, 27015)}, nil, nil); err == nil {
+		t.Error("a TCP port was opened for UDP")
 	}
 }

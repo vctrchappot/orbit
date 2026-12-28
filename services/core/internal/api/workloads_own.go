@@ -4,16 +4,12 @@ package api
 
 import (
 	"crypto/rand"
-	"encoding/json"
 	"errors"
 	"maps"
 	"net/http"
 	"slices"
 	"strings"
-	"time"
 
-	"github.com/vctr/compute-hub/services/core/internal/auth"
-	"github.com/vctr/compute-hub/services/core/internal/hub"
 	"github.com/vctr/compute-hub/services/core/internal/store"
 	"github.com/vctr/compute-hub/services/core/internal/workloads"
 )
@@ -36,15 +32,9 @@ func (s *Server) handleWorkloadImage(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.readyAccount(w, r, dev, true); !ok {
 		return
 	}
-	raw, err := s.hub.Request(r.Context(), hub.WorkloadSlot(dev.ID), auth.GenerateID("inf"), "image_info",
-		map[string]string{"image": strings.TrimSpace(req.Image)}, 25*time.Second)
+	info, err := s.lookUp(r.Context(), dev.ID, strings.TrimSpace(req.Image))
 	if err != nil {
-		writeError(w, http.StatusGatewayTimeout, "no_answer", "The device did not answer")
-		return
-	}
-	var info workloads.ImageInfo
-	if json.Unmarshal(raw, &info) != nil || info.Error != "" {
-		writeError(w, http.StatusBadRequest, "image_unknown", "The image was not found: "+info.Error)
+		writeError(w, http.StatusBadRequest, "image_unknown", err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"image": info})
@@ -114,7 +104,7 @@ func (s *Server) saveOwn(w http.ResponseWriter, r *http.Request, old *store.Work
 	}
 	in.secrets = secrets
 	in.details = map[string]any{"images": images, "secrets": slices.Sorted(maps.Keys(secrets)), "root_in_container": root}
-	in.build = func(hosts, ports map[int]bool) ([]workloads.Container, []workloads.Access, error) {
+	in.build = func(hosts map[int]bool, ports map[workloads.Door]bool) ([]workloads.Container, []workloads.Access, error) {
 		access, err := workloads.Connect(req.Containers, req.Access, hosts, ports)
 		return req.Containers, access, err
 	}

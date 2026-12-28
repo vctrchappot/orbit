@@ -25,7 +25,6 @@ import (
 )
 
 var (
-	tagRE       = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
 	digestRE    = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 	challengeRE = regexp.MustCompile(`([a-z]+)="([^"]*)"`)
 )
@@ -37,6 +36,9 @@ type registry struct {
 	client *http.Client
 	arch   string
 	token  string
+	// username and password are for this registry only; empty for the public.
+	username, password string
+	basic              bool // the registry wants them with every request
 }
 
 func newRegistry() *registry {
@@ -151,13 +153,24 @@ func (r *registry) Look(ctx context.Context, name string) (ImageInfo, error) {
 	}
 	info := ImageInfo{Image: host + "/" + repo + "@" + digest, User: image.Config.User, Root: isRoot(image.Config.User),
 		Ports: []int{}, Volumes: []string{}, Health: simpleCheck(image.Config.Healthcheck.Test)}
+	if !digestRE.MatchString(ref) {
+		info.Tag = ref
+	}
 	for port := range image.Config.ExposedPorts {
 		number, protocol, _ := strings.Cut(port, "/")
-		if n, err := strconv.Atoi(number); err == nil && between(n, 1, 65535) && protocol != "udp" {
+		n, err := strconv.Atoi(number)
+		if err != nil || !between(n, 1, 65535) {
+			continue
+		}
+		switch strings.ToLower(protocol) {
+		case "", "tcp":
 			info.Ports = append(info.Ports, n)
+		case UDP:
+			info.UDPPorts = append(info.UDPPorts, n)
 		}
 	}
 	slices.Sort(info.Ports)
+	slices.Sort(info.UDPPorts)
 	for _, path := range slices.Sorted(maps.Keys(image.Config.Volumes)) {
 		if path = strings.TrimSuffix(path, "/"); folderRE.MatchString(path) {
 			info.Volumes = append(info.Volumes, path)
@@ -201,8 +214,11 @@ func (r *registry) get(ctx context.Context, address, ref string, into any) (stri
 		if strings.Contains(address, "/blobs/") {
 			req.Header.Set("Accept", "*/*")
 		}
-		if r.token != "" {
+		switch {
+		case r.token != "":
 			req.Header.Set("Authorization", "Bearer "+r.token)
+		case r.basic:
+			req.SetBasicAuth(r.username, r.password)
 		}
 		res, err := r.client.Do(req)
 		if err != nil {
@@ -217,7 +233,7 @@ func (r *registry) get(ctx context.Context, address, ref string, into any) (stri
 			}
 			continue
 		case res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden || res.StatusCode == http.StatusNotFound:
-			return "", errors.New("it does not exist or is private")
+			return "", r.denied()
 		case res.StatusCode == http.StatusTooManyRequests:
 			return "", errors.New("the registry asks to wait; try again later")
 		case res.StatusCode != http.StatusOK || err != nil:
@@ -227,6 +243,9 @@ func (r *registry) get(ctx context.Context, address, ref string, into any) (stri
 		if strings.HasPrefix(ref, "sha256:") && ref != digest {
 			return "", errors.New("the registry sent something other than what was asked for")
 		}
+		if ref == "" { // only asked whether it lets us in
+			return "", nil
+		}
 		if json.Unmarshal(raw, into) != nil {
 			return "", errors.New("the answer of the registry is not readable")
 		}
@@ -234,9 +253,37 @@ func (r *registry) get(ctx context.Context, address, ref string, into any) (stri
 	}
 }
 
-// login gets the short-lived token that registries give to everybody.
+// denied is all that registries say about an image that somebody may not see.
+func (r *registry) denied() error {
+	if r.username != "" {
+		return errors.New("it does not exist, or the saved login for this registry does not work or may not see it")
+	}
+	return errors.New("it does not exist or is private; for a private one, add a login for its registry first")
+}
+
+// try finds out whether a registry accepts the login. Some only notice a wrong
+// one later, when an image is asked for.
+func (r *registry) try(ctx context.Context, host string) error {
+	server := host
+	if host == "docker.io" {
+		server = "registry-1.docker.io"
+	}
+	var answer any
+	_, err := r.get(ctx, "https://"+server+"/v2/", "", &answer)
+	if err != nil && err.Error() == r.denied().Error() {
+		return errors.New("the registry does not accept this user name and password")
+	}
+	return err
+}
+
+// login gets a short-lived token: the one that registries give to everybody, or
+// with a user name and password the one of that person.
 func (r *registry) login(ctx context.Context, challenge string) error {
-	private := errors.New("it does not exist or is private")
+	private := r.denied()
+	if kind, _, _ := strings.Cut(challenge, " "); strings.EqualFold(kind, "Basic") && r.username != "" {
+		r.basic = true
+		return nil
+	}
 	rest, ok := strings.CutPrefix(challenge, "Bearer ")
 	if !ok {
 		return private
@@ -259,6 +306,9 @@ func (r *registry) login(ctx context.Context, challenge string) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return private
+	}
+	if r.username != "" {
+		req.SetBasicAuth(r.username, r.password)
 	}
 	res, err := r.client.Do(req)
 	if err != nil {

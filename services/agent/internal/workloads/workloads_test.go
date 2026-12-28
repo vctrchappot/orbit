@@ -222,6 +222,32 @@ type fakeEngine struct {
 	broken  string          // Import fails for this content
 	seen    []Workload      // everything that was started
 	boots   map[string]bool // what systemd would start by itself
+	bad     string          // images with this in their name spoil the data and fail
+	refused string          // images with this in their name cannot be downloaded
+	forgot  []string
+	stopped int
+}
+
+func (f *fakeEngine) Prepare(ctx context.Context, w Workload, _ func(string)) error {
+	f.mu.Lock()
+	hold, refused := f.hold, f.refused
+	f.mu.Unlock()
+	if hold != nil {
+		select {
+		case <-hold:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	if refused != "" && strings.Contains(w.Containers[0].Image, refused) {
+		return errors.New("no such image")
+	}
+	return nil
+}
+func (f *fakeEngine) Forget(_ context.Context, images []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.forgot = append(f.forgot, images...)
 }
 
 func (f *fakeEngine) Info(context.Context) (Info, error) {
@@ -254,10 +280,21 @@ func (f *fakeEngine) Start(ctx context.Context, w Workload, progress func(string
 	if fail == nil {
 		f.set(w.ID, "running")
 		f.boot(w)
+		f.mu.Lock()
+		if f.bad != "" && strings.Contains(w.Containers[0].Image, f.bad) {
+			f.state[w.ID] = "failed"
+			for _, v := range w.volumes() {
+				f.data[volumeName(w.ID, v)] = "converted"
+			}
+		}
+		f.mu.Unlock()
 	}
 	return fail
 }
 func (f *fakeEngine) Stop(_ context.Context, w Workload) error {
+	f.mu.Lock()
+	f.stopped++
+	f.mu.Unlock()
 	f.set(w.ID, "stopped")
 	f.boot(w)
 	return nil
@@ -485,8 +522,8 @@ func TestTailnetPorts(t *testing.T) {
 		}
 		return "", nil
 	}}
-	host, res, err := Tailnet{Run: m.run}.Sync(context.Background(), []Access{{"a", 25565, 21000, false}, {"b", 25570, 21001, false}, {"c", 443, 21002, false}, {"d", 5432, 21003, false},
-		{"e", 8443, 8080, false}, {"f", 22, 21004, false}, {"g", 9001, 21008, true}, {"h", 9003, 21009, true}, {"i", 9004, 21010, true}})
+	host, res, err := Tailnet{Run: m.run}.Sync(context.Background(), []Access{{Name: "a", Port: 25565, Host: 21000, Web: false}, {Name: "b", Port: 25570, Host: 21001, Web: false}, {Name: "c", Port: 443, Host: 21002, Web: false}, {Name: "d", Port: 5432, Host: 21003, Web: false},
+		{Name: "e", Port: 8443, Host: 8080, Web: false}, {Name: "f", Port: 22, Host: 21004, Web: false}, {Name: "g", Port: 9001, Host: 21008, Web: true}, {Name: "h", Port: 9003, Host: 21009, Web: true}, {Name: "i", Port: 9004, Host: 21010, Web: true}})
 	if err != nil || host != "server.example.ts.net" {
 		t.Fatal(host, err)
 	}

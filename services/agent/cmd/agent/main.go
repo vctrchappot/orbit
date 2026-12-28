@@ -187,6 +187,9 @@ func cmdRun(args []string) error {
 	runner := client.NewRunner(cfg, logger)
 	runner.KeepPrivate(*configPath)
 	runner.EnablePauses(*configPath + ".pauses.json")
+	if runtime.GOOS == "linux" {
+		runner.EnableUDP(udpPath(*configPath))
+	}
 	if cfg.WorkloadAgent {
 		home, err := os.UserHomeDir()
 		if err != nil {

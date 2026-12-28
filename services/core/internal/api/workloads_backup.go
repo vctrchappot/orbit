@@ -149,6 +149,57 @@ func (s *Server) workloadProblems(ctx context.Context, out findings, d model.Dev
 				Kind: model.NotifyService, Title: "The backup of " + row.Name + " did not work", Body: e.BackupProblem, URL: url,
 			}}
 		}
+		if u := row.LastUpdate; u != nil && !u.OK && time.Since(u.At) < 24*time.Hour {
+			out.problems["app-update:"+d.ID+":"+row.ID+":"+u.At.Format(time.RFC3339)] = problem{Message: notify.Message{
+				Kind: model.NotifyService, Title: "The update of " + row.Name + " did not work", Body: "The version from before runs on. " + u.Message, URL: url,
+			}}
+		}
 	}
 	return nil
+}
+
+// recordUsage keeps what a workload uses for its history.
+func (s *Server) recordUsage(ctx context.Context, deviceID string, e workloads.Entry) {
+	var load store.WorkloadLoad
+	for _, u := range e.Usage {
+		if u.CPUPercent == nil {
+			return // it has just started
+		}
+		load.CPU += max(*u.CPUPercent, 0)
+		load.Memory += max(float64(u.MemoryBytes), 0)
+		if u.NetworkRate != nil {
+			load.Network += max(*u.NetworkRate, 0)
+		}
+	}
+	if len(e.Usage) == 0 {
+		return
+	}
+	if err := s.store.RecordWorkloadLoad(ctx, deviceID, e.ID, time.Now(), load); err != nil {
+		s.logger.Warn("the usage of a workload could not be saved", "workload", e.ID, "error", err)
+	}
+}
+
+// handleWorkloadUsage returns the history of what a workload used.
+func (s *Server) handleWorkloadUsage(w http.ResponseWriter, r *http.Request) {
+	name := r.URL.Query().Get("range")
+	if name == "" {
+		name = "1h"
+	}
+	spec, ok := store.HistoryRanges[name]
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid_range", "range must be one of 1h, 6h, 24h, 7d")
+		return
+	}
+	row, ok := s.workload(w, r)
+	if !ok {
+		return
+	}
+	now := time.Now().UTC()
+	from, bucket := now.Add(-spec.Span), max(spec.Bucket, time.Minute)
+	points, err := s.store.WorkloadHistory(r.Context(), row.ID, from, bucket)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to load the history")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"range": name, "bucket_seconds": int(bucket.Seconds()), "from": from, "to": now, "points": points})
 }

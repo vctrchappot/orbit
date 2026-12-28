@@ -11,8 +11,10 @@ import { deviceHref } from "@/lib/device";
 import { useApps } from "@/lib/use-apps";
 import { errorText } from "@/lib/use-automations";
 import { useApp } from "@/components/app-provider";
-import { OpenButton, PowerButton, StateDot, removing, stateLabel, webAddress } from "@/components/apps/app-ui";
+import { OpenButton, PowerButton, StateDot, address, removing, stateLabel } from "@/components/apps/app-ui";
 import { Backups } from "@/components/apps/backups";
+import { AppUsage } from "@/components/apps/usage";
+import { Versions } from "@/components/apps/versions";
 import { ConfirmModal } from "@/components/modal";
 import { LOG_BOX } from "@/components/runner-log";
 
@@ -167,9 +169,9 @@ export default function AppPage() {
       <Section title="Details">
         <dl>
           {app.access.map((a) => {
-            const value = webAddress(a) || (a.address ? `${a.address}:${a.port}` : `Port ${a.port}`);
+            const value = address(a);
             return (
-              <DataRow key={a.port} label={a.name}>
+              <DataRow key={`${a.port}/${a.protocol}`} label={a.protocol === "udp" && !/udp/i.test(a.name) ? `${a.name} (UDP)` : a.name}>
                 <div className="min-w-0">
                   <span className="flex min-w-0 items-center justify-end gap-1">
                     <span className="min-w-0 break-all">{value}</span>
@@ -180,15 +182,13 @@ export default function AppPage() {
               </DataRow>
             );
           })}
-          <DataRow label="Memory">
-            {app.memory_bytes && app.state === "running" ? `${formatBytes(app.memory_bytes)} of ` : ""}
-            {formatBytes(app.memory_mb * 1024 * 1024)}
-          </DataRow>
+          {app.data_bytes !== undefined && <DataRow label="Kept data">{formatBytes(app.data_bytes)}</DataRow>}
           {app.containers.map((c) => (
             <DataRow key={c.name} label={app.containers.length > 1 ? c.name : "Image"}>
               <div className="min-w-0">
                 <span className="break-all" title={c.image}>
                   {c.image.split("@")[0]}
+                  {c.tag && `:${c.tag}`}
                 </span>
                 {c.root && <span className="block text-warning">Runs as root inside its container</span>}
               </div>
@@ -196,6 +196,10 @@ export default function AppPage() {
           ))}
         </dl>
       </Section>
+
+      {!removing(app) && <AppUsage deviceId={device.id} app={app} />}
+
+      {admin && <Versions device={device} account={entry.account} app={app} />}
 
       {operate && !removing(app) && app.has_data && <Backups device={device} app={app} admin={admin} />}
 
@@ -214,7 +218,7 @@ export default function AppPage() {
           <input type="checkbox" checked={deleteData} onChange={(e) => setDeleteData(e.target.checked)} className="mt-0.5" />
           <span>
             Also delete its data and backups for good
-            <span className="block text-muted-foreground">Otherwise both stay on the device and take up space. Orbit cannot connect them to a new app yet.</span>
+            <span className="block text-muted-foreground">Otherwise both stay on the device and take up space. You find them under Services and can bring the app back with them.</span>
           </span>
         </label>
       </ConfirmModal>

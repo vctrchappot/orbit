@@ -29,6 +29,7 @@ export interface Opening {
   container: string;
   port: string;
   web: boolean;
+  udp: boolean;
 }
 
 export interface ContainerDraft {
@@ -38,6 +39,8 @@ export interface ContainerDraft {
   typed: string;
   /** Full name with digest, once the device has looked it up. */
   image: string;
+  /** Version that was asked for, to look for updates later. */
+  tag?: string;
   /** The image starts as root by itself. */
   root: boolean;
   /** The person lets it be root inside its container. */
@@ -81,12 +84,20 @@ export function freeName(wish: string, taken: Iterable<string>): string {
   for (let n = 2; ; n++) if (!used.has(base + n)) return base + n;
 }
 
-export const opening = (container: number): Opening => ({
-  name: NOT_WEB.has(container) ? `Port ${container}` : "Web page",
-  container: String(container),
-  port: String(container < 1024 ? 8000 + container : container),
-  web: !NOT_WEB.has(container),
-});
+export const openingName = (container: string | number, web: boolean, udp: boolean) => (web ? "Web page" : udp ? `UDP port ${container}` : `Port ${container}`);
+
+export function opening(container: number, udp = false): Opening {
+  const web = !udp && !NOT_WEB.has(container);
+  return { name: openingName(container, web, udp), container: String(container), port: String(container < 1024 ? 8000 + container : container), web, udp };
+}
+
+/** Programs that use one number for both protocols, such as many game servers, show no web page there. */
+export function suggestOpenings(tcp: number[], udp: number[]): Opening[] {
+  return [
+    ...tcp.map((p) => (udp.includes(p) ? { ...opening(p), web: false, name: openingName(p, false, false) } : opening(p))),
+    ...udp.map((p) => opening(p, true)),
+  ];
+}
 
 export function emptyContainer(name = ""): ContainerDraft {
   return {
@@ -116,10 +127,11 @@ export function withImage(draft: AppDraft, id: string, info: WorkloadImage, sugg
         const name = freeName(path.split("/").pop() || "data", [...names, ...folders.map((f) => f.name)]);
         folders.push({ name, path });
       }
-      const openings = !suggestPorts || c.openings.length > 0 || c.image ? c.openings : info.ports.filter((p) => !INTERNAL.has(p)).slice(0, 4).map(opening);
+      const openings = !suggestPorts || c.openings.length > 0 || c.image ? c.openings : suggestOpenings(info.ports.filter((p) => !INTERNAL.has(p)).slice(0, 4), (info.udp_ports ?? []).slice(0, 4));
       return {
         ...c,
         image: info.image,
+        tag: info.tag,
         root: info.root,
         user: c.user || (info.root && !c.asRoot ? "1000" : ""),
         health: c.health || (info.health ?? []).join(" "),
@@ -195,16 +207,21 @@ export function toRequest(draft: AppDraft, password: string): OwnApplication {
       else if (s.kind === "shared") throw new Error(`${label}: choose which secret ${key} shares`);
       else env[key] = s.value;
     }
-    const ports = new Set<number>();
+    const ports = new Map<string, { container: number; protocol?: "udp" }>();
     for (const o of c.openings) {
       const port = whole(o.container, `${label}: the port in the container`, 1, 65535);
-      ports.add(port);
-      access.push({ name: o.name.trim() || `Port ${port}`, container: c.name, container_port: port, port: whole(o.port, `${label}: the port on the device`, 1024, 65535), web: o.web });
+      const protocol = o.udp ? ({ protocol: "udp" } as const) : {};
+      ports.set(`${port}/${o.udp}`, { container: port, ...protocol });
+      access.push({
+        name: o.name.trim() || openingName(port, false, o.udp), container: c.name, container_port: port,
+        port: whole(o.port, `${label}: the port on the device`, 1024, 65535), web: o.web && !o.udp, ...protocol,
+      });
     }
     const health = splitWords(c.health);
     return {
       name: c.name,
       image: c.image,
+      ...(c.tag ? { tag: c.tag } : {}),
       args: splitWords(c.args),
       env,
       secrets: refs,
@@ -215,7 +232,7 @@ export function toRequest(draft: AppDraft, password: string): OwnApplication {
       cpus: number(c.cpus, `${label}: the processor cores`, 0.1, 64),
       ...(health.length > 0 ? { health: { command: health } } : {}),
       volumes: c.folders.filter((f) => f.path.trim()).map((f) => ({ name: f.name, path: f.path.trim().replace(/(.)\/+$/, "$1") })),
-      ports: [...ports].map((container) => ({ container })),
+      ports: [...ports.values()],
     };
   });
   return { password, name: draft.name.trim(), containers, access, secrets };
@@ -231,6 +248,7 @@ export function fromInstalled(name: string, containers: WorkloadContainer[], acc
       name: c.name,
       typed: c.image,
       image: c.image,
+      tag: c.tag,
       root: false,
       asRoot: c.root ?? false,
       user: c.user ? String(c.user) : "",
@@ -252,7 +270,7 @@ export function fromInstalled(name: string, containers: WorkloadContainer[], acc
       folders: (c.volumes ?? []).map((v) => ({ ...v })),
       openings: access
         .filter((a) => a.container === c.name)
-        .map((a) => ({ name: a.name, container: String(a.container_port), port: String(a.port), web: a.web ?? false })),
+        .map((a) => ({ name: a.name, container: String(a.container_port), port: String(a.port), web: a.web ?? false, udp: a.protocol === "udp" })),
     })),
   };
 }

@@ -105,7 +105,11 @@ func containerFile(w Workload, c Container, before []Container) string {
 		line("Volume=%s.volume:%s:U", volumeName(w.ID, v.Name), v.Path)
 	}
 	for _, p := range c.Ports {
-		line("PublishPort=127.0.0.1:%d:%d", p.Host, p.Container)
+		protocol := ""
+		if p.Protocol == UDP {
+			protocol = "/udp"
+		}
+		line("PublishPort=127.0.0.1:%d:%d%s", p.Host, p.Container, protocol)
 	}
 	// Port 80 without root, only inside the container's own network. Always, since
 	// a port that nobody opened may still be for the other containers.

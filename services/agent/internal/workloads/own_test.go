@@ -26,7 +26,7 @@ func notes() Workload {
 			Secrets: []SecretRef{{"POSTGRES_PASSWORD", "dbpass"}}, Volumes: []Volume{{"db", "/var/lib/postgresql"}},
 			Health: Health{Command: []string{"pg_isready"}, IntervalSeconds: 10, StartSeconds: 60}},
 		{Name: "app", Image: "ghcr.io/example/notes" + digest, MemoryMB: 256, CPUs: 1, PIDs: 100, StopSeconds: 10,
-			Args: []string{"--title", "My notes"}, Secrets: []SecretRef{{"DB_PASSWORD", "dbpass"}}, Ports: []Port{{80, PortMin}}},
+			Args: []string{"--title", "My notes"}, Secrets: []SecretRef{{"DB_PASSWORD", "dbpass"}}, Ports: []Port{{Container: 80, Host: PortMin}}},
 	}}
 }
 
@@ -264,12 +264,19 @@ func fakeRegistry(t *testing.T) (r *registry, server *httptest.Server, docs map[
 	docs["/v2/a/b/manifests/latest"] = `{"manifests":[{"digest":"sha256:0","platform":{"os":"linux","architecture":"amd64"}},{"digest":"` + one + `","platform":{"os":"linux","architecture":"arm64"}}]}`
 	server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 		if q.URL.Path == "/token" {
+			if user, pass, given := q.BasicAuth(); given && (user != "ann" || pass != "s3cret:x") {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
 			_, _ = fmt.Fprintf(w, `{"token":"t-%s"}`, q.URL.Query().Get("scope"))
 			return
 		}
 		if q.Header.Get("Authorization") != "Bearer t-pull" {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="https://`+q.Host+`/token",service="s",scope="pull"`)
 			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if q.URL.Path == "/v2/" {
 			return
 		}
 		text, ok := docs[q.URL.Path]
@@ -301,7 +308,7 @@ func TestLookAtAnImage(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := fmt.Sprintf("example.com/a/b@sha256:%x", sha256.Sum256([]byte(docs["/v2/a/b/manifests/latest"])))
-	if info.Image != want || info.User != "grafana:0" || info.Root || !slices.Equal(info.Ports, []int{80, 3000}) || !slices.Equal(info.Volumes, []string{"/data"}) ||
+	if info.Image != want || info.User != "grafana:0" || info.Root || !slices.Equal(info.Ports, []int{80, 3000}) || !slices.Equal(info.UDPPorts, []int{53}) || info.Tag != "latest" || !slices.Equal(info.Volumes, []string{"/data"}) ||
 		!slices.Equal(info.Health, []string{"curl", "-f", "http://localhost:3000/"}) || info.DownloadMB != 5 {
 		t.Fatalf("%+v", info)
 	}

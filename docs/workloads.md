@@ -1,7 +1,9 @@
 # Workloads
 
 Status: **built up to the page in the dashboard, see [Order](#order).** The design was tried by hand on the
-server on 2026-12-25, and the finished commands, API and page ran there on the same day.
+server on 2026-12-25, and the finished commands, API and page ran there on the same day. UDP, private
+registries, updates, usage and kept data were added on 2026-12-28 and tried on two Linux virtual machines, not
+yet on the server. [Below](#tried-on-virtual-machines) is what was tried and what was not.
 
 Orbit runs containers (game servers, media, web apps) with rootless Podman. Orbit writes
 Quadlet files, systemd runs them. Orbit itself stays a native service and never depends on them.
@@ -48,14 +50,19 @@ same revision twice changes nothing.
 
 ```text
 Workload  id, name, revision, wanted (running|stopped|removed), delete_data, containers[]
-Container name, image@sha256, args[], env{}, secrets[], user, writable, health, limits, volumes[], ports[], stop time
+Container name, image@sha256, args[], env{}, secrets[], user, writable, health, limits, volumes[], ports[], stop time, tag
+Port      number in the container, protocol (tcp|udp), loopback port on the device
+Update    revision, previous images        (only while a newer version still has to prove itself)
 Limits    memory, cpus, pids          (required)
 Health    command[], interval, start time   (templates always have one)
 ```
 
 - The specification is one file, `internal/workloads/spec.go`, that is the same in core and agent. A test
   compares them.
-- Not in it yet: folders of the device and UDP ports.
+- Not in it: folders of the device.
+- A port without a protocol is TCP, so specifications from before UDP mean the same as before. The agent reports
+  what it understands (`features`). Core refuses UDP, updates and registry logins for a device whose agents are
+  older, because those would ignore the new fields and open a TCP port instead.
 - A workload has a list of containers from the start; they share one private network,
   reach each other by name and start in the order of the list.
 - A template (Minecraft, Jellyfin) is data that fills in this specification. Nothing in core or the
@@ -76,15 +83,16 @@ application with its database, under Services → Add an app (`POST /api/v1/devi
    root on the device, so somebody who takes over Orbit cannot give this permission. Taking it back stops these
    applications and keeps their data. Images of the templates need it too when they get other settings,
    arguments or secrets than the template: many images start any program that a setting names.
-2. `POST …/workloads/image` turns a name such as `grafana/grafana:12` into a fixed digest and says which ports,
-   folders and user the image has. The device asks the registry; core does not connect to addresses that
+2. `POST …/workloads/image` turns a name such as `grafana/grafana:12` into a fixed digest and says which TCP and
+   UDP ports, folders and user the image has. The device asks the registry; core does not connect to addresses that
    somebody typed.
 3. Installing and changing need the administrator's password. A change starts the containers again and keeps
    the data. Secrets that are not filled in stay as they are.
 
 A Compose file is read in the browser (`apps/web/src/lib/compose.ts`) and only fills in the same form. Core and
 agent know nothing about Compose. Things that Orbit does differently or never does, such as folders of the
-device, privileged mode or the Docker socket, are listed before anything is installed.
+device, privileged mode or the Docker socket, are listed before anything is installed. `/udp` ports and short
+ranges such as `7777-7780:7777-7780/udp` are taken over, up to 20 ports for each container.
 
 It then runs under the same rules as a template: limits, no capabilities, no root unless allowed, private by
 default, no home network.
@@ -103,12 +111,24 @@ default, no home network.
 - **`/run`** is an empty folder in memory that every user may write to, because many programs leave a file there.
 - **Folders** belong to the container's user. Some images that expect root work once the folder that their log
   names is kept: nginx needs `/var/cache/nginx`.
-- **Web pages** get HTTPS with a real certificate from `tailscale serve --https`. Other ports are passed on as
-  they are.
+- **Web pages** get HTTPS with a real certificate from `tailscale serve --https`. Other TCP ports and UDP ports
+  are passed on as they are.
 - **Secrets** are named in the specification and sent to the device once, on standard input to Podman. Orbit can
   make them up. Core never stores them, so it cannot show them again. Podman keeps them in the account's home,
   readable by that account and root, not encrypted. They stay as long as the data does.
-- **Not possible yet:** private registries, UDP (`tailscale serve` has none), folders of the device.
+- **Not possible yet:** folders of the device.
+
+### Private registries
+
+Services → Add an app → Private registries, or `POST /api/v1/devices/{id}/workload-registries` (admin, password).
+
+- The device tries the login at the registry, over HTTPS, and keeps it only when the registry accepts it.
+- It is in Podman's own file `~/.config/containers/auth.json` of the workload account, mode `0600`, not encrypted:
+  that account and root can read it. Core passes it on once and does not store, log or show it. Containers
+  cannot see the file. Use a token that can only read.
+- A login is for a whole registry and for all applications of the device. It is only ever sent to that registry
+  and to the token service that the registry names.
+- The registry needs a public name and certificate. Addresses of the home network are refused, as for all images.
 
 ## Resources
 
@@ -124,13 +144,38 @@ in both directions, so who gets in is decided outside the container:
 
 | Exposure | How | Who allows it |
 | --- | --- | --- |
-| Private (default) | `tailscale serve` to the loopback port, by the management agent | Admin, by installing the workload |
+| Private (default) | TCP: `tailscale serve` to the loopback port. UDP: the relay below. Both by the management agent | Admin, by installing the workload |
 | Home network (later) | The management agent relays the port (TCP); the firewall opens only through `orbit-helper` or by hand | Admin, per service, with password |
 | Public | Off. Web apps could use Tailscale Funnel later; Minecraft cannot, it does not speak TLS | Admin, per service, with password and a clear warning |
 
 The containers of one workload reach each other by name. Different workloads do not reach each other.
 
 Relays hide the client's address from the application, so IP bans do not work.
+
+### UDP
+
+`tailscale serve` has no UDP. The management agent therefore passes the packets on itself
+(`internal/workloads/udprelay.go`), without any administrator rights and without touching the firewall:
+
+- **Only from the tailnet.** Its sockets have the device's Tailscale addresses and are tied to Tailscale's network
+  interface. The address alone would not do: Linux also accepts packets for it that a neighbour sends over the
+  home network. The access rules of the tailnet count as for every other port.
+- **Only to workloads.** It accepts only the loopback ports 21000 to 21999 as a target and ports from 1024 on the
+  outside. Core, the web app and the agent cannot be named.
+- **Every player is somebody else.** Each client gets a port of its own towards the application, for as long as it
+  is not silent for two minutes. Applications that recognise clients by address and port work.
+- **Limits:** 32 conversations for one device of the tailnet, 256 for a port, 512 in total. When a device is at its limit, a new
+  conversation replaces its quietest one that has said nothing for 10 seconds. That keeps lists of servers working,
+  which ask from a new port each time.
+- **Without core.** The agent remembers the ports and opens them again after a restart. When Tailscale restarts, it
+  notices within 15 seconds and moves to the new interface.
+- A restart of the management agent, for example for its own update, ends the conversations. Players may have to
+  connect again.
+- TCP and UDP can use the same number. Ways in that ask for the same number get the same one, which game servers
+  with a query port need.
+- The open UDP ports are listed under Security with the TCP ones.
+- It needs Tailscale's normal mode with a network interface. With `--tun=userspace-networking` UDP ports stay
+  closed, and the page says why.
 
 ## Backups
 
@@ -143,7 +188,7 @@ with checksums, images, the reason and the last test.
   as long as the copy takes. Afterwards every archive is read back and compared.
 - **When.** Every day at an hour in the device's time (04:00 for new workloads), or when somebody asks. A
   device that was off then makes it up after 36 hours without one. A workload that a person stopped is left alone.
-- **How many.** The last 7 daily ones and the last 2 from before a restore. Those made by hand stay. An old one
+- **How many.** The last 7 daily ones and the last 2 each from before a restore and before an update. Those made by hand stay. An old one
   goes only after a new one is complete. 2 GB of the disk stay free.
 - **Restore.** The backup is checked first, then the present data becomes a backup, then the volumes are
   replaced. If that fails, the present data comes back. A journal on the disk makes sure that an interrupted
@@ -159,8 +204,47 @@ with checksums, images, the reason and the last test.
   Copies on another device are the next step.
 - Failed backups, restores and tests, and applications that fail, become a notification.
 
-Later, for updates: back up, pull the new digest, start, wait for healthy. If it fails, bring back the old image
-**and** the old data, because a new version may have converted the data.
+## Updates
+
+An image is pinned to a digest, so nothing changes by itself. The app's page says under Version what is installed,
+looks for a newer build of the same version (tag), and can move to another version. Applications from a template
+follow the version that Orbit ships. An update needs the administrator's password. The device then does the
+following, and needs core for none of it:
+
+1. Download the new image and check it, while the old version runs. A problem here changes nothing.
+2. Stop the workload and back up its data (`before_update`).
+3. Start the new version and wait until it is healthy, for up to 5 minutes and its start time. Without a health
+   check it has to run for 30 seconds.
+4. If it does not get there, bring back the old image **and** the old data, because a new version may have
+   converted the data. The page and a notification say why, with the last line of the log.
+
+- A journal on the disk makes sure that it ends one way or the other, also after a power cut.
+- A version that failed is not tried again by itself.
+- While a new version proves itself, it is already reachable. What people do in it is lost when it is undone. With a version that hangs,
+  the workload can be unusable for those 5 minutes.
+- A health check decides how much this is worth. Without one, a program that runs but does not work passes.
+- Only updates have a way back. The Change form replaces the settings at once.
+- There are no automatic updates.
+
+## Removing and bringing back
+
+Removing asks whether the data goes too. If it stays, the application is listed under Services as removed, and an
+administrator can bring it back with its data, secrets and backups, or delete all of it for good. If something
+else uses one of its ports by then, it gets the next free one.
+
+## Usage
+
+The page shows processor, memory and network against the limits, now and over up to 7 days, and how often a
+container ended by itself. The numbers come from systemd and the kernel, for each container
+(`internal/workloads/usage.go`). Core keeps one row a minute, as long as the metrics of devices.
+
+- 100% of the processor is one core.
+- Memory is what the container's service uses, with a few MB for Podman's own processes.
+- Network is one number for both directions, because Podman passes open ports on through the container's loopback
+  interface. Traffic between the processes and containers of an application counts too.
+- The size of the kept folders is measured about once an hour. There is no limit for it; backups leave 2 GB of the
+  disk free, but an application can fill the disk.
+- A new start by hand, or of the workload agent, sets the number of restarts back to 0.
 
 ## Tried on the server
 
@@ -251,6 +335,42 @@ that every process of the account was killed at once and the account started aga
 Not tried: Jellyfin, `/dev/dri`, several workloads under load, players on the server,
 anything other than this machine.
 
+## Tried on virtual machines
+
+Two virtual machines (arm64, 4 cores, 4 GB, Ubuntu 26.04, Podman 5.7.0, Tailscale 1.106.6 with Headscale 0.29.9) on
+2026-12-28: one with core, both agents and the workloads, the other as player, as neighbour on the home network and
+as private registry. The game server was a small test program with 60 updates a second for every player over UDP, and TCP on
+the same number.
+
+| Check | Result |
+| --- | --- |
+| Upgrade from 0.16.0 | Database moved on, a Redis from before kept running through it without a restart; with the old agents, UDP, updates and logins are refused |
+| Players over Tailscale | 4 and 16 at once: everybody sees everybody, no packet lost. With 40 on one device, the limit of 32 holds |
+| Cost of the relay | About 0.1 ms on top of 0.16 ms (median on the device itself) |
+| Real game server | Luanti 5.18.1 (UDP only, root in its container): five clients at once finish the first steps of its protocol and each gets an id of its own. No complete game client was used |
+| Neighbour on the home network | Reaches neither the UDP and TCP ports of the workloads nor their loopback ports nor core, also with packets addressed to the Tailscale address, which did arrive at the device |
+| From inside a container | Internet only. Home network, router, tailnet, core, the relay and another workload are blocked, with TCP and UDP |
+| Rights | No capabilities, `NoNewPrivs`, seccomp on, read-only system |
+| Private registry | Refused without a login, wrong password refused, right one kept with mode `0600`; the password is not in core's database or the journal; unusable after deleting the login |
+| Update | New version healthy 2 s after the old one ended. A program that ignores the stop signal is ended after 30 s first |
+| Broken update that also spoiled the data | Undone after 5 minutes with the old image and the old data; broken image deleted |
+| Power cut during a broken update, core off afterwards | Game answers over UDP within 20 s of power-on; the device undoes the update alone; core learns the result later |
+| Tailscale restarted | UDP answers again after 7 s |
+| Game killed with SIGKILL | Back after 11 s |
+| Eight busy loops in another container | Held at its one core; players keep 0.34 ms (median) and lose nothing |
+| Too much memory, too many processes | The kernel ends the greedy process; the others and the device go on |
+| Stop, start, backup, restore | Later changes gone, earlier data back |
+| Remove, bring back, delete for good | Same data and backups; afterwards no volume is left |
+| Turned off on the device | All TCP and UDP ports closed, open again when allowed |
+
+It also showed three mistakes, which are fixed: a list of servers that refreshes itself could use up its 32
+conversations, traffic through open ports was not counted, and a removed application whose data was kept
+disappeared from Orbit when the device connected again.
+
+**Not tried:** the server itself and other x86-64 hardware with these additions, a complete game client with people, HTTPS pages
+(Headscale gives no certificates; they are unchanged), registries of real providers with a login, IPv6 from another
+device, a slow or lossy connection, and more than 32 clients from different devices.
+
 ## Order
 
 1. **Built:** setup command, second identity, specification, Quadlet writer, private access, API, Minecraft as
@@ -258,5 +378,6 @@ anything other than this machine.
 2. **Built:** any image, several containers, secrets, the owner's permission.
 3. **Built:** page: add from an image, a Compose file or a template; change, start, stop, log, open.
 4. **Built:** backups, restore, tests of backups, notifications.
-5. Updates with rollback, copies of backups on another device.
-6. Shared budget with CI, folders of the device, home network access, UDP.
+5. **Built:** UDP, private registries, updates with a way back, usage, kept data that can come back.
+6. Copies of backups on another device, a limit for disk space.
+7. Shared budget with CI, folders of the device, home network access.

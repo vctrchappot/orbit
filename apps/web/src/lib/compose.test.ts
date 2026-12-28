@@ -40,7 +40,7 @@ test("a compose file becomes a request", () => {
   ]);
   const { draft, notes, problems } = readCompose(FILE, { DB_PASSWORD: "s3cret-one", ADMIN_PASSWORD: "s3cret-two", POSTGRES_DB: "miniflux" });
   assert.deepEqual(problems, []);
-  assert.equal(notes.length, 2, notes.join("\n"));
+  assert.equal(notes.length, 1, notes.join("\n"));
   const req = toRequest(looked(draft), "pw");
   assert.equal(req.name, "Miniflux");
   assert.deepEqual(req.containers.map((c) => c.name), ["my-db", "web"]); // the database first
@@ -57,7 +57,11 @@ test("a compose file becomes a request", () => {
   assert.equal(secret(db, "POSTGRES_PASSWORD"), "s3cret-one");
   assert.equal(secret(web, "DATABASE_URL"), "postgres://miniflux:s3cret-one@my-db/miniflux?sslmode=disable");
   assert.equal(secret(web, "PRICE"), "5$"); // a character that a setting may not have
-  assert.deepEqual(req.access, [{ name: "Web page", container: "web", container_port: 8080, port: 8085, web: true }]);
+  assert.deepEqual(req.access, [
+    { name: "Web page", container: "web", container_port: 8080, port: 8085, web: true },
+    { name: "UDP port 53", container: "web", container_port: 53, port: 8053, web: false, protocol: "udp" },
+  ]);
+  assert.deepEqual(web.ports, [{ container: 8080 }, { container: 53, protocol: "udp" }]);
   assert.ok(!JSON.stringify({ ...req, secrets: {} }).includes("s3cret"));
 });
 
@@ -124,4 +128,34 @@ test("the form says what is missing", () => {
   const ready = looked(draft);
   ready.containers[0].memory = "much";
   assert.throws(() => toRequest(ready, "pw"), /memory/);
+});
+
+test("ports of a compose file", () => {
+  const ports = (list: string) => {
+    const { draft, notes } = readCompose(`services: { a: { image: a, ports: ${list} } }`);
+    return { open: draft.containers[0].openings.map((o) => `${o.container}>${o.port}${o.udp ? "/udp" : ""}${o.web ? " web" : ""}`), notes };
+  };
+  assert.deepEqual(ports('["27015:27015/tcp", "27015:27015/udp"]').open, ["27015>27015", "27015>27015/udp"]);
+  assert.deepEqual(ports('["7777-7778:7777-7778/udp", "8080:80"]').open, ["7777>7777/udp", "7778>7778/udp", "80>8080 web"]);
+  assert.deepEqual(ports('["9000-9001:7000-7001/udp"]').open, ["7000>9000/udp", "7001>9001/udp"]);
+  assert.deepEqual(ports("[{ target: 34197, published: 34197, protocol: udp }]").open, ["34197>34197/udp"]);
+  assert.deepEqual(ports('["[::1]:5000:5000/udp", "192.168.1.2:6000:6000/udp"]').open, ["5000>5000/udp", "6000>6000/udp"]);
+  for (const bad of ['["40000-50000:40000-50000/udp"]', '["1/sctp"]', '["9-2/udp"]', '["70000/udp"]']) {
+    const { open, notes } = ports(bad);
+    assert.deepEqual([open.length, notes.length], [0, 1], bad);
+  }
+  const many = ports('["7000-7015/udp", "8000-8015/udp"]');
+  assert.deepEqual([many.open.length, many.notes.length], [20, 1]);
+});
+
+test("an image suggests its UDP ports and remembers its version", () => {
+  const { draft } = readCompose("services: { a: { image: a } }");
+  const id = draft.containers[0].id;
+  const ready = withImage(draft, id, { image: `docker.io/x/a${digest}`, tag: "1.2", user: "1000", root: false, ports: [80, 27015], udp_ports: [27015], volumes: [], download_mb: 1 });
+  assert.deepEqual(ready.containers[0].openings.map((o) => [o.container, o.udp, o.web]), [["80", false, true], ["27015", false, false], ["27015", true, false]]);
+  const req = toRequest(ready, "pw");
+  assert.equal(req.containers[0].tag, "1.2");
+  assert.deepEqual(req.containers[0].ports, [{ container: 80 }, { container: 27015 }, { container: 27015, protocol: "udp" }]);
+  const again = toRequest(fromInstalled(req.name, req.containers, req.access!), "pw");
+  assert.deepEqual([again.containers, again.access], [req.containers, req.access]);
 });

@@ -20,7 +20,7 @@ import (
 
 const (
 	keepDaily  = 7
-	keepBefore = 2
+	keepBefore = 2 // of every kind that Orbit makes before it changes something
 	// spareBytes stay free on the disk, whatever a backup needs.
 	spareBytes = 2 << 30
 	// A device that was off at the hour of the backup makes it later.
@@ -40,6 +40,10 @@ type journal struct {
 	Test    bool   `json:"test,omitempty"`
 	Restore string `json:"restore,omitempty"` // the backup that replaces the data
 	Before  string `json:"before,omitempty"`  // what to go back to when that fails
+	// Update is the revision of an update that has replaced the old containers. With
+	// Undo it failed, and the old ones come back with the data of Before.
+	Update int64  `json:"update,omitempty"`
+	Undo   string `json:"undo,omitempty"` // why
 }
 
 func (m *Manager) folder(id string, parts ...string) string {
@@ -128,14 +132,19 @@ func (m *Manager) backup(id, name string) (b Backup, err error) {
 	return b, nil
 }
 
+// wanted finds a workload as it is right now, before its update or after it.
 func (m *Manager) wanted(id string) (Workload, bool) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	i := slices.IndexFunc(m.list, func(w Workload) bool { return w.ID == id })
-	if i < 0 {
-		return Workload{}, false
+	var w Workload
+	if i >= 0 {
+		w = m.list[i]
 	}
-	return m.list[i], true
+	m.mu.Unlock()
+	if i >= 0 {
+		w, _ = m.settled(w)
+	}
+	return w, i >= 0
 }
 
 // Do starts what a person asked for and returns at once. The reports say how it
@@ -222,7 +231,7 @@ func (m *Manager) start(w Workload, state string, alone bool, do func(context.Co
 		defer cancel()
 		err := do(ctx, j)
 		stopped := ctx.Err() != nil
-		if !stopped {
+		if !stopped && !errors.Is(err, errNoted) {
 			if err != nil {
 				m.logger.Warn("backup", "workload", w.ID, "error", err)
 			}
@@ -231,7 +240,7 @@ func (m *Manager) start(w Workload, state string, alone bool, do func(context.Co
 		_, unfinished := m.journal(w.ID)
 		m.mu.Lock()
 		m.copying = false
-		j.cancel, j.testing, j.alone = nil, "", false
+		j.cancel, j.testing, j.alone, j.updating = nil, "", false, false
 		if unfinished && err != nil {
 			j.wait(m.now())
 		} else {
@@ -349,7 +358,7 @@ func (m *Manager) save(ctx context.Context, w Workload, kind string, j *job) (Ba
 		b.Volumes = append(b.Volumes, v)
 		b.Bytes += v.Bytes
 	}
-	if ran && kind != BackupBefore {
+	if ran && kind != BackupBefore && kind != BackupUpdate {
 		if err := m.engine.Start(ctx, w, func(string) {}); err != nil {
 			m.logger.Warn("workload did not start after its backup", "id", w.ID, "error", err)
 		}
@@ -453,7 +462,7 @@ func (m *Manager) prune(id string) {
 	if err != nil {
 		return
 	}
-	left := map[string]int{BackupDaily: keepDaily, BackupBefore: keepBefore}
+	left := map[string]int{BackupDaily: keepDaily, BackupBefore: keepBefore, BackupUpdate: keepBefore}
 	for _, b := range list {
 		n, limited := left[b.Kind]
 		if !limited {

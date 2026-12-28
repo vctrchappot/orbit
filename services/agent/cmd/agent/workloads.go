@@ -176,8 +176,15 @@ func workloadsRemove(args []string) error {
 	if _, _, err := workloads.NewTailnet().Sync(ctx, nil); err != nil {
 		fmt.Println("Check for open ports with \"tailscale serve status\":", err)
 	}
-	return allowWorkloads(*configPath, false)
+	err = allowWorkloads(*configPath, false)
+	if gone := os.Remove(udpPath(*configPath)); !errors.Is(gone, os.ErrNotExist) {
+		err = errors.Join(err, gone)
+	}
+	return err
 }
+
+// udpPath is where the management agent remembers the open UDP ports.
+func udpPath(configPath string) string { return configPath + ".udp.json" }
 
 // allowWorkloads saves the owner's permission and restarts the management agent
 // so that it counts.

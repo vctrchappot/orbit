@@ -121,6 +121,8 @@ type Collector struct {
 	Dial   func(ctx context.Context, port int) bool
 	Helper func(ctx context.Context) (helper.Response, error)
 	Now    func() time.Time
+	// Relayed are UDP ports that this agent itself opens to the tailnet.
+	Relayed func() []string
 }
 
 func New() *Collector {

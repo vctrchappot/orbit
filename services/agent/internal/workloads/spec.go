@@ -47,18 +47,38 @@ type Workload struct {
 	// Without one it only does so when asked.
 	BackupHour *int        `json:"backup_hour,omitempty"`
 	Containers []Container `json:"containers"`
+	// Update is set while newer images still have to prove themselves.
+	Update *Update `json:"update,omitempty"`
 	// TrialOf makes this a copy that tries out a backup of the named workload: it
 	// uses that one's secrets, has no way out and does not come back after a
 	// restart. Nobody can ask for it; only the agent makes one.
 	TrialOf string `json:"-"`
 }
 
+// Update says that Containers name images that never ran here. The device backs up
+// the data, tries them, and goes back to Previous by itself when they are not
+// healthy. Until it has reported one or the other, both are needed.
+type Update struct {
+	// Revision is the wish that asked for it. The device tries each one once.
+	Revision int64 `json:"revision"`
+	// Previous is what ran before, by container.
+	Previous map[string]Version `json:"previous"`
+}
+
+type Version struct {
+	Image string `json:"image"`
+	Tag   string `json:"tag,omitempty"`
+}
+
 type Container struct {
 	Name string `json:"name"`
 	// Image is pinned by its digest, so it cannot change by itself.
-	Image string            `json:"image"`
-	Args  []string          `json:"args,omitempty"`
-	Env   map[string]string `json:"env,omitempty"`
+	Image string `json:"image"`
+	// Tag is the version that the person chose, such as "12". It only says where
+	// to look for updates; what runs is decided by the digest.
+	Tag  string            `json:"tag,omitempty"`
+	Args []string          `json:"args,omitempty"`
+	Env  map[string]string `json:"env,omitempty"`
 	// Secrets are settings whose values are never part of a specification.
 	Secrets []SecretRef `json:"secrets,omitempty"`
 	// User is the user id inside the container. 0 means the one that the image
@@ -99,12 +119,16 @@ type SecretRef struct {
 type ImageInfo struct {
 	// Image is the full name with the digest that belongs to the tag right now.
 	Image string `json:"image"`
+	// Tag is empty when a digest was asked for.
+	Tag string `json:"tag,omitempty"`
 	// User is what the image names; Root says that this is root or nobody.
-	User    string   `json:"user"`
-	Root    bool     `json:"root"`
-	Ports   []int    `json:"ports"`
-	Volumes []string `json:"volumes"`
-	Health  []string `json:"health,omitempty"`
+	User string `json:"user"`
+	Root bool   `json:"root"`
+	// Ports are those for TCP.
+	Ports    []int    `json:"ports"`
+	UDPPorts []int    `json:"udp_ports,omitempty"`
+	Volumes  []string `json:"volumes"`
+	Health   []string `json:"health,omitempty"`
 	// DownloadMB is the compressed size.
 	DownloadMB int    `json:"download_mb"`
 	Error      string `json:"error,omitempty"`
@@ -160,10 +184,60 @@ type Volume struct {
 	Path string `json:"path"`
 }
 
-// Port publishes a TCP port of the container on the device's loopback address.
+// UDP is the only protocol that is named; without one, a port is for TCP.
+const UDP = "udp"
+
+// Port publishes a port of the container on the device's loopback address.
 type Port struct {
-	Container int `json:"container"`
-	Host      int `json:"host"`
+	Container int    `json:"container"`
+	Host      int    `json:"host"`
+	Protocol  string `json:"protocol,omitempty"`
+}
+
+// HasUDP reports whether any port is for UDP, which older agents do not know:
+// they would open it for TCP.
+func (w Workload) HasUDP() bool {
+	return slices.ContainsFunc(w.Containers, func(c Container) bool {
+		return slices.ContainsFunc(c.Ports, func(p Port) bool { return p.Protocol == UDP })
+	})
+}
+
+// Features are what this version understands beyond the first one. An agent
+// reports them, so that core never sends what it would misread.
+var Features = []string{FeatureUDP, FeatureUpdates, FeatureRegistries}
+
+const (
+	FeatureUDP        = "udp"
+	FeatureUpdates    = "updates"
+	FeatureRegistries = "registries"
+)
+
+// Registry is a login that the device keeps. Its password never leaves it.
+type Registry struct {
+	Host     string `json:"host"`
+	Username string `json:"username"`
+}
+
+// RegistryHost brings what people type into the form that image names use.
+func RegistryHost(s string) (string, bool) {
+	s = strings.ToLower(strings.TrimSpace(s))
+	s = strings.TrimPrefix(s, "https://")
+	s, _, _ = strings.Cut(s, "/")
+	switch s {
+	case "index.docker.io", "registry-1.docker.io", "hub.docker.com", "www.docker.com":
+		s = "docker.io"
+	}
+	return s, len(s) <= 253 && registryRE.MatchString(s)
+}
+
+// ValidLogin checks a login before it is stored. HTTP puts a colon between the two.
+func ValidLogin(username, password string) bool {
+	return between(len(username), 1, 200) && plainLine(username) && !strings.Contains(username, ":") &&
+		between(len(password), 1, 8192) && plainLine(password)
+}
+
+func plainLine(s string) bool {
+	return utf8.ValidString(s) && strings.IndexFunc(s, unicode.IsControl) < 0
 }
 
 var (
@@ -173,11 +247,14 @@ var (
 	hostRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9_-]{0,38}[a-z0-9])?$`)
 	// imageRE matches a full name with a digest. There is no way to name a file,
 	// this device or the runtime's own store.
-	imageRE  = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*\.[a-z]{2,}(:[0-9]{1,5})?(/[a-z0-9]+([._-]+[a-z0-9]+)*)+@sha256:[0-9a-f]{64}$`)
-	envRE    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
-	wordRE   = regexp.MustCompile(`^[A-Za-z0-9_./:=@,+-]{1,200}$`)
-	simpleRE = regexp.MustCompile(`^[A-Za-z0-9_,]*$`)
-	folderRE = regexp.MustCompile(`^(/[A-Za-z0-9_][A-Za-z0-9._-]*)+$`)
+	imageRE = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*\.[a-z]{2,}(:[0-9]{1,5})?(/[a-z0-9]+([._-]+[a-z0-9]+)*)+@sha256:[0-9a-f]{64}$`)
+	// registryRE is the first part of imageRE.
+	registryRE = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*\.[a-z]{2,}(:[0-9]{1,5})?$`)
+	tagRE      = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
+	envRE      = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
+	wordRE     = regexp.MustCompile(`^[A-Za-z0-9_./:=@,+-]{1,200}$`)
+	simpleRE   = regexp.MustCompile(`^[A-Za-z0-9_,]*$`)
+	folderRE   = regexp.MustCompile(`^(/\.?[A-Za-z0-9_][A-Za-z0-9._-]*)+$`)
 )
 
 // Report is what the workload agent says about its account, after every change
@@ -190,6 +267,10 @@ type Report struct {
 	CPUs     int `json:"cpus"`
 	// OwnImages means the owner allowed images that Orbit does not ship.
 	OwnImages bool `json:"own_images"`
+	// Features is empty for agents from before there was more than one version.
+	Features []string `json:"features,omitempty"`
+	// Registries are the logins that this account has.
+	Registries []Registry `json:"registries,omitempty"`
 	// Problem says why nothing can run.
 	Problem   string  `json:"problem,omitempty"`
 	Workloads []Entry `json:"workloads"`
@@ -213,6 +294,38 @@ type Entry struct {
 	// Checking means that a copy was made and is being read back, or that a backup
 	// is being read before it replaces the data. The application runs meanwhile.
 	Checking bool `json:"checking,omitempty"`
+	// Updating means that a newer version is on its way while the old one runs.
+	Updating bool `json:"updating,omitempty"`
+	// Update is how the last update ended.
+	Update *UpdateResult `json:"update,omitempty"`
+	// Usage is what the containers take right now; one that does not run is missing.
+	Usage []Usage `json:"usage,omitempty"`
+	// DataBytes is the size of the volumes, measured now and then.
+	DataBytes *int64 `json:"data_bytes,omitempty"`
+}
+
+// UpdateResult is how an update ended: the new version is healthy, or the one
+// before runs again with the data it had.
+type UpdateResult struct {
+	Revision int64     `json:"revision"`
+	OK       bool      `json:"ok"`
+	Message  string    `json:"message,omitempty"`
+	At       time.Time `json:"at"`
+}
+
+// Usage is measured between two reports. What could not be measured is missing.
+type Usage struct {
+	Container string `json:"container"`
+	// CPUPercent is 100 for one processor core.
+	CPUPercent  *float64 `json:"cpu_percent,omitempty"`
+	MemoryBytes int64    `json:"memory_bytes"`
+	PIDs        int      `json:"pids"`
+	// Restarts counts how often it ended by itself since somebody started it.
+	Restarts int `json:"restarts"`
+	// NetworkRate is bytes a second in both directions together: what comes through
+	// an open port reaches the container on its loopback interface, whose counters
+	// do not tell the directions apart.
+	NetworkRate *float64 `json:"network_rate,omitempty"`
 }
 
 // Why a backup was made.
@@ -221,6 +334,8 @@ const (
 	BackupManual = "manual"
 	// BackupBefore keeps what a restore replaces.
 	BackupBefore = "before_restore"
+	// BackupUpdate is what an update that fails goes back to.
+	BackupUpdate = "before_update"
 )
 
 // Backup is a copy of all volumes of a workload, made while it was stopped.
@@ -257,7 +372,7 @@ func (w Workload) HasData() bool {
 }
 
 // States are the values of Entry.State. "running" means running and healthy.
-var States = []string{"downloading", "starting", "backing_up", "restoring", Running, "unhealthy", "stopping", Stopped, "failed", Removed}
+var States = []string{"downloading", "starting", "backing_up", "restoring", "updating", Running, "unhealthy", "stopping", Stopped, "failed", Removed}
 
 // Access is a way in: Port is the one people use, Host the loopback port behind it.
 type Access struct {
@@ -266,7 +381,18 @@ type Access struct {
 	Host int    `json:"host"`
 	// Web is for browsers: Tailscale adds HTTPS with a real certificate.
 	Web bool `json:"web,omitempty"`
+	// Protocol is UDP or empty for TCP. The same number can be open for both.
+	Protocol string `json:"protocol,omitempty"`
 }
+
+// Door is one port number for one protocol.
+type Door struct {
+	Port     int
+	Protocol string
+}
+
+func (a Access) Door() Door     { return Door{a.Port, a.Protocol} }
+func (r PortResult) Door() Door { return Door{r.Port, r.Protocol} }
 
 // OpenPorts is the management agent's answer to the list of ways in.
 type OpenPorts struct {
@@ -277,8 +403,9 @@ type OpenPorts struct {
 }
 
 type PortResult struct {
-	Port  int    `json:"port"`
-	Error string `json:"error,omitempty"`
+	Port     int    `json:"port"`
+	Protocol string `json:"protocol,omitempty"`
+	Error    string `json:"error,omitempty"`
 }
 
 // ValidID reports whether id can name a workload, its units and its volumes.
@@ -351,7 +478,45 @@ func (w Workload) Validate() error {
 			ports[p.Host] = true
 		}
 	}
+	return w.validateUpdate()
+}
+
+// validateUpdate only lets an update change the version of an image. What it was
+// before then needs the same permissions as what it becomes.
+func (w Workload) validateUpdate() error {
+	if w.Update == nil {
+		return nil
+	}
+	if !between(int(w.Update.Revision), 1, int(w.Revision)) || len(w.Update.Previous) == 0 {
+		return errors.New("the update is not valid")
+	}
+	for name, old := range w.Update.Previous {
+		i := slices.IndexFunc(w.Containers, func(c Container) bool { return c.Name == name })
+		if i < 0 || !imageRE.MatchString(old.Image) || old.Tag != "" && !tagRE.MatchString(old.Tag) || imageRepo(old.Image) != imageRepo(w.Containers[i].Image) {
+			return errors.New("an update can only change the version of an image")
+		}
+	}
 	return nil
+}
+
+func imageRepo(image string) string {
+	name, _, _ := strings.Cut(image, "@")
+	return name
+}
+
+// Before is the workload as it was before its update, or as it is without one.
+func (w Workload) Before() Workload {
+	if w.Update == nil {
+		return w
+	}
+	w.Containers = slices.Clone(w.Containers)
+	for i := range w.Containers {
+		if old, ok := w.Update.Previous[w.Containers[i].Name]; ok {
+			w.Containers[i].Image, w.Containers[i].Tag = old.Image, old.Tag
+		}
+	}
+	w.Update = nil
+	return w
 }
 
 func (c Container) validate() error {
@@ -360,6 +525,8 @@ func (c Container) validate() error {
 		return errors.New("the name may only have small letters and digits")
 	case !imageRE.MatchString(c.Image):
 		return errors.New("the image needs a registry and a sha256 digest")
+	case c.Tag != "" && !tagRE.MatchString(c.Tag):
+		return errors.New("the version of the image is not valid")
 	case !between(c.User, 0, 65535):
 		return errors.New("the user is not valid")
 	case c.Root && c.User != 0:
@@ -423,6 +590,9 @@ func (c Container) validate() error {
 	for _, p := range c.Ports {
 		if !between(p.Container, 1, 65535) || !between(p.Host, PortMin, PortMax) {
 			return fmt.Errorf("port %d is not allowed", p.Host)
+		}
+		if p.Protocol != "" && p.Protocol != UDP {
+			return fmt.Errorf("port %d: the protocol must be udp, or empty for TCP", p.Container)
 		}
 	}
 	return nil

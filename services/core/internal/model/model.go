@@ -91,6 +91,8 @@ type DeviceCapabilities struct {
 	// Workloads means the owner allowed containers here (--allow-workloads) and
 	// this agent opens their ports to the tailnet.
 	Workloads bool `json:"workloads,omitempty"`
+	// WorkloadUDP means it can do that for UDP too. Older agents would open TCP.
+	WorkloadUDP bool `json:"workload_udp,omitempty"`
 	// CI is set when the agent was started with --allow-ci.
 	CI *CICapability `json:"ci,omitempty"`
 }

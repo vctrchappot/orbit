@@ -103,6 +103,13 @@
 - [ ] Verified with a real smart plug
 - [ ] Verified on real Linux and Windows hardware
 
+## Next — Workloads
+- [x] Any image, Compose files, secrets, backups with tests and restore
+- [x] UDP over Tailscale, private registries, updates with rollback, usage per container, bringing removed apps back
+- [ ] The additions verified on the server, with a real game client and several people
+- [ ] Copies of backups on another device
+- [ ] Limit for disk space
+
 ## Open
 - [ ] Terminal, wake and sleep verified on real Windows and Linux hardware
 - [ ] Code-signed Windows binaries

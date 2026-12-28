@@ -9,14 +9,14 @@ import { KIND_LABEL, formatWatts, whyUnknown } from "@/lib/energy";
 import { primaryGpu } from "@/lib/services";
 import { formatShare, uptimeText } from "@/lib/uptime";
 
-const RANGES: { value: HistoryRange; label: string }[] = [
+export const RANGES: { value: HistoryRange; label: string }[] = [
   { value: "1h", label: "1h" },
   { value: "6h", label: "6h" },
   { value: "24h", label: "24h" },
   { value: "7d", label: "7d" },
 ];
 
-function timeFormatter(range: HistoryRange) {
+export function timeFormatter(range: HistoryRange) {
   return (d: Date) =>
     range === "7d"
       ? d.toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })
@@ -24,7 +24,7 @@ function timeFormatter(range: HistoryRange) {
 }
 
 /** One measured thing: what it is now on the left and right, how it got there in between. */
-function LoadRow({
+export function LoadRow({
   label,
   sub,
   value,

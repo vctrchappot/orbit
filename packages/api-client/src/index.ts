@@ -130,6 +130,8 @@ export interface DeviceCapabilities {
   ssh_keys?: boolean;
   /** The device allows workloads (--allow-workloads). */
   workloads?: boolean;
+  /** Its agent can pass UDP on to them. */
+  workload_udp?: boolean;
   metrics: string[];
 }
 
@@ -521,6 +523,64 @@ export interface WorkloadAccount {
   own_images: boolean;
   /** Why nothing can run. */
   problem?: string;
+  /** What the agents of the device can do. Older ones lack some. */
+  features: ("udp" | "updates" | "registries")[];
+}
+
+/** A login that the device keeps. Its password never leaves the device. */
+export interface WorkloadRegistry {
+  host: string;
+  username: string;
+}
+
+/** A removed workload whose data is still on the device. */
+export interface KeptWorkload {
+  id: string;
+  name: string;
+  template: string;
+  memory_mb: number;
+  kept_at: string;
+}
+
+/** What one container uses right now. What could not be measured is missing. */
+export interface WorkloadUsage {
+  container: string;
+  /** 100 is one processor core. */
+  cpu_percent?: number;
+  memory_bytes: number;
+  pids: number;
+  /** How often it ended by itself since somebody started it. */
+  restarts: number;
+  /** Bytes a second in both directions, also between containers. */
+  network_rate?: number;
+}
+
+export interface WorkloadUsagePoint {
+  t: string;
+  cpu_avg: number;
+  cpu_max: number;
+  memory_avg: number;
+  memory_max: number;
+  network_avg: number;
+}
+
+export interface WorkloadUsageHistory {
+  range: HistoryRange;
+  bucket_seconds: number;
+  from: string;
+  to: string;
+  points: WorkloadUsagePoint[];
+}
+
+/** What a registry has for one container. */
+export interface WorkloadNewest {
+  container: string;
+  tag?: string;
+  current: string;
+  newest?: string;
+  available: boolean;
+  download_mb?: number;
+  error?: string;
 }
 
 /** "unknown" without a connection, "pending" until the device answered the newest change. */
@@ -531,6 +591,7 @@ export type WorkloadState =
   | "starting"
   | "backing_up"
   | "restoring"
+  | "updating"
   | "running"
   | "unhealthy"
   | "stopping"
@@ -546,6 +607,7 @@ export interface WorkloadAccess {
   open: boolean;
   /** Opens in a browser at https://address:port. */
   web: boolean;
+  protocol: "tcp" | "udp";
   message?: string;
 }
 
@@ -562,7 +624,7 @@ export interface Workload {
   started_at?: string;
   created_at: string;
   access: WorkloadAccess[];
-  containers: { name: string; image: string; memory_mb: number; root?: boolean }[];
+  containers: { name: string; image: string; tag?: string; memory_mb: number; cpus: number; pids: number; root?: boolean }[];
   /** False when no folder is kept, so that there is nothing to back up. */
   has_data: boolean;
   /** Hour of the daily backup in the device's own time. */
@@ -574,13 +636,20 @@ export interface Workload {
   testing?: string;
   /** A backup is being read back while the app runs. */
   checking?: boolean;
+  /** The device has not decided about a newer version yet. */
+  updating?: boolean;
+  /** When not ok, the version from before runs again with its data. */
+  last_update?: { revision: number; ok: boolean; message?: string; at: string };
+  usage?: WorkloadUsage[];
+  /** Size of the kept folders, measured about once an hour. */
+  data_bytes?: number;
 }
 
 export interface WorkloadBackup {
   id: string;
   created_at: string;
-  /** "before_restore" is what a restore replaced. */
-  kind: "daily" | "manual" | "before_restore";
+  /** "before_restore" is what a restore replaced, "before_update" what an update goes back to. */
+  kind: "daily" | "manual" | "before_restore" | "before_update";
   bytes: number;
   /** What ran then, by container. */
   images: Record<string, string>;
@@ -595,7 +664,11 @@ export interface WorkloadImage {
   user: string;
   /** It runs as root by itself, so the container needs another user or `root`. */
   root: boolean;
+  /** Missing when a digest was asked for. */
+  tag?: string;
+  /** TCP ports. */
   ports: number[];
+  udp_ports?: number[];
   volumes: string[];
   health?: string[];
   download_mb: number;
@@ -605,6 +678,8 @@ export interface WorkloadContainer {
   /** Other containers of the application reach it under this name. */
   name: string;
   image: string;
+  /** The version that the person chose, to look for updates. */
+  tag?: string;
   args?: string[];
   env?: Record<string, string>;
   secrets?: { env: string; name: string }[];
@@ -620,7 +695,7 @@ export interface WorkloadContainer {
   stop_seconds?: number;
   health?: { command?: string[]; interval_seconds?: number; start_seconds?: number };
   volumes?: { name: string; path: string }[];
-  ports?: { container: number }[];
+  ports?: { container: number; protocol?: "tcp" | "udp" }[];
 }
 
 export interface WorkloadWay {
@@ -631,6 +706,7 @@ export interface WorkloadWay {
   port: number;
   /** For browsers; Tailscale adds HTTPS. */
   web?: boolean;
+  protocol?: "tcp" | "udp";
 }
 
 export interface OwnApplication {
@@ -1453,7 +1529,7 @@ export class ComputeHubClient {
   }
 
   listWorkloads(deviceId: string) {
-    return this.request<{ account: WorkloadAccount; workloads: Workload[] }>(this.workloadsPath(deviceId));
+    return this.request<{ account: WorkloadAccount; workloads: Workload[]; kept: KeptWorkload[] }>(this.workloadsPath(deviceId));
   }
 
   /** The token and the command for the setup on the device. Both are shown once. */
@@ -1554,6 +1630,53 @@ export class ComputeHubClient {
       method: "DELETE",
       body: JSON.stringify({ confirm: true }),
     });
+  }
+
+  /** Only looks; nothing changes. */
+  findWorkloadUpdate(deviceId: string, id: string) {
+    return this.request<{ containers: WorkloadNewest[] }>(`${this.workloadsPath(deviceId, id)}/update`);
+  }
+
+  /** The device goes back by itself when the new version is not healthy. `versions` are tags by container. */
+  updateWorkload(deviceId: string, id: string, password: string, versions?: Record<string, string>) {
+    return this.request<{ workload: Workload }>(`${this.workloadsPath(deviceId, id)}/update`, {
+      method: "POST",
+      body: JSON.stringify({ password, confirm: true, versions }),
+    });
+  }
+
+  getWorkloadUsage(deviceId: string, id: string, range: HistoryRange = "1h") {
+    return this.request<WorkloadUsageHistory>(`${this.workloadsPath(deviceId, id)}/usage?range=${range}`);
+  }
+
+  /** Installs a removed workload again with the data that stayed. */
+  bringBackWorkload(deviceId: string, id: string, password: string) {
+    return this.request<{ workload: Workload }>(this.keptPath(deviceId, id), { method: "POST", body: JSON.stringify({ password }) });
+  }
+
+  deleteKeptWorkload(deviceId: string, id: string) {
+    return this.request<void>(this.keptPath(deviceId, id), { method: "DELETE", body: JSON.stringify({ confirm: true }) });
+  }
+
+  listWorkloadRegistries(deviceId: string) {
+    return this.request<{ registries: WorkloadRegistry[] }>(this.registriesPath(deviceId));
+  }
+
+  /** The device tries the login before it keeps it. `password` is that of the administrator. */
+  saveWorkloadRegistry(deviceId: string, payload: { password: string; host: string; username: string; secret: string }) {
+    return this.request<void>(this.registriesPath(deviceId), { method: "POST", body: JSON.stringify(payload) });
+  }
+
+  deleteWorkloadRegistry(deviceId: string, host: string) {
+    return this.request<void>(`${this.registriesPath(deviceId)}/${encodeURIComponent(host)}`, { method: "DELETE", body: JSON.stringify({ confirm: true }) });
+  }
+
+  private registriesPath(deviceId: string) {
+    return `/api/v1/devices/${encodeURIComponent(deviceId)}/workload-registries`;
+  }
+
+  private keptPath(deviceId: string, id: string) {
+    return `/api/v1/devices/${encodeURIComponent(deviceId)}/kept-workloads/${encodeURIComponent(id)}`;
   }
 
   private workloadsPath(deviceId: string, id?: string) {

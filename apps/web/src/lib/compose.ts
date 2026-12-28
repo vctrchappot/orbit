@@ -1,5 +1,5 @@
 import { parse } from "yaml";
-import { emptyContainer, freeName, imageName, joinWords, looksSecret, newId, opening, slug, splitWords, type AppDraft, type ContainerDraft } from "./own-app.ts";
+import { emptyContainer, freeName, imageName, joinWords, looksSecret, newId, opening, slug, splitWords, openingName, type AppDraft, type ContainerDraft } from "./own-app.ts";
 
 export interface ComposeVariable {
   name: string;
@@ -23,6 +23,18 @@ const text = (v: unknown): string => (v === null || v === undefined ? "" : Strin
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : v === null || v === undefined ? [] : [v]);
 
 const VARIABLE = /\$(?:\$|\{([A-Za-z_]\w*)(?:(:?[-?+])([^}]*))?\}|([A-Za-z_]\w*))/g;
+
+/** As many as a container can have here. */
+const MOST_PORTS = 20;
+
+/** "7000" or "7000-7003" as single ports; nothing when it is neither or too many. */
+function portRange(s: string): number[] {
+  const m = /^(\d+)(?:-(\d+))?$/.exec(s.trim());
+  if (!m) return [];
+  const [first, last] = [Number(m[1]), Number(m[2] ?? m[1])];
+  if (first < 1 || last > 65535 || last < first || last - first >= MOST_PORTS) return [];
+  return Array.from({ length: last - first + 1 }, (_, i) => first + i);
+}
 
 /** "512m" or "1.5g" in MB. */
 function megabytes(v: unknown): string {
@@ -144,17 +156,29 @@ export function readCompose(source: string, values: Record<string, string> = {})
             const parts = address.replace(/^\[[^\]]*\]:/, "").split(":");
             return [parts.length > 1 ? parts[parts.length - 2] : "", parts[parts.length - 1], proto];
           })();
-      if (protocol !== "tcp") {
-        note(`port ${inner} uses ${protocol.toUpperCase()}, which Orbit cannot open yet.`);
+      if (protocol !== "tcp" && protocol !== "udp") {
+        note(`port ${inner} uses ${protocol.toUpperCase()}, which Orbit cannot open.`);
         continue;
       }
-      if (!/^\d+$/.test(inner)) {
-        note(`the range of ports ${inner} is left out. Add single ports below.`);
+      const inside = portRange(inner);
+      const outside = portRange(outer);
+      if (inside.length === 0) {
+        note(`the ports ${inner} are left out. Add those that you need below, up to ${MOST_PORTS}.`);
         continue;
       }
-      const o = opening(Number(inner));
-      if (Number(outer) >= 1024) o.port = outer;
-      c.openings.push(o);
+      inside.forEach((port, i) => {
+        const o = opening(port, protocol === "udp");
+        if (outside.length === inside.length && outside[i] >= 1024) o.port = String(outside[i]);
+        c.openings.push(o);
+      });
+    }
+    // One number for both protocols is a protocol of its own, not a web page.
+    for (const o of c.openings) {
+      if (o.web && c.openings.some((x) => x.udp && x.container === o.container)) Object.assign(o, { web: false, name: openingName(o.container, false, false) });
+    }
+    if (c.openings.length > MOST_PORTS) {
+      note(`it opens more than ${MOST_PORTS} ports. Only the first ones are taken over.`);
+      c.openings.length = MOST_PORTS;
     }
 
     // How it runs

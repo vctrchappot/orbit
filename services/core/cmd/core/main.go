@@ -283,6 +283,9 @@ func runServer() error {
 		if err := st.PrunePauses(ctx, cutoff); err != nil {
 			logger.Warn("pause retention prune failed", "error", err)
 		}
+		if err := st.PruneWorkloadLoads(ctx, cutoff); err != nil {
+			logger.Warn("workload usage prune failed", "error", err)
+		}
 		if _, err := st.PruneEnergy(ctx, cutoff); err != nil {
 			logger.Warn("energy retention prune failed", "error", err)
 		}

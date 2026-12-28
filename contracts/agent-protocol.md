@@ -319,17 +319,29 @@ same file in core and agent.
 | core → workload agent | `info_request` | `kind: "workload_secrets"`, `params: {id, secrets: {name: value}}` → `{}` or `{error}`. Sent once, before the workload that uses them. Core does not store or log the values |
 | core → workload agent | `info_request` | `kind: "workload_backups"`, `params: {id}` → `{backups: Backup[]}` or `{error}`. The device keeps them; core has no list of its own |
 | core → workload agent | `info_request` | `kind: "workload_backup"`, `params: {id, action, backup}` with `action` create\|restore\|test\|delete → `{}` once it has started, or `{error}`. The state (`backing_up`, `restoring`), `testing`, `last_backup` and `backup_problem` then come with the reports |
+| core → workload agent | `info_request` | `kind: "registry_save"`, `params: {host, username, password}` → `{}` or `{error}`. The agent tries the login at the registry over HTTPS before it keeps it. `registry_delete` takes `{host}` |
 | core → workload agent | `update` | None. Install the published signed release, sent once per version after the ordinary agent was updated |
 | core → workload agent | `ping`, `revoked` | As for the ordinary agent |
 | workload agent → core | `workloads_state` | `Report`: limits of the account, a problem if nothing can run, and the state of each workload with the revision it answers. After every change and every 15 seconds |
 
+`Report.features` names what the agent understands: `udp`, `updates`, `registries`. Core refuses what a device lacks
+instead of sending it, because an older agent would ignore the field and, for example, open a UDP port for TCP.
+
+A workload with `update: {revision, previous: {container: {image, tag}}}` names images that never ran there. The
+agent keeps the previous ones running until it has downloaded the new ones, then backs up, starts the new ones and
+waits until they are healthy. It reports `update: {revision, ok, message, at}`. With `ok: false` the previous images
+run again with the data from the backup, and the agent does not try that revision again. Core then sends the
+workload without `update` and with the images that won. The agent does all of this without core.
+
 The workload agent ignores every other message, and core ignores every other message from it.
 
 The ordinary agent opens the ports, because its account may use Tailscale: `info_request` with
-`kind: "workload_ports"` and `params: {ports: [{name, port, host, web?}]}`. With `web: true` the port is served as HTTPS with the
+`kind: "workload_ports"` and `params: {ports: [{name, port, host, web?, protocol?}]}`. With `web: true` the port is served as HTTPS with the
 device's certificate, otherwise as plain TCP. The list is complete. The agent closes
 other ports that lead to the range 21000 to 21999 on loopback and never touches an entry that leads elsewhere.
-It answers `{host, ports: [{port, error?}], error?}`. Its heartbeat has `capabilities.workloads` when the owner
+With `protocol: "udp"` the agent relays the packets itself, on a socket that only hears Tailscale's interface. Core
+sends such ports only when the heartbeat has `capabilities.workload_udp`. The agent remembers them for a restart
+without core. It answers `{host, ports: [{port, protocol?, error?}], error?}`. Its heartbeat has `capabilities.workloads` when the owner
 allowed this with `--allow-workloads`.
 
 ## Reconnect Policy

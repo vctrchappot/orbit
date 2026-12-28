@@ -9,7 +9,7 @@ import { errorText } from "@/lib/use-automations";
 import { useApp } from "@/components/app-provider";
 import { ConfirmModal } from "@/components/modal";
 
-const KINDS: Record<WorkloadBackup["kind"], string> = { daily: "Daily", manual: "By hand", before_restore: "Before a restore" };
+const KINDS: Record<WorkloadBackup["kind"], string> = { daily: "Daily", manual: "By hand", before_restore: "Before a restore", before_update: "Before an update" };
 const when = (iso: string) => new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 const hourText = (h: number) => `${String(h).padStart(2, "0")}:00`;
 
@@ -26,7 +26,7 @@ export function Backups({ device, app, admin }: { device: Device; app: Workload;
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [ask, setAsk] = useState<{ what: "make" } | { what: "restore" | "delete"; backup: WorkloadBackup } | null>(null);
-  const working = busy || !!app.testing || !!app.checking || app.state === "backing_up" || app.state === "restoring";
+  const working = busy || !!app.testing || !!app.checking || !!app.updating || app.state === "backing_up" || app.state === "restoring";
 
   const load = useCallback(async () => {
     try {

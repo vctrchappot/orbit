@@ -96,6 +96,9 @@ func (r *Runner) workloadInfo(ctx context.Context, payload json.RawMessage) any 
 			Secrets   map[string]string `json:"secrets"`
 			Action    string            `json:"action"`
 			Backup    string            `json:"backup"`
+			Host      string            `json:"host"`
+			Username  string            `json:"username"`
+			Password  string            `json:"password"`
 		} `json:"params"`
 	}
 	if json.Unmarshal(payload, &req) != nil {
@@ -120,6 +123,12 @@ func (r *Runner) workloadInfo(ctx context.Context, payload json.RawMessage) any 
 		out = map[string]any{}
 	case "image_info":
 		out, err = r.workloads.Image(ctx, req.Params.Image)
+	case "registry_save":
+		err = r.workloads.SaveRegistry(ctx, req.Params.Host, req.Params.Username, req.Params.Password)
+		out = map[string]any{}
+	case "registry_delete":
+		err = r.workloads.DeleteRegistry(req.Params.Host)
+		out = map[string]any{}
 	default:
 		err = errors.New("unknown request")
 	}

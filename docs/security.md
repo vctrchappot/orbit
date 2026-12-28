@@ -13,6 +13,9 @@ The agent stays an ordinary program of your user. Every 15 minutes it looks at:
 
 What it cannot read is listed as "not checked" with the reason and does not count as good.
 
+Ports of workloads that are open to your tailnet are listed under Tailscale, with `/udp` for those that the agent
+passes on itself. See [Workloads](workloads.md#udp).
+
 The **score** starts at 100. Each finding takes something away, depending on how serious it is.
 A device with a critical finding is always at risk. Each finding says what to do about it.
 

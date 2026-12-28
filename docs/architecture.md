@@ -48,6 +48,10 @@ Cross-platform Go binary with build-tagged platform collectors/executors:
 - Process model: macOS per-user LaunchAgent; Windows per-user Scheduled Task at sign-in running a windowless (`-H=windowsgui`) build with a file log; Linux systemd `--user` service (optional linger). Never root/SYSTEM.
 - `internal/client`: Enrollment client (`POST /api/v1/agent/enroll`) and resilient WebSocket loop with exponential backoff + jitter, periodic heartbeats, clean disconnect signals, and graceful shutdown.
 
+- `internal/workloads`: Containers with rootless Podman and Quadlet, run by a second agent in an account of its own.
+  The UDP relay to the tailnet (`udprelay.go`) runs in the management agent, because the workload account cannot
+  reach the tailnet. See [Workloads](workloads.md).
+
 #### Privileged helper (optional, `cmd/helper`)
 A separate program for SSH server and firewall settings, installed by a person on the device.
 The agent only passes signed commands on to its local socket. `internal/posture` (what the

@@ -24,10 +24,13 @@ type Manager struct {
 	engine  engine
 	path    string // the saved list
 	backups string // the folder with a folder for every workload
+	logins  *logins
 	version string
 	logger  *slog.Logger
 	now     func() time.Time
 	free    func(dir string) (int64, error)
+
+	registry func() *registry
 
 	trialRuns time.Duration
 
@@ -40,6 +43,7 @@ type Manager struct {
 	// copying is true while the data of any workload is copied.
 	copying bool
 	daily   map[string]time.Time // the last try of the daily backup
+	sizes   map[string]dataSize
 }
 
 // job is what this program is doing or tried last for one workload.
@@ -48,6 +52,7 @@ type job struct {
 	revision int64  // the one that it works on or that failed
 	state    string // while it works; empty for work beside the running workload
 	testing  string // the backup that it tries out
+	updating bool   // it brings a newer version
 	alone    bool   // a newer wish waits for the end
 	err      string
 	cancel   context.CancelFunc // set while it works
@@ -58,12 +63,15 @@ type job struct {
 // NewManager runs the workloads of this account. path is where the wanted list
 // is kept between starts.
 func NewManager(home, path, version string, logger *slog.Logger) *Manager {
-	return newManager(newPodman(home), path, filepath.Join(home, "backups"), version, logger)
+	m := newManager(newPodman(home), path, filepath.Join(home, "backups"), version, logger)
+	m.logins.path = filepath.Join(home, ".config", "containers", "auth.json")
+	return m
 }
 
 func newManager(e engine, path, backups, version string, logger *slog.Logger) *Manager {
-	m := &Manager{engine: e, path: path, backups: backups, version: version, logger: logger, now: time.Now, free: freeSpace, trialRuns: trialRuns,
-		wake: make(chan struct{}, 1), jobs: map[string]*job{}, daily: map[string]time.Time{}}
+	m := &Manager{engine: e, path: path, backups: backups, version: version, logger: logger, now: time.Now, free: freeSpace, trialRuns: trialRuns, registry: newRegistry,
+		wake: make(chan struct{}, 1), jobs: map[string]*job{}, daily: map[string]time.Time{}, sizes: map[string]dataSize{},
+		logins: &logins{path: filepath.Join(backups, "auth.json")}}
 	m.tidy()
 	if raw, err := os.ReadFile(path); err == nil {
 		var saved []Workload
@@ -159,7 +167,8 @@ func (m *Manager) Run(ctx context.Context) {
 // check looks at every workload once, starts the work that is due and reports.
 func (m *Manager) check(ctx context.Context) {
 	info, infoErr := m.engine.Info(ctx)
-	rep := Report{AgentVersion: m.version, Runtime: info.Runtime, MemoryMB: info.MemoryMB, CPUs: info.CPUs, OwnImages: info.OwnImages, Workloads: []Entry{}}
+	rep := Report{AgentVersion: m.version, Runtime: info.Runtime, MemoryMB: info.MemoryMB, CPUs: info.CPUs, OwnImages: info.OwnImages,
+		Features: Features, Registries: m.logins.list(), Workloads: []Entry{}}
 	if infoErr != nil {
 		rep.Problem = infoErr.Error()
 	}
@@ -194,8 +203,13 @@ func (m *Manager) check(ctx context.Context) {
 	}
 }
 
-func (m *Manager) look(ctx context.Context, w Workload, infoErr error, fits bool) Entry {
-	entry := Entry{ID: w.ID, Revision: w.Revision}
+func (m *Manager) look(ctx context.Context, asked Workload, infoErr error, fits bool) Entry {
+	// Until its update has worked, a workload is what it was before.
+	w, updates := m.settled(asked)
+	entry := Entry{ID: w.ID, Revision: w.Revision, DataBytes: m.dataBytes(w.ID)}
+	if res, ok := m.updated(w.ID); ok {
+		entry.Update = &res
+	}
 	backups, _ := m.Backups(w.ID)
 	if len(backups) > 0 {
 		entry.LastBackup = &backups[0].CreatedAt
@@ -211,7 +225,8 @@ func (m *Manager) look(ctx context.Context, w Workload, infoErr error, fits bool
 	}
 	entry.Testing = j.testing
 	beside := j.cancel != nil && j.state == ""
-	entry.Checking = beside && j.testing == ""
+	entry.Updating = j.updating || updates && w.Wanted == Running
+	entry.Checking = beside && j.testing == "" && !j.updating
 	if j.cancel != nil && !beside {
 		entry.State = j.state
 		m.mu.Unlock()
@@ -233,12 +248,16 @@ func (m *Manager) look(ctx context.Context, w Workload, infoErr error, fits bool
 		return entry
 	}
 	if todo, found := m.journal(w.ID); found && !beside {
-		if state, ok := m.finish(w, todo); ok {
+		if state, ok := m.finish(asked, todo); ok {
 			entry.State = state
 			return entry
 		}
 		if todo.Restore != "" && w.Wanted != Removed {
 			entry.State, entry.Message = "failed", "A backup is only half restored. Orbit tries again. "+entry.BackupProblem
+			return entry
+		}
+		if todo.Update > 0 && w.Wanted != Removed {
+			entry.State, entry.Message = "failed", "An update is only half done. Orbit tries again. "+entry.BackupProblem
 			return entry
 		}
 	}
@@ -252,6 +271,7 @@ func (m *Manager) look(ctx context.Context, w Workload, infoErr error, fits bool
 		return entry
 	}
 	entry.State, entry.Message, entry.MemoryBytes, entry.StartedAt = st.State, st.Message, st.MemoryBytes, st.StartedAt
+	entry.Usage = st.Usage
 
 	// After a new wish always; later only for what silently is not as wanted. What
 	// systemd gave up on stays that way until a person asks again.
@@ -262,8 +282,13 @@ func (m *Manager) look(ctx context.Context, w Workload, infoErr error, fits bool
 		entry.State, entry.Message = m.work(ctx, w, j), ""
 	case failed != "":
 		entry.State, entry.Message = "failed", failed
+	case updates && w.Wanted == Running:
+		// Another backup may be in the way; then it is tried again in a moment.
+		_ = m.start(w, "", false, func(ctx context.Context, j *job) error { return m.update(ctx, asked, j) })
 	case m.due(w, st.State, backups) && m.startDaily(w):
 		entry.State, entry.Message = "backing_up", ""
+	case st.State == Running:
+		m.measure(ctx, w)
 	}
 	return entry
 }
@@ -277,9 +302,13 @@ func (m *Manager) finish(w Workload, todo journal) (string, bool) {
 	if early || w.Wanted == Removed && !todo.Test {
 		return "", false
 	}
-	state, do := "restoring", func(ctx context.Context, j *job) error { return m.finishRestore(ctx, w, j) }
+	now, _ := m.settled(w)
+	state, do := "restoring", func(ctx context.Context, j *job) error { return m.finishRestore(ctx, now, j) }
+	if todo.Update > 0 {
+		state, do = "updating", func(ctx context.Context, j *job) error { return m.finishUpdate(ctx, w, j) }
+	}
 	if todo.Test {
-		state, do = "stopping", func(ctx context.Context, _ *job) error { return m.endTrial(ctx, w) }
+		state, do = "stopping", func(ctx context.Context, _ *job) error { return m.endTrial(ctx, now) }
 	}
 	return state, m.start(w, state, true, do) == nil
 }
@@ -362,19 +391,19 @@ func (m *Manager) Image(ctx context.Context, name string) (ImageInfo, error) {
 	if !info.OwnImages {
 		return ImageInfo{}, errors.New("this device only runs the applications that come with Orbit")
 	}
-	return newRegistry().Look(ctx, name)
+	host, _, _, err := splitImage(name)
+	if err != nil {
+		return ImageInfo{}, err
+	}
+	r := m.registry()
+	r.username, r.password = m.logins.find(host)
+	return r.Look(ctx, name)
 }
 
 // Logs returns the last lines of a container.
 func (m *Manager) Logs(ctx context.Context, id, container string) ([]string, error) {
-	m.mu.Lock()
-	i := slices.IndexFunc(m.list, func(w Workload) bool { return w.ID == id })
-	var w Workload
-	if i >= 0 {
-		w = m.list[i]
-	}
-	m.mu.Unlock()
-	if i < 0 {
+	w, found := m.wanted(id)
+	if !found {
 		return nil, errors.New("this workload is not on the device")
 	}
 	return m.engine.Logs(ctx, w, container)

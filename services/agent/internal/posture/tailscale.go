@@ -17,7 +17,7 @@ type Tailscale struct {
 	KeyExpiry *time.Time `json:"key_expiry,omitempty"`
 	Peers     []Peer     `json:"peers"`
 	// Served are ports that other devices in the tailnet can reach through
-	// Tailscale Serve; Funnel are those the whole internet can.
+	// Tailscale Serve or, for UDP, through this agent; Funnel are those the whole internet can.
 	Served []string `json:"served"`
 	Funnel []string `json:"funnel"`
 	SSH    *bool    `json:"ssh,omitempty"` // Tailscale SSH
@@ -147,6 +147,9 @@ func (c *Collector) tailscale(ctx context.Context) (*Tailscale, error) {
 	}
 	if out, err := c.Sys.Run(ctx, bin, "serve", "status", "--json"); err == nil {
 		t.Served, t.Funnel = parseServe(out)
+	}
+	if c.Relayed != nil {
+		t.Served = append(t.Served, c.Relayed()...)
 	}
 	if out, err := c.Sys.Run(ctx, bin, "debug", "prefs"); err == nil {
 		var prefs struct{ RunSSH *bool }

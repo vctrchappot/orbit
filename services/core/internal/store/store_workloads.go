@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/vctr/compute-hub/services/core/internal/auth"
@@ -20,6 +21,19 @@ type WorkloadRow struct {
 	Access    []workloads.Access
 	CreatedBy string
 	CreatedAt time.Time
+	// LastUpdate is how the last update ended.
+	LastUpdate *workloads.UpdateResult
+	// KeptAt is set when only the data is left on the device.
+	KeptAt time.Time
+}
+
+// optional is NULL for a nil pointer and JSON otherwise.
+func optional[T any](v *T) (any, error) {
+	if v == nil {
+		return nil, nil
+	}
+	raw, err := json.Marshal(v)
+	return string(raw), err
 }
 
 // CreateWorkloadSetup returns a token that sets up the workload account of one
@@ -118,10 +132,18 @@ func (s *Store) ChangeWorkload(ctx context.Context, w WorkloadRow) error {
 	if err != nil {
 		return err
 	}
+	update, err := optional(w.Update)
+	if err != nil {
+		return err
+	}
+	last, err := optional(w.LastUpdate)
+	if err != nil {
+		return err
+	}
 	res, err := s.db.ExecContext(ctx, `
-		UPDATE workloads SET name = ?, containers_json = ?, access_json = ?, revision = ?, edited = ?, updated_at = ?
+		UPDATE workloads SET name = ?, containers_json = ?, access_json = ?, revision = ?, edited = ?, update_json = ?, last_update_json = ?, updated_at = ?
 		WHERE id = ? AND device_id = ? AND revision = ? AND wanted != 'removed'
-	`, w.Name, string(containers), string(access), w.Revision, w.Edited, formatTime(time.Now().UTC()), w.ID, w.DeviceID, w.Revision-1)
+	`, w.Name, string(containers), string(access), w.Revision, w.Edited, update, last, formatTime(time.Now().UTC()), w.ID, w.DeviceID, w.Revision-1)
 	if err != nil {
 		return err
 	}
@@ -132,10 +154,20 @@ func (s *Store) ChangeWorkload(ctx context.Context, w WorkloadRow) error {
 }
 
 func (s *Store) ListWorkloads(ctx context.Context, deviceID string) ([]WorkloadRow, error) {
+	return s.listWorkloads(ctx, deviceID, false)
+}
+
+// ListKeptWorkloads are the removed ones whose data is still on the device.
+func (s *Store) ListKeptWorkloads(ctx context.Context, deviceID string) ([]WorkloadRow, error) {
+	return s.listWorkloads(ctx, deviceID, true)
+}
+
+func (s *Store) listWorkloads(ctx context.Context, deviceID string, kept bool) ([]WorkloadRow, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, device_id, name, template, wanted, delete_data, revision, edited, backup_hour, containers_json, access_json, created_by, created_at
-		FROM workloads WHERE device_id = ? ORDER BY created_at, id
-	`, deviceID)
+		SELECT id, device_id, name, template, wanted, delete_data, revision, edited, backup_hour, containers_json, access_json, created_by, created_at,
+			update_json, last_update_json, kept_at
+		FROM workloads WHERE device_id = ? AND (kept_at IS NOT NULL) = ? ORDER BY created_at, id
+	`, deviceID, kept)
 	if err != nil {
 		return nil, err
 	}
@@ -144,11 +176,25 @@ func (s *Store) ListWorkloads(ctx context.Context, deviceID string) ([]WorkloadR
 	for rows.Next() {
 		var w WorkloadRow
 		var containers, access, created string
-		if err := rows.Scan(&w.ID, &w.DeviceID, &w.Name, &w.Template, &w.Wanted, &w.DeleteData, &w.Revision, &w.Edited, &w.BackupHour, &containers, &access, &w.CreatedBy, &created); err != nil {
+		var update, last, keptAt sql.NullString
+		if err := rows.Scan(&w.ID, &w.DeviceID, &w.Name, &w.Template, &w.Wanted, &w.DeleteData, &w.Revision, &w.Edited, &w.BackupHour, &containers, &access, &w.CreatedBy, &created, &update, &last, &keptAt); err != nil {
 			return nil, err
 		}
 		if err := errors.Join(json.Unmarshal([]byte(containers), &w.Containers), json.Unmarshal([]byte(access), &w.Access)); err != nil {
 			return nil, err
+		}
+		if update.Valid {
+			if err := json.Unmarshal([]byte(update.String), &w.Update); err != nil {
+				return nil, err
+			}
+		}
+		if last.Valid {
+			if err := json.Unmarshal([]byte(last.String), &w.LastUpdate); err != nil {
+				return nil, err
+			}
+		}
+		if keptAt.Valid {
+			w.KeptAt = parseTime(keptAt.String)
 		}
 		w.CreatedAt = parseTime(created)
 		out = append(out, w)
@@ -187,9 +233,49 @@ func (s *Store) SetWorkloadBackupHour(ctx context.Context, deviceID, id string, 
 	return nil
 }
 
-// FinishWorkloadRemoval deletes the entry once the device says it is gone.
+// TakeKeptWorkload makes a kept workload a wish again: to run, or to be deleted
+// with its data.
+func (s *Store) TakeKeptWorkload(ctx context.Context, w WorkloadRow) error {
+	containers, err := json.Marshal(w.Containers)
+	if err != nil {
+		return err
+	}
+	access, err := json.Marshal(w.Access)
+	if err != nil {
+		return err
+	}
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE workloads SET kept_at = NULL, wanted = ?, delete_data = ?, containers_json = ?, access_json = ?, revision = ?, updated_at = ?
+		WHERE id = ? AND device_id = ? AND revision = ? AND kept_at IS NOT NULL
+	`, w.Wanted, w.DeleteData, string(containers), string(access), w.Revision, formatTime(time.Now().UTC()), w.ID, w.DeviceID, w.Revision-1)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// FinishWorkloadRemoval deletes the entry once the device says it is gone. When
+// its data stays there, the entry is kept, so that somebody can find it again.
 func (s *Store) FinishWorkloadRemoval(ctx context.Context, deviceID, id string, revision int64) (bool, error) {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM workloads WHERE id = ? AND device_id = ? AND wanted = 'removed' AND revision = ?`, id, deviceID, revision)
+	list, err := s.ListWorkloads(ctx, deviceID)
+	if err != nil {
+		return false, err
+	}
+	if i := slices.IndexFunc(list, func(w WorkloadRow) bool { return w.ID == id }); i >= 0 && !list[i].DeleteData && list[i].HasData() {
+		res, err := s.db.ExecContext(ctx, `UPDATE workloads SET kept_at = ? WHERE id = ? AND device_id = ? AND wanted = 'removed' AND delete_data = 0 AND revision = ?`,
+			formatTime(time.Now().UTC()), id, deviceID, revision)
+		if err != nil {
+			return false, err
+		}
+		n, _ := res.RowsAffected()
+		return n > 0, nil
+	}
+	// The device says it again until the list no longer names it. That must not
+	// delete an entry that is kept.
+	res, err := s.db.ExecContext(ctx, `DELETE FROM workloads WHERE id = ? AND device_id = ? AND wanted = 'removed' AND revision = ? AND kept_at IS NULL`, id, deviceID, revision)
 	if err != nil {
 		return false, err
 	}

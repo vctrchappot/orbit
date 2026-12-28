@@ -35,6 +35,7 @@ type State struct {
 	Message     string
 	MemoryBytes int64
 	StartedAt   *time.Time
+	Usage       []Usage
 }
 
 // engine runs workloads. Podman with systemd is the only one until a device
@@ -44,6 +45,10 @@ type engine interface {
 	// Start makes the workload run as described. Nothing happens to one that
 	// already does.
 	Start(ctx context.Context, w Workload, progress func(state string)) error
+	// Prepare downloads what Start needs and checks it, without touching what runs.
+	Prepare(ctx context.Context, w Workload, progress func(state string)) error
+	// Forget deletes images that no container uses any more.
+	Forget(ctx context.Context, images []string)
 	Stop(ctx context.Context, w Workload) error
 	// Remove deletes the workload, and its data only with DeleteData.
 	Remove(ctx context.Context, w Workload) error
@@ -63,16 +68,19 @@ type engine interface {
 // containers do not depend on this program and come back after a reboot.
 type podman struct {
 	dir      string // of the Quadlet files
+	logins   string // the file with the registry logins
 	memoryAt string // the limit of the whole account
 	ownAt    string // exists when images of one's own are allowed
 	run      func(ctx context.Context, timeout time.Duration, program string, args ...string) (string, error)
 	feed     func(ctx context.Context, timeout time.Duration, stdin, program string, args ...string) (string, error)
 	pipe     func(ctx context.Context, timeout time.Duration, stdin io.Reader, stdout io.Writer, program string, args ...string) error
+	meter    meter
 }
 
 func newPodman(home string) *podman {
 	return &podman{
 		dir:      filepath.Join(home, ".config", "containers", "systemd"),
+		logins:   filepath.Join(home, ".config", "containers", "auth.json"),
 		memoryAt: fmt.Sprintf("/sys/fs/cgroup/user.slice/user-%d.slice/memory.max", os.Getuid()),
 		ownAt:    ownPath,
 		run:      sysexec.Output,
@@ -163,9 +171,8 @@ func (p *podman) files(id string) ([]string, error) {
 	return append(a, b...), errors.Join(err, err2)
 }
 
-func (p *podman) Start(ctx context.Context, w Workload, progress func(string)) error {
-	files, err := Files(w)
-	if err != nil {
+func (p *podman) Prepare(ctx context.Context, w Workload, progress func(string)) error {
+	if err := w.Validate(); err != nil {
 		return err
 	}
 	for _, name := range w.SecretNames() {
@@ -180,11 +187,14 @@ func (p *podman) Start(ctx context.Context, w Workload, progress func(string)) e
 			continue
 		}
 		progress("downloading")
-		if _, err := p.run(ctx, 45*time.Minute, "podman", "pull", "--quiet", c.Image); err != nil {
+		pull := []string{"pull", "--quiet"}
+		if _, err := os.Stat(p.logins); err == nil {
+			pull = append(pull, "--authfile", p.logins)
+		}
+		if _, err := p.run(ctx, 45*time.Minute, "podman", append(pull, c.Image)...); err != nil {
 			return errors.New("the image could not be downloaded: " + err.Error())
 		}
 	}
-	progress("starting")
 	for _, c := range w.Containers {
 		if c.User == 0 && !c.Root {
 			if err := p.notRoot(ctx, w, c); err != nil {
@@ -192,6 +202,25 @@ func (p *podman) Start(ctx context.Context, w Workload, progress func(string)) e
 			}
 		}
 	}
+	return nil
+}
+
+func (p *podman) Forget(ctx context.Context, images []string) {
+	for _, image := range images {
+		// Fails while a workload uses the image, which is just right.
+		_, _ = p.run(ctx, 5*time.Minute, "podman", "image", "rm", image)
+	}
+}
+
+func (p *podman) Start(ctx context.Context, w Workload, progress func(string)) error {
+	files, err := Files(w)
+	if err != nil {
+		return err
+	}
+	if err := p.Prepare(ctx, w, progress); err != nil {
+		return err
+	}
+	progress("starting")
 	changed, err := p.write(ctx, w, files)
 	if err != nil {
 		return err
@@ -370,8 +399,7 @@ func (p *podman) Remove(ctx context.Context, w Workload) error {
 		return nil // the images belong to the workload that it copied
 	}
 	for _, c := range w.Containers {
-		// Fails while another workload uses the image, which is just right.
-		_, _ = p.run(ctx, 5*time.Minute, "podman", "image", "rm", c.Image)
+		p.Forget(ctx, []string{c.Image})
 	}
 	return nil
 }
@@ -456,6 +484,7 @@ type podmanContainer struct {
 	State     string   `json:"State"`
 	Status    string   `json:"Status"`
 	StartedAt int64    `json:"StartedAt"`
+	Pid       int      `json:"Pid"`
 }
 
 func (p *podman) containers(ctx context.Context, id string) ([]podmanContainer, error) {
@@ -489,17 +518,22 @@ func (p *podman) State(ctx context.Context, w Workload) (State, error) {
 	if err != nil {
 		return State{}, err
 	}
-	out, err := p.systemctl(ctx, 20*time.Second, append([]string{"show", "-p", "Id,ActiveState,SubState,Result,NRestarts,MemoryCurrent"}, w.units()...)...)
+	out, err := p.systemctl(ctx, 20*time.Second, append([]string{"show", "-p", "Id,ActiveState,SubState,Result,NRestarts,MemoryCurrent,TasksCurrent,CPUUsageNSec"}, w.units()...)...)
 	if err != nil {
 		return State{}, errors.New("systemd did not answer: " + err.Error())
 	}
-	return judge(w, list, parseUnits(out)), nil
+	units := parseUnits(out)
+	st := judge(w, list, units)
+	st.Usage = p.meter.read(w, list, units, time.Now())
+	return st, nil
 }
 
 type unitState struct {
 	active, sub, result string
 	restarts            int
 	memory              int64
+	tasks               int
+	cpu                 int64 // nanoseconds since it started
 }
 
 // parseUnits reads "systemctl show" for several units.
@@ -514,7 +548,12 @@ func parseUnits(out string) map[string]unitState {
 		}
 		restarts, _ := strconv.Atoi(v["NRestarts"])
 		memory, _ := strconv.ParseInt(v["MemoryCurrent"], 10, 64) // "[not set]" is 0
-		units[v["Id"]] = unitState{v["ActiveState"], v["SubState"], v["Result"], restarts, memory}
+		tasks, _ := strconv.Atoi(v["TasksCurrent"])
+		cpu, err := strconv.ParseInt(v["CPUUsageNSec"], 10, 64)
+		if err != nil {
+			cpu = -1
+		}
+		units[v["Id"]] = unitState{v["ActiveState"], v["SubState"], v["Result"], restarts, memory, tasks, cpu}
 	}
 	return units
 }

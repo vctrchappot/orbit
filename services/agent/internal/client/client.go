@@ -217,9 +217,20 @@ func (r *Runner) KeepPrivate(configPath string) {
 // EnablePauses lets the agent explain times without reports. path keeps its notes.
 func (r *Runner) EnablePauses(path string) { r.pauses = pause.New(path, metrics.BootTime) }
 
+// EnableUDP lets the agent pass UDP on to workloads. path keeps the list of ports.
+func (r *Runner) EnableUDP(path string) {
+	r.tailnet.UDP = workloads.NewRelay(path, r.logger)
+	r.security.collector.Relayed = r.tailnet.UDP.Listed
+}
+
 func (r *Runner) Run(parent context.Context) (err error) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
+	if r.tailnet.UDP != nil && r.cfg.AllowWorkloads {
+		done := make(chan struct{})
+		go func() { r.tailnet.UDP.Keep(ctx, r.tailnet.Addresses); close(done) }()
+		defer func() { cancel(); <-done }()
+	}
 	if r.pauses != nil {
 		done := make(chan struct{})
 		go func() { r.pauses.Run(ctx); close(done) }()
@@ -354,6 +365,7 @@ func (r *Runner) runOnce(ctx context.Context) error {
 	caps := r.capabilities()
 	caps.Terminal, caps.Tunnels = r.cfg.AllowTerminal, r.cfg.AllowTunnels
 	caps.Security, caps.SSHKeys, caps.Workloads = true, r.cfg.AllowSSHKeys, r.cfg.AllowWorkloads
+	caps.WorkloadUDP = r.cfg.AllowWorkloads && r.tailnet.UDP != nil
 	screen := &screenProbe{address: vncAddress}
 	sendHeartbeatForce := func(hbCtx context.Context, force bool) error {
 		now := caps

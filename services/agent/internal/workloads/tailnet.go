@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"net"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,12 +16,15 @@ import (
 	"github.com/vctr/compute-hub/services/agent/internal/sysexec"
 )
 
-// Tailnet opens workload ports with "tailscale serve". That is reachable from
-// the tailnet only, never from the home network or the internet. It touches no
+// Tailnet opens workload ports: TCP with "tailscale serve", UDP with Relay. Both
+// are reachable from the tailnet only, never from the home network or the internet. It touches no
 // entry that does not lead to the port range of workloads.
 type Tailnet struct {
 	// Run executes one program; tests replace it.
 	Run func(ctx context.Context, timeout time.Duration, program string, args ...string) (string, error)
+	// UDP is nil where there is nobody to keep such ports open, as in the setup
+	// commands.
+	UDP *Relay
 }
 
 func NewTailnet() Tailnet { return Tailnet{Run: sysexec.Output} }
@@ -40,14 +44,20 @@ func (t Tailnet) Sync(ctx context.Context, ways []Access) (host string, results 
 	if err != nil {
 		return "", results, errors.New("Tailscale did not answer: " + err.Error())
 	}
-	var status struct {
-		BackendState string
-		Self         struct{ DNSName string }
+	host, addrs, err := self(raw)
+	if err != nil {
+		return "", results, err
 	}
-	if json.Unmarshal([]byte(raw), &status) != nil || status.BackendState != "Running" {
-		return "", results, errors.New("Tailscale is not connected on this device")
+	var udp []Access
+	for _, w := range ways {
+		if w.Protocol == UDP {
+			udp = append(udp, w)
+		}
 	}
-	host = strings.TrimSuffix(status.Self.DNSName, ".")
+	ways = slices.DeleteFunc(slices.Clone(ways), func(w Access) bool { return w.Protocol == UDP })
+	if t.UDP != nil {
+		results = append(results, t.UDP.Set(addrs, udp)...)
+	}
 	raw, err = t.tailscale(ctx, "serve", "status", "--json")
 	if err != nil {
 		return host, results, errors.New("Tailscale did not list its open ports: " + err.Error())
@@ -74,6 +84,31 @@ func (t Tailnet) Sync(ctx context.Context, ways []Access) (host string, results 
 		results = append(results, PortResult{Port: w.Port, Error: t.open(ctx, w, open)})
 	}
 	return host, results, err
+}
+
+// self reads the name and the addresses of this device from "tailscale status".
+func self(raw string) (host string, addrs []netip.Addr, err error) {
+	var status struct {
+		BackendState string
+		Self         struct {
+			DNSName      string
+			TailscaleIPs []netip.Addr
+		}
+	}
+	if json.Unmarshal([]byte(raw), &status) != nil || status.BackendState != "Running" {
+		return "", nil, errors.New("Tailscale is not connected on this device")
+	}
+	return strings.TrimSuffix(status.Self.DNSName, "."), status.Self.TailscaleIPs, nil
+}
+
+// Addresses are those of this device on the tailnet.
+func (t Tailnet) Addresses(ctx context.Context) ([]netip.Addr, error) {
+	raw, err := t.tailscale(ctx, "status", "--json")
+	if err != nil {
+		return nil, err
+	}
+	_, addrs, err := self(raw)
+	return addrs, err
 }
 
 func (t Tailnet) open(ctx context.Context, w Access, open map[int]served) string {

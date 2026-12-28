@@ -17,6 +17,7 @@ const STATES: Record<WorkloadState, { label: string; dot: string; busy?: boolean
   starting: { label: "Starting", dot: "bg-success", busy: true },
   backing_up: { label: "Off while its data is copied", dot: "bg-success", busy: true },
   restoring: { label: "Restoring a backup", dot: "bg-success", busy: true },
+  updating: { label: "Installing a newer version", dot: "bg-success", busy: true },
   running: { label: "Running", dot: "bg-success" },
   unhealthy: { label: "Not answering", dot: "bg-warning" },
   stopping: { label: "Stopping", dot: "bg-subtle-foreground/50", busy: true },
@@ -35,14 +36,16 @@ export function StateDot({ app, className }: { app: Workload; className?: string
 }
 
 export const webAddress = (a: WorkloadAccess) => (a.web && a.address ? `https://${a.address}:${a.port}` : "");
+/** What to enter in a browser or another program. */
+export const address = (a: WorkloadAccess) => webAddress(a) || (a.address ? `${a.address}:${a.port}` : `Port ${a.port}`);
 /** The first way in that a browser can open right now. */
 export const openAddress = (app: Workload) => (app.state === "running" || app.state === "unhealthy" ? app.access.filter((a) => a.open).map(webAddress).find(Boolean) : undefined);
 
 export function OpenButton({ app, size = "sm", className }: { app: Workload; size?: "xs" | "sm"; className?: string }) {
-  const address = openAddress(app);
-  if (!address) return null;
+  const href = openAddress(app);
+  if (!href) return null;
   return (
-    <a href={address} target="_blank" rel="noreferrer" aria-label={`Open ${app.name}`} className={buttonVariants({ variant: size === "xs" ? "secondary" : "default", size, className })}>
+    <a href={href} target="_blank" rel="noreferrer" aria-label={`Open ${app.name}`} className={buttonVariants({ variant: size === "xs" ? "secondary" : "default", size, className })}>
       <ExternalLink className="h-3.5 w-3.5" /> Open
     </a>
   );

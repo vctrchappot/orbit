@@ -86,7 +86,7 @@ func FindTemplate(id string) (Template, bool) {
 
 // Build answers the template's questions. usedHosts and usedPorts are the
 // loopback and tailnet ports that other workloads of the device have.
-func (t Template) Build(answers map[string]string, usedHosts, usedPorts map[int]bool) ([]Container, []Access, error) {
+func (t Template) Build(answers map[string]string, usedHosts map[int]bool, usedPorts map[Door]bool) ([]Container, []Access, error) {
 	containers := make([]Container, len(t.Containers))
 	for i, c := range t.Containers {
 		c.Env, c.Ports = maps.Clone(c.Env), slices.Clone(c.Ports)
@@ -129,6 +129,16 @@ type Way struct {
 	Port int `json:"port"`
 	// Web is for ways in that a browser opens.
 	Web bool `json:"web,omitempty"`
+	// Protocol is udp, or empty for TCP.
+	Protocol string `json:"protocol,omitempty"`
+}
+
+// protocol is how a specification writes what a person said.
+func protocol(s string) string {
+	if s == "tcp" {
+		return ""
+	}
+	return s
 }
 
 // Ways is the other direction of Connect, for changing what is installed.
@@ -138,7 +148,7 @@ func Ways(containers []Container, access []Access) []Way {
 		for _, c := range containers {
 			for _, p := range c.Ports {
 				if p.Host == a.Host {
-					out = append(out, Way{Name: a.Name, Container: c.Name, ContainerPort: p.Container, Port: a.Port, Web: a.Web})
+					out = append(out, Way{Name: a.Name, Container: c.Name, ContainerPort: p.Container, Port: a.Port, Web: a.Web, Protocol: a.Protocol})
 				}
 			}
 		}
@@ -148,7 +158,7 @@ func Ways(containers []Container, access []Access) []Way {
 
 // Connect gives every container port a free loopback port and finds the ways in
 // that lead to them.
-func Connect(containers []Container, ways []Way, usedHosts, usedPorts map[int]bool) ([]Access, error) {
+func Connect(containers []Container, ways []Way, usedHosts map[int]bool, usedPorts map[Door]bool) ([]Access, error) {
 	next := PortMin
 	for i := range containers {
 		for j := range containers[i].Ports {
@@ -159,29 +169,53 @@ func Connect(containers []Container, ways []Way, usedHosts, usedPorts map[int]bo
 				return nil, errors.New("this device has no free port left for workloads")
 			}
 			containers[i].Ports[j].Host = next
+			containers[i].Ports[j].Protocol = protocol(containers[i].Ports[j].Protocol)
 			next++
 		}
 	}
 	access := []Access{}
 	taken := maps.Clone(usedPorts)
 	if taken == nil {
-		taken = map[int]bool{}
+		taken = map[Door]bool{}
+	}
+	// Many programs use the same number for TCP and UDP and tell others only one,
+	// so ways in that ask for the same number also get the same.
+	moved := map[int]int{}
+	free := func(asked int) int {
+		if port, ok := moved[asked]; ok {
+			return port
+		}
+		port := asked
+		for slices.ContainsFunc(ways, func(w Way) bool { return w.Port == asked && taken[Door{port, protocol(w.Protocol)}] }) {
+			port++
+		}
+		return port
 	}
 	for _, a := range ways {
-		way := Access{Name: a.Name, Port: a.Port, Web: a.Web}
+		way := Access{Name: a.Name, Port: a.Port, Web: a.Web, Protocol: protocol(a.Protocol)}
+		if way.Protocol != "" && way.Protocol != UDP {
+			return nil, fmt.Errorf("the way in %q must use tcp or udp", a.Name)
+		}
+		if way.Web && way.Protocol == UDP {
+			return nil, fmt.Errorf("the way in %q is for browsers, which need TCP", a.Name)
+		}
 		if strings.TrimSpace(a.Name) == "" || !plain(a.Name, 60) || !between(a.Port, 1024, 65535) {
 			return nil, fmt.Errorf("the way in %q needs a name and a port from 1024 to 65535", a.Name)
 		}
-		for taken[way.Port] {
+		way.Port = free(a.Port)
+		for taken[way.Door()] { // the same number twice for one protocol
 			way.Port++
 		}
 		if way.Port > 65535 {
 			return nil, errors.New("this device has no free port left for " + a.Name)
 		}
-		taken[way.Port] = true
+		if _, ok := moved[a.Port]; !ok {
+			moved[a.Port] = way.Port
+		}
+		taken[way.Door()] = true
 		for _, c := range containers {
 			for _, p := range c.Ports {
-				if c.Name == a.Container && p.Container == a.ContainerPort {
+				if c.Name == a.Container && p.Container == a.ContainerPort && p.Protocol == way.Protocol {
 					way.Host = p.Host
 				}
 			}

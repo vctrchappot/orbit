@@ -34,6 +34,7 @@ type workloadState struct {
 	reports map[string]workloads.Report
 	ports   map[string]devicePorts
 	updated map[string]string // device -> version it was asked to install
+	ended   map[string]int64  // workload -> update whose end was taken over
 
 	change  sync.Mutex // one change of the list at a time, so that ports stay unique
 	portsMu sync.Mutex // one request to open ports at a time, so that the last one wins
@@ -42,11 +43,11 @@ type workloadState struct {
 type devicePorts struct {
 	host   string
 	err    string
-	byPort map[int]string // error or ""
+	byPort map[workloads.Door]string // error or ""
 }
 
 func newWorkloadState() *workloadState {
-	return &workloadState{reports: map[string]workloads.Report{}, ports: map[string]devicePorts{}, updated: map[string]string{}}
+	return &workloadState{reports: map[string]workloads.Report{}, ports: map[string]devicePorts{}, updated: map[string]string{}, ended: map[string]int64{}}
 }
 
 func (s *Server) registerWorkloadRoutes() {
@@ -72,6 +73,15 @@ func (s *Server) registerWorkloadRoutes() {
 	handle("POST /api/v1/devices/{id}/workloads/{workload}/backups/{backup}/restore", model.RoleAdmin, s.backupAction("restore", "workload.restored", "Replacing the data with a backup"))
 	handle("DELETE /api/v1/devices/{id}/workloads/{workload}/backups/{backup}", model.RoleAdmin, s.backupAction("delete", "workload.backup_deleted", "Deleting a backup"))
 
+	handle("GET /api/v1/devices/{id}/workloads/{workload}/update", model.RoleAdmin, s.handleFindUpdate)
+	handle("POST /api/v1/devices/{id}/workloads/{workload}/update", model.RoleAdmin, s.handleUpdateWorkload)
+	handle("GET /api/v1/devices/{id}/workloads/{workload}/usage", model.RoleViewer, s.handleWorkloadUsage)
+	handle("GET /api/v1/devices/{id}/workload-registries", model.RoleAdmin, s.handleListRegistries)
+	handle("POST /api/v1/devices/{id}/workload-registries", model.RoleAdmin, s.handleSaveRegistry)
+	handle("DELETE /api/v1/devices/{id}/workload-registries/{host}", model.RoleAdmin, s.handleDeleteRegistry)
+	handle("POST /api/v1/devices/{id}/kept-workloads/{workload}", model.RoleAdmin, s.handleBringBack)
+	handle("DELETE /api/v1/devices/{id}/kept-workloads/{workload}", model.RoleAdmin, s.handleDeleteKept)
+
 	// The setup command runs beside the management agent and needs its token too.
 	s.mux.HandleFunc("POST /api/v1/agent/workloads/enroll", s.requireAgent(s.handleEnrollWorkloads))
 	s.mux.HandleFunc("POST /api/v1/agent/workloads/removed", s.requireAgent(s.handleWorkloadsRemoved))
@@ -86,7 +96,9 @@ type workloadAccessView struct {
 	Address string `json:"address,omitempty"`
 	Open    bool   `json:"open"`
 	Web     bool   `json:"web"`
-	Message string `json:"message,omitempty"`
+	// Protocol is tcp or udp.
+	Protocol string `json:"protocol"`
+	Message  string `json:"message,omitempty"`
 }
 
 type workloadView struct {
@@ -109,6 +121,11 @@ type workloadView struct {
 	BackupProblem string     `json:"backup_problem,omitempty"`
 	Testing       string     `json:"testing,omitempty"`
 	Checking      bool       `json:"checking,omitempty"`
+	// Updating is true until the device has decided about a newer version.
+	Updating   bool                    `json:"updating,omitempty"`
+	LastUpdate *workloads.UpdateResult `json:"last_update,omitempty"`
+	Usage      []workloads.Usage       `json:"usage,omitempty"`
+	DataBytes  *int64                  `json:"data_bytes,omitempty"`
 }
 
 // containerView leaves the settings out: not everybody who sees the workload
@@ -118,6 +135,10 @@ type containerView struct {
 	Image    string `json:"image"`
 	MemoryMB int    `json:"memory_mb"`
 	Root     bool   `json:"root,omitempty"`
+	// Tag is the version that a person chose; Image has the digest that runs.
+	Tag  string  `json:"tag,omitempty"`
+	CPUs float64 `json:"cpus"`
+	PIDs int     `json:"pids"`
 }
 
 type workloadAccountView struct {
@@ -130,16 +151,24 @@ type workloadAccountView struct {
 	CPUs         int    `json:"cpus,omitempty"`
 	OwnImages    bool   `json:"own_images"`
 	Problem      string `json:"problem,omitempty"`
+	// Features are what both agents of the device can do; older ones lack some.
+	Features []string `json:"features"`
 }
 
 func (s *Server) workloadAccount(ctx context.Context, dev model.Device) (workloadAccountView, error) {
 	ready, err := s.store.WorkloadAccountReady(ctx, dev.ID)
-	v := workloadAccountView{SetUp: ready, Allowed: dev.Capabilities.Workloads}
+	v := workloadAccountView{SetUp: ready, Allowed: dev.Capabilities.Workloads, Features: []string{}}
 	s.workloads.mu.Lock()
 	defer s.workloads.mu.Unlock()
 	if rep, ok := s.workloads.reports[dev.ID]; ok && s.hub.IsAgentConnected(hub.WorkloadSlot(dev.ID)) {
 		v.Online = true
 		v.OwnImages = rep.OwnImages
+		for _, f := range workloads.Features {
+			// The management agent opens the ports, so UDP needs both.
+			if slices.Contains(rep.Features, f) && (f != workloads.FeatureUDP || dev.Capabilities.WorkloadUDP) {
+				v.Features = append(v.Features, f)
+			}
+		}
 		v.AgentVersion, v.Runtime, v.MemoryMB, v.CPUs, v.Problem = rep.AgentVersion, rep.Runtime, rep.MemoryMB, rep.CPUs, rep.Problem
 	}
 	return v, err
@@ -147,9 +176,11 @@ func (s *Server) workloadAccount(ctx context.Context, dev model.Device) (workloa
 
 func (s *Server) viewWorkload(w store.WorkloadRow) workloadView {
 	v := workloadView{ID: w.ID, Name: w.Name, Template: w.Template, Wanted: w.Wanted, State: "unknown",
-		MemoryMB: w.MemoryMB(), CreatedAt: w.CreatedAt, Access: []workloadAccessView{}, HasData: w.HasData(), BackupHour: w.BackupHour}
-	for _, c := range w.Containers {
-		v.Containers = append(v.Containers, containerView{c.Name, c.Image, c.MemoryMB, c.Root})
+		MemoryMB: w.MemoryMB(), CreatedAt: w.CreatedAt, Access: []workloadAccessView{}, HasData: w.HasData(), BackupHour: w.BackupHour,
+		Updating: w.Update != nil, LastUpdate: w.LastUpdate}
+	// Before its update has worked, the old version is what runs.
+	for _, c := range w.Before().Containers {
+		v.Containers = append(v.Containers, containerView{Name: c.Name, Image: c.Image, MemoryMB: c.MemoryMB, Root: c.Root, Tag: c.Tag, CPUs: c.CPUs, PIDs: c.PIDs})
 	}
 	s.workloads.mu.Lock()
 	defer s.workloads.mu.Unlock()
@@ -164,13 +195,17 @@ func (s *Server) viewWorkload(w store.WorkloadRow) workloadView {
 			}
 			if r.ID == w.ID { // true whatever was asked for since
 				v.LastBackup, v.BackupProblem = r.LastBackup, r.BackupProblem
+				v.Usage, v.DataBytes = r.Usage, r.DataBytes
 			}
 		}
 	}
 	ports := s.workloads.ports[w.DeviceID]
 	for _, a := range w.Access {
-		view := workloadAccessView{Name: a.Name, Port: a.Port, Web: a.Web, Address: ports.host, Message: ports.err}
-		if msg, known := ports.byPort[a.Port]; known {
+		view := workloadAccessView{Name: a.Name, Port: a.Port, Web: a.Web, Address: ports.host, Message: ports.err, Protocol: "tcp"}
+		if a.Protocol != "" {
+			view.Protocol = a.Protocol
+		}
+		if msg, known := ports.byPort[a.Door()]; known {
 			view.Open, view.Message = msg == "", msg
 		}
 		v.Access = append(v.Access, view)
@@ -237,7 +272,16 @@ func (s *Server) handleListWorkloads(w http.ResponseWriter, r *http.Request) {
 	for _, row := range list {
 		views = append(views, s.viewWorkload(row))
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"account": account, "workloads": views})
+	keptList, err := s.store.ListKeptWorkloads(r.Context(), dev.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to load the workloads")
+		return
+	}
+	kept := []keptView{}
+	for _, row := range keptList {
+		kept = append(kept, keptView{ID: row.ID, Name: row.Name, Template: row.Template, KeptAt: row.KeptAt, MemoryMB: row.MemoryMB()})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"account": account, "workloads": views, "kept": kept})
 }
 
 // ---------- the account ----------
@@ -393,13 +437,13 @@ func (s *Server) handleInstallWorkload(w http.ResponseWriter, r *http.Request) {
 		req.Name = tpl.Name
 	}
 	s.install(w, r, dev, installation{name: req.Name, template: tpl.ID, details: details,
-		build: func(hosts, ports map[int]bool) ([]workloads.Container, []workloads.Access, error) {
+		build: func(hosts map[int]bool, ports map[workloads.Door]bool) ([]workloads.Container, []workloads.Access, error) {
 			return tpl.Build(req.Options, hosts, ports)
 		}})
 }
 
 // readyAccount answers for the caller when nothing can be installed.
-func (s *Server) readyAccount(w http.ResponseWriter, r *http.Request, dev model.Device, own bool) (workloadAccountView, bool) {
+func (s *Server) readyAccount(w http.ResponseWriter, r *http.Request, dev model.Device, own bool, features ...string) (workloadAccountView, bool) {
 	account, err := s.workloadAccount(r.Context(), dev)
 	switch {
 	case err != nil:
@@ -414,10 +458,36 @@ func (s *Server) readyAccount(w http.ResponseWriter, r *http.Request, dev model.
 		writeError(w, http.StatusConflict, "not_ready", account.Problem)
 	case own && !account.OwnImages:
 		writeError(w, http.StatusConflict, "own_images_off", "This device only runs the applications that come with Orbit. Allow others there with: compute-hub-agent workloads setup --allow-own-images")
+	case slices.ContainsFunc(features, func(f string) bool { return !slices.Contains(account.Features, f) }):
+		writeError(w, http.StatusConflict, "agent_too_old", "The agents of this device are too old for this. Update them first.")
 	default:
 		return account, true
 	}
 	return account, false
+}
+
+// featuresFor are what a device needs for this workload.
+func featuresFor(w workloads.Workload) []string {
+	if w.HasUDP() {
+		return []string{workloads.FeatureUDP}
+	}
+	return nil
+}
+
+// usedPorts are the loopback ports and the ways in that workloads have.
+func usedPorts(list []store.WorkloadRow) (hosts map[int]bool, doors map[workloads.Door]bool) {
+	hosts, doors = map[int]bool{}, map[workloads.Door]bool{}
+	for _, row := range list {
+		for _, c := range row.Containers {
+			for _, p := range c.Ports {
+				hosts[p.Host] = true
+			}
+		}
+		for _, a := range row.Access {
+			doors[a.Door()] = true
+		}
+	}
+	return hosts, doors
 }
 
 // installation is a new workload, from a template or put together by a person,
@@ -427,7 +497,7 @@ type installation struct {
 	name, template string
 	secrets        map[string]string
 	details        map[string]any // for the audit log
-	build          func(usedHosts, usedPorts map[int]bool) ([]workloads.Container, []workloads.Access, error)
+	build          func(usedHosts map[int]bool, usedPorts map[workloads.Door]bool) ([]workloads.Container, []workloads.Access, error)
 }
 
 func (s *Server) install(w http.ResponseWriter, r *http.Request, dev model.Device, in installation) {
@@ -454,21 +524,15 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request, dev model.Devic
 			return
 		}
 		row = list[i]
+		if row.Update != nil {
+			writeError(w, http.StatusConflict, "being_updated", "An update of this workload is not finished yet")
+			return
+		}
 		list = slices.Delete(list, i, i+1)
 		row.Revision++
 		row.Edited = row.Revision
 	}
-	hosts, ports := map[int]bool{}, map[int]bool{}
-	for _, row := range list {
-		for _, c := range row.Containers {
-			for _, p := range c.Ports {
-				hosts[p.Host] = true
-			}
-		}
-		for _, a := range row.Access {
-			ports[a.Port] = true
-		}
-	}
+	hosts, ports := usedPorts(list)
 	containers, access, err := in.build(hosts, ports)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_options", err.Error())
@@ -477,6 +541,9 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request, dev model.Devic
 	row.Name, row.Containers, row.Access = strings.TrimSpace(in.name), containers, access
 	if err := row.Validate(); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_workload", err.Error())
+		return
+	}
+	if _, ok := s.readyAccount(w, r, dev, in.template == "", featuresFor(row.Workload)...); !ok {
 		return
 	}
 	if msg := room(account, list, row.MemoryMB()); msg != "" && row.Wanted == workloads.Running {
@@ -674,12 +741,20 @@ func (s *Server) openWorkloadPorts(ctx context.Context, deviceID string) {
 		list = nil // the owner turned them off: close everything
 	}
 	ways := []workloads.Access{}
+	state := devicePorts{byPort: map[workloads.Door]string{}}
 	for _, row := range list {
-		if row.Wanted == workloads.Running {
-			ways = append(ways, row.Access...)
+		if row.Wanted != workloads.Running {
+			continue
+		}
+		for _, a := range row.Access {
+			if a.Protocol == workloads.UDP && !dev.Capabilities.WorkloadUDP {
+				// An older agent would open it for TCP.
+				state.byPort[a.Door()] = "The agent of this device is too old for UDP. Update it first."
+				continue
+			}
+			ways = append(ways, a)
 		}
 	}
-	state := devicePorts{byPort: map[int]string{}}
 	raw, err := s.hub.Request(ctx, deviceID, auth.GenerateID("inf"), "workload_ports", map[string]any{"ports": ways}, 30*time.Second)
 	var res workloads.OpenPorts
 	switch {
@@ -690,7 +765,7 @@ func (s *Server) openWorkloadPorts(ctx context.Context, deviceID string) {
 	default:
 		state.host, state.err = res.Host, res.Error
 		for _, p := range res.Ports {
-			state.byPort[p.Port] = p.Error
+			state.byPort[p.Door()] = p.Error
 		}
 	}
 	s.workloads.mu.Lock()
@@ -781,9 +856,16 @@ func (s *Server) recordWorkloads(ctx context.Context, deviceID string, rep workl
 				s.logger.Error("removed workload could not be deleted", "workload", w.ID, "error", err)
 			}
 		}
+		s.recordUsage(ctx, deviceID, *w)
 	}
 	s.workloads.mu.Lock()
 	s.workloads.reports[deviceID] = rep
+	for _, w := range rep.Workloads {
+		if w.Update != nil && s.workloads.ended[w.ID] != w.Update.Revision {
+			// Not here: a change that waits for this device's answer holds the lock.
+			go s.finishUpdate(context.WithoutCancel(ctx), deviceID, w.ID, *w.Update)
+		}
+	}
 	s.workloads.mu.Unlock()
 	s.workloadsChanged(deviceID)
 	s.updateWorkloadAgent(ctx, deviceID, rep.AgentVersion)

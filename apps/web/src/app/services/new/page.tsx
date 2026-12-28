@@ -14,6 +14,7 @@ import { AccountSetup, AllowOwnImages, accountReady } from "@/components/apps/ac
 import { AppForm } from "@/components/apps/app-form";
 import { appHref } from "@/components/apps/app-ui";
 import { ComposeForm } from "@/components/apps/compose-form";
+import { Registries } from "@/components/apps/registries";
 import { TemplateForm } from "@/components/apps/template-form";
 
 export default function NewAppPage() {
@@ -87,6 +88,7 @@ export default function NewAppPage() {
               ) : (
                 <AppForm key={way + entry.device.id} device={entry.device} account={entry.account} freeMB={freeMB} start={composed ?? blank} fromFile={!!composed} onSaved={done} />
               )}
+              {!template && entry.account.own_images && entry.account.features.includes("registries") && <Registries key={entry.device.id} device={entry.device} />}
             </>
           )}
         </>

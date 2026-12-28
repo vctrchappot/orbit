@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { Device, Workload, WorkloadAccount } from "@compute-hub/api-client";
+import type { Device, KeptWorkload, Workload, WorkloadAccount } from "@compute-hub/api-client";
 import { api } from "@/lib/api";
 import { useApp } from "@/components/app-provider";
 
@@ -9,6 +9,8 @@ export interface DeviceApps {
   device: Device;
   account: WorkloadAccount;
   apps: Workload[];
+  /** Removed ones whose data is still there. */
+  kept: KeptWorkload[];
 }
 
 /** Devices that can run apps: Orbit uses systemd and Podman for them. */
@@ -24,8 +26,8 @@ export function useApps(only?: string) {
 
   const load = useCallback(async (id: string) => {
     try {
-      const { account, workloads } = await api.listWorkloads(id);
-      setData((prev) => ({ ...prev, [id]: { account, apps: workloads } }));
+      const { account, workloads, kept } = await api.listWorkloads(id);
+      setData((prev) => ({ ...prev, [id]: { account, apps: workloads, kept } }));
       setFailed(({ [id]: _, ...rest }) => rest);
     } catch {
       setFailed((prev) => ({ ...prev, [id]: true }));

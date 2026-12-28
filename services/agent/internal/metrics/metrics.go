@@ -38,6 +38,8 @@ type Capabilities struct {
 	SSHKeys bool `json:"ssh_keys,omitempty"`
 	// Workloads means this agent may open ports of the device's workload account.
 	Workloads bool `json:"workloads,omitempty"`
+	// WorkloadUDP means it can do that for UDP too.
+	WorkloadUDP bool `json:"workload_udp,omitempty"`
 }
 
 // CICapability is what this device grants to CI right now.

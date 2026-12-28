@@ -8,6 +8,7 @@ import { useApp } from "@/components/app-provider";
 import { Plus } from "lucide-react";
 import { useApps } from "@/lib/use-apps";
 import { AppRow } from "@/components/apps/app-ui";
+import { KeptData } from "@/components/apps/kept-data";
 import { ServiceItem, useServiceActions } from "@/components/service-ui";
 import { deviceHref, sortDevices } from "@/lib/device";
 import { SERVICE_META, installedServices } from "@/lib/services";
@@ -68,6 +69,7 @@ function Apps() {
   const { able, list, failed } = useApps();
   if (able.length === 0 || !list) return null;
   const withApps = list.filter((x) => x.apps.length > 0);
+  const withKept = user?.role === "admin" ? list.filter((x) => x.kept.length > 0) : [];
   const running = withApps.flatMap((x) => x.apps).filter((a) => a.state === "running").length;
   const total = withApps.reduce((n, x) => n + x.apps.length, 0);
   const add = user?.role === "admin" && (
@@ -88,6 +90,9 @@ function Apps() {
             ))}
           </ul>
         </div>
+      ))}
+      {withKept.map((x) => (
+        <KeptData key={x.device.id} entry={x} />
       ))}
     </Section>
   );

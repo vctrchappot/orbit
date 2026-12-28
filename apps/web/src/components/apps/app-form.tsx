@@ -6,7 +6,7 @@ import type { Device, WorkloadAccount } from "@compute-hub/api-client";
 import { Button, Field, FormError, Input, Section, Select, cn } from "@compute-hub/ui";
 import { api } from "@/lib/api";
 import {
-  allFolders, emptyContainer, freeName, imageName, looksSecret, newId, opening, slug, toRequest, withImage,
+  allFolders, emptyContainer, freeName, imageName, looksSecret, newId, opening, openingName, slug, toRequest, withImage,
   type AppDraft, type ContainerDraft, type Setting,
 } from "@/lib/own-app";
 import { errorText } from "@/lib/use-automations";
@@ -171,7 +171,7 @@ function ContainerFields({
         </div>
       )}
 
-      <Group title="Who can reach it" hint={hint("Open ports are for your own devices on Tailscale only, never for your home network or the internet.")}>
+      <Group title="Who can reach it" hint={hint("Open ports are for your own devices on Tailscale only, never for your home network or the internet. Game and voice servers often need UDP; their instructions say so.")}>
         <ul className="space-y-2">
           {c.openings.map((o, i) => (
             <li key={i} className="flex flex-wrap items-center gap-x-2 gap-y-2 text-sm text-foreground">
@@ -179,10 +179,19 @@ function ContainerFields({
               <Input aria-label="Port in the container" inputMode="numeric" className="w-20" value={o.container} onChange={(e) => onChange({ openings: replace(c.openings, i, { ...o, container: e.target.value }) })} />
               <span className="text-muted-foreground">as</span>
               <Input aria-label="Port on the device" inputMode="numeric" className="w-20" value={o.port} onChange={(e) => onChange({ openings: replace(c.openings, i, { ...o, port: e.target.value }) })} />
-              <label className="flex cursor-pointer items-center gap-2">
-                <input type="checkbox" checked={o.web} onChange={(e) => onChange({ openings: replace(c.openings, i, { ...o, web: e.target.checked, name: e.target.checked ? "Web page" : `Port ${o.container}` }) })} />
-                Web page
-              </label>
+              <Select
+                aria-label={`What port ${o.container} is for`}
+                className="w-40"
+                value={o.udp ? "udp" : o.web ? "web" : "tcp"}
+                onChange={(e) => {
+                  const [web, udp] = [e.target.value === "web", e.target.value === "udp"];
+                  onChange({ openings: replace(c.openings, i, { ...o, web, udp, name: openingName(o.container, web, udp) }) });
+                }}
+              >
+                <option value="web">Web page</option>
+                <option value="tcp">Other, TCP</option>
+                <option value="udp">Other, UDP</option>
+              </Select>
               <span className="ml-auto">
                 <RemoveButton label={`Close port ${o.container}`} onClick={() => onChange({ openings: without(c.openings, i) })} />
               </span>
