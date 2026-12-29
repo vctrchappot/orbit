@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomSecret, readCompose } from "./compose.ts";
-import { fromInstalled, joinWords, splitWords, toRequest, withImage, type AppDraft } from "./own-app.ts";
+import { fromInstalled, fromTemplate, joinWords, splitWords, toRequest, toTemplate, withImage, type AppDraft } from "./own-app.ts";
 
 const FILE = `
 name: miniflux
@@ -114,6 +114,37 @@ test("root is only used when a person allows it", () => {
   const [c] = toRequest(ready, "pw").containers;
   assert.deepEqual([c.root, c.user], [true, 0]);
   assert.equal(fromInstalled("A", [c], []).containers[0].asRoot, true);
+});
+
+test("how a program starts and stops", () => {
+  const read = (part: string) => {
+    const { draft, notes } = readCompose(`services: { a: { image: a, ${part} } }`);
+    return { c: toRequest(looked(draft), "pw").containers[0], notes };
+  };
+  const game = read('restart: "on-failure:5", stop_signal: INT, stop_grace_period: 1m30s, pids_limit: 4000, healthcheck: { test: [CMD, check], interval: 20s, start_period: 10m }').c;
+  assert.deepEqual([game.restart, game.stop_signal, game.stop_seconds, game.pids], ["on-failure", "SIGINT", 90, 4000]);
+  assert.deepEqual(game.health, { command: ["check"], interval_seconds: 20, start_seconds: 600 });
+  assert.equal(read("restart: no").c.restart, "no");
+  assert.equal(read("restart: unless-stopped").c.restart, undefined);
+  assert.equal(read("tty: true").c.stop_seconds, 30);
+  const odd = read("stop_signal: SIGKILL, stop_grace_period: 1h");
+  assert.deepEqual([odd.c.stop_signal, odd.c.stop_seconds, odd.notes.length], [undefined, 300, 2]);
+  // Changing something else keeps all of it.
+  assert.deepEqual(toRequest(fromInstalled("A", [game], []), "pw").containers[0], game);
+});
+
+test("a template asks for its secrets again", () => {
+  const { draft } = readCompose(FILE, { DB_PASSWORD: "one-secret", ADMIN_PASSWORD: "two-secret" });
+  const ready = looked(draft);
+  ready.containers[0].tag = "17";
+  const saved = toTemplate(ready);
+  assert.ok(!JSON.stringify(saved).includes("-secret"));
+  const again = fromTemplate({ name: "Mine", ...saved });
+  assert.deepEqual(again.containers.map((c) => [c.typed, c.image]), [["docker.io/x/my-db:17", ""], [`docker.io/x/web${digest}`, ""]]);
+  const req = toRequest(looked(again), "pw");
+  assert.deepEqual(Object.values(req.secrets!), ["", "", "", ""]); // Orbit makes them up
+  assert.deepEqual(req.access, saved.access);
+  assert.deepEqual(req.containers[1].secrets!.find((s) => s.env === "DATABASE_URL"), saved.containers[1].secrets!.find((s) => s.env === "DATABASE_URL"));
 });
 
 test("words", () => {

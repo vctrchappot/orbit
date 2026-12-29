@@ -1,4 +1,4 @@
-import type { OwnApplication, WorkloadContainer, WorkloadImage, WorkloadWay } from "@compute-hub/api-client";
+import type { OwnApplication, OwnTemplate, WorkloadContainer, WorkloadImage, WorkloadWay } from "@compute-hub/api-client";
 
 /** What a person fills in before Orbit installs an app of their own choice. */
 export interface AppDraft {
@@ -50,11 +50,23 @@ export interface ContainerDraft {
   cpus: string;
   args: string;
   health: string;
+  /** Seconds between two health checks, and how long the start may take. Empty is the default. */
+  healthInterval: string;
+  healthStart: string;
+  /** Most processes and threads. */
+  pids: string;
+  restart: "always" | "on-failure" | "no";
+  /** Seconds to end in good order. */
+  stopSeconds: string;
+  /** Empty is what the image names. */
+  stopSignal: string;
   writable: boolean;
   settings: Setting[];
   folders: Folder[];
   openings: Opening[];
 }
+
+export const STOP_SIGNALS = ["SIGTERM", "SIGINT", "SIGQUIT", "SIGHUP", "SIGUSR1", "SIGUSR2"];
 
 let counter = 0;
 export const newId = () => `x${++counter}`;
@@ -101,8 +113,8 @@ export function suggestOpenings(tcp: number[], udp: number[]): Opening[] {
 
 export function emptyContainer(name = ""): ContainerDraft {
   return {
-    id: newId(), name, typed: "", image: "", root: false, asRoot: false, user: "", memory: "512", cpus: "2", args: "", health: "", writable: true,
-    settings: [], folders: [], openings: [],
+    id: newId(), name, typed: "", image: "", root: false, asRoot: false, user: "", memory: "512", cpus: "2", args: "", health: "", healthInterval: "", healthStart: "",
+    pids: "512", restart: "always", stopSeconds: "30", stopSignal: "", writable: true, settings: [], folders: [], openings: [],
   };
 }
 
@@ -230,7 +242,19 @@ export function toRequest(draft: AppDraft, password: string): OwnApplication {
       writable: c.writable,
       memory_mb: whole(c.memory, `${label}: the memory`, 32, 1 << 20),
       cpus: number(c.cpus, `${label}: the processor cores`, 0.1, 64),
-      ...(health.length > 0 ? { health: { command: health } } : {}),
+      pids: whole(c.pids, `${label}: the number of processes`, 16, 32768),
+      stop_seconds: whole(c.stopSeconds, `${label}: the time to stop`, 1, 300),
+      ...(c.stopSignal ? { stop_signal: c.stopSignal } : {}),
+      ...(c.restart !== "always" ? { restart: c.restart } : {}),
+      ...(health.length > 0
+        ? {
+            health: {
+              command: health,
+              ...(c.healthInterval.trim() ? { interval_seconds: whole(c.healthInterval, `${label}: the time between health checks`, 5, 3600) } : {}),
+              ...(c.healthStart.trim() ? { start_seconds: whole(c.healthStart, `${label}: the time to start`, 1, 3600) } : {}),
+            },
+          }
+        : {}),
       volumes: c.folders.filter((f) => f.path.trim()).map((f) => ({ name: f.name, path: f.path.trim().replace(/(.)\/+$/, "$1") })),
       ports: [...ports.values()],
     };
@@ -256,6 +280,12 @@ export function fromInstalled(name: string, containers: WorkloadContainer[], acc
       cpus: String(c.cpus ?? 2),
       args: joinWords(c.args ?? []),
       health: joinWords(c.health?.command ?? []),
+      healthInterval: c.health?.command?.length && c.health.interval_seconds ? String(c.health.interval_seconds) : "",
+      healthStart: c.health?.command?.length && c.health.start_seconds ? String(c.health.start_seconds) : "",
+      pids: String(c.pids ?? 512),
+      restart: c.restart || "always",
+      stopSeconds: String(c.stop_seconds ?? 30),
+      stopSignal: c.stop_signal ?? "",
       writable: c.writable ?? false,
       settings: [
         ...Object.entries(c.env ?? {}).map(([env, value]): Setting => ({ id: newId(), env, kind: "text", value })),
@@ -273,4 +303,22 @@ export function fromInstalled(name: string, containers: WorkloadContainer[], acc
         .map((a) => ({ name: a.name, container: String(a.container_port), port: String(a.port), web: a.web ?? false, udp: a.protocol === "udp" })),
     })),
   };
+}
+
+/** A name that every device can look up again: with its version, or else exactly this build. */
+export const imageToFind = (c: WorkloadContainer) => (c.tag ? `${c.image.split("@")[0]}:${c.tag}` : c.image);
+
+/** The form for a saved template. Its images are looked up for the device, its secrets need new values. */
+export function fromTemplate(t: Pick<OwnTemplate, "name" | "containers" | "access">): AppDraft {
+  const draft = fromInstalled(t.name, t.containers, t.access);
+  return {
+    ...draft,
+    containers: draft.containers.map((c, i) => ({ ...c, typed: imageToFind(t.containers[i]), image: "", settings: c.settings.map(({ saved: _, ...s }) => s) })),
+  };
+}
+
+/** What a template keeps of the form: everything but the values of its secrets. */
+export function toTemplate(draft: AppDraft): Pick<OwnTemplate, "containers" | "access"> {
+  const { containers, access } = toRequest(draft, "");
+  return { containers, access: access ?? [] };
 }

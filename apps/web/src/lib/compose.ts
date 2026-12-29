@@ -1,5 +1,5 @@
 import { parse } from "yaml";
-import { emptyContainer, freeName, imageName, joinWords, looksSecret, newId, opening, slug, splitWords, openingName, type AppDraft, type ContainerDraft } from "./own-app.ts";
+import { emptyContainer, freeName, imageName, joinWords, looksSecret, newId, opening, slug, splitWords, openingName, STOP_SIGNALS, type AppDraft, type ContainerDraft } from "./own-app.ts";
 
 export interface ComposeVariable {
   name: string;
@@ -43,6 +43,16 @@ function megabytes(v: unknown): string {
   const factor = { "": 1 / 1048576, k: 1 / 1024, m: 1, g: 1024 }[m[2].toLowerCase()] ?? 1;
   return String(Math.max(32, Math.ceil(Number(m[1]) * factor)));
 }
+
+/** "1m30s", "90s" or "90" in seconds; nothing when it is neither. */
+function seconds(v: unknown): number {
+  const s = text(v).trim();
+  if (/^\d+$/.test(s)) return Number(s);
+  if (!/^([\d.]+(h|ms|us|m|s))+$/.test(s)) return 0;
+  const factor: Record<string, number> = { h: 3600, m: 60, s: 1, ms: 0.001, us: 0.000001 };
+  return Math.ceil([...s.matchAll(/([\d.]+)(h|ms|us|m|s)/g)].reduce((sum, [, n, unit]) => sum + Number(n) * factor[unit], 0));
+}
+const within = (n: number, low: number, high: number) => String(Math.min(high, Math.max(low, n)));
 
 /**
  * Reads a Docker Compose file into the form. Nothing is sent anywhere, and
@@ -193,11 +203,30 @@ export function readCompose(source: string, values: Record<string, string> = {})
     c.memory = megabytes(s.mem_limit ?? resources.memory) || c.memory;
     const cpus = Number(text(s.cpus ?? resources.cpus));
     if (cpus > 0) c.cpus = String(cpus);
+    const pids = Number(text(s.pids_limit ?? resources.pids));
+    if (pids > 0) c.pids = within(pids, 16, 32768);
+    const restart = text(s.restart);
+    if (restart === "no" || restart === "false") c.restart = "no";
+    else if (restart.startsWith("on-failure")) c.restart = "on-failure";
+    const grace = seconds(s.stop_grace_period);
+    if (grace > 0) c.stopSeconds = within(grace, 1, 300);
+    if (grace > 300) note("it may take longer to stop than Orbit waits (300 seconds).");
+    if (s.stop_signal) {
+      const signal = `SIG${text(s.stop_signal).toUpperCase().replace(/^SIG/, "")}`;
+      if (STOP_SIGNALS.includes(signal)) c.stopSignal = signal;
+      else note(`it is stopped with ${text(s.stop_signal)}, which Orbit does not use. Choose another signal below if it does not end well.`);
+    }
     if (isDict(s.healthcheck) && s.healthcheck.test) {
       const test = s.healthcheck.test;
       const words = Array.isArray(test) ? test.map(text) : ["CMD-SHELL", text(test)];
       const command = words[0] === "CMD-SHELL" ? splitWords(words.slice(1).join(" ").replace(/\s*\|\|\s*exit 1\s*$/, "")) : words[0] === "CMD" ? words.slice(1) : [];
-      if (command.length > 0 && command.every((w) => /^[A-Za-z0-9_./:=@,+-]{1,200}$/.test(w))) c.health = command.join(" ");
+      if (command.length > 0 && command.every((w) => /^[A-Za-z0-9_./:=@,+-]{1,200}$/.test(w))) {
+        c.health = command.join(" ");
+        const [interval, start] = [seconds(s.healthcheck.interval), seconds(s.healthcheck.start_period)];
+        if (interval > 0) c.healthInterval = within(interval, 5, 3600);
+        // Without room to fail at the start, Orbit's own default is the safer one.
+        if (start > 60) c.healthStart = within(start, 1, 3600);
+      }
     }
 
     // What containers here never get

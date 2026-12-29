@@ -92,7 +92,9 @@ func (h *Hub) RegisterAgent(deviceID string, conn *websocket.Conn) *agentConn {
 }
 
 // UnregisterAgent removes ac only if it is still the active connection for deviceID.
+// It is called once, when the connection has ended.
 func (h *Hub) UnregisterAgent(ac *agentConn) bool {
+	close(ac.closed)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if cur, ok := h.agents[ac.deviceID]; ok && cur == ac {

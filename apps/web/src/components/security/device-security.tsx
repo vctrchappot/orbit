@@ -392,6 +392,19 @@ function Network({ device, report }: { device: Device; report: SecurityReport })
         </Unknown>
       </Section>
 
+      {(report.opened ?? []).length > 0 && (
+        <Section title="Apps open beyond the tailnet" description="An administrator opened these. Change it on the page of the app, under Details.">
+          {report.opened!.map((o) => (
+            <Row
+              key={`${o.port}/${o.protocol}`}
+              title={o.name}
+              description={`Port ${o.port}, ${o.protocol.toUpperCase()}`}
+              action={<Badge tone="warning">{o.reach === "public" ? "Everybody" : "Home network"}</Badge>}
+            />
+          ))}
+        </Section>
+      )}
+
       <Section title="Tailscale">
         <Unknown report={report} part="tailscale">
           {!t?.installed ? (

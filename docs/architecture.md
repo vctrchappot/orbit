@@ -49,8 +49,9 @@ Cross-platform Go binary with build-tagged platform collectors/executors:
 - `internal/client`: Enrollment client (`POST /api/v1/agent/enroll`) and resilient WebSocket loop with exponential backoff + jitter, periodic heartbeats, clean disconnect signals, and graceful shutdown.
 
 - `internal/workloads`: Containers with rootless Podman and Quadlet, run by a second agent in an account of its own.
-  The UDP relay to the tailnet (`udprelay.go`) runs in the management agent, because the workload account cannot
-  reach the tailnet. See [Workloads](workloads.md).
+  The relays (`udprelay.go` for the tailnet, `home.go` and `tcprelay.go` for single ports beyond it) run in the
+  management agent, because the workload account can reach neither the tailnet nor the home network. `copy.go` hands a
+  backup to another device; core only connects the two. See [Workloads](workloads.md).
 
 #### Privileged helper (optional, `cmd/helper`)
 A separate program for SSH server and firewall settings, installed by a person on the device.

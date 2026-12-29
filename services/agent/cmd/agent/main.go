@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,6 +25,7 @@ import (
 	"github.com/vctr/compute-hub/services/agent/internal/metrics"
 	"github.com/vctr/compute-hub/services/agent/internal/services"
 	"github.com/vctr/compute-hub/services/agent/internal/update"
+	"github.com/vctr/compute-hub/services/agent/internal/workloads"
 )
 
 func main() {
@@ -188,7 +190,7 @@ func cmdRun(args []string) error {
 	runner.KeepPrivate(*configPath)
 	runner.EnablePauses(*configPath + ".pauses.json")
 	if runtime.GOOS == "linux" {
-		runner.EnableUDP(udpPath(*configPath))
+		runner.EnableRelays(udpPath(*configPath), homePath(*configPath))
 	}
 	if cfg.WorkloadAgent {
 		home, err := os.UserHomeDir()
@@ -247,6 +249,7 @@ func cmdConfigure(args []string) error {
 	allowTunnels := fs.Bool("allow-tunnels", false, "Allow forwarding this machine's TCP ports (also VNC and RDP)")
 	allowSSHKeys := fs.Bool("allow-ssh-keys", false, "Allow adding and removing SSH keys for this account from the dashboard")
 	allowWork := fs.Bool("allow-workloads", false, "Allow opening the ports of containers in this device's workload account to the tailnet")
+	reach := fs.String("workload-reach", "", "How far an administrator may open single ports of containers: tailnet, home (this device's network) or public (the internet)")
 	updateKey := fs.String("update-key", "", "Release public key that signed updates must match")
 	ciFlags := addCIFlags(fs)
 	if err := fs.Parse(args); err != nil {
@@ -257,8 +260,16 @@ func cmdConfigure(args []string) error {
 		return err
 	}
 	changed := ciFlags.apply(fs, &cfg)
+	var wrong error
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
+		case "workload-reach":
+			known := map[string]string{"tailnet": "", workloads.ReachHome: workloads.ReachHome, workloads.ReachPublic: workloads.ReachPublic}
+			value, ok := known[*reach]
+			if !ok {
+				wrong = fmt.Errorf("--workload-reach must be tailnet, home or public")
+			}
+			cfg.WorkloadReach, changed = value, true
 		case "allow-power-actions":
 			cfg.AllowPowerActions, changed = *allowPower, true
 		case "allow-service-control":
@@ -281,8 +292,11 @@ func cmdConfigure(args []string) error {
 			cfg.UpdatePublicKey, changed = strings.TrimSpace(*updateKey), true
 		}
 	})
+	if wrong != nil {
+		return wrong
+	}
 	if !changed {
-		return fmt.Errorf("nothing to change: pass --allow-terminal, --allow-tunnels, --allow-ssh-keys, --allow-power-actions, --allow-service-control, --file-roots, --allow-file-write, --allow-self-update, --update-key, --allow-workloads and/or --allow-ci")
+		return fmt.Errorf("nothing to change: pass --allow-terminal, --allow-tunnels, --allow-ssh-keys, --allow-power-actions, --allow-service-control, --file-roots, --allow-file-write, --allow-self-update, --update-key, --allow-workloads, --workload-reach and/or --allow-ci")
 	}
 	if cfg.AllowSelfUpdate {
 		if _, err := update.ParsePublicKey(cfg.UpdatePublicKey); err != nil {
@@ -294,7 +308,7 @@ func cmdConfigure(args []string) error {
 	}
 	fmt.Printf("  Terminal: %v, port forwarding: %v, SSH keys: %v\n", cfg.AllowTerminal, cfg.AllowTunnels, cfg.AllowSSHKeys)
 	printCI(cfg)
-	fmt.Printf("  Workloads: %v\n", cfg.AllowWorkloads)
+	fmt.Printf("  Workloads: %v, ports may be opened to: %s\n", cfg.AllowWorkloads, cmp.Or(cfg.WorkloadReach, "tailnet"))
 	fmt.Printf("Updated %s\n  Power actions enabled: %v\n  Service control enabled: %v\n  File roots: %v (write=%v)\nSelf-update enabled: %v\nRestart the agent for the change to take effect.\n",
 		*configPath, cfg.AllowPowerActions, cfg.AllowServiceControl, cfg.FileRoots, cfg.AllowFileWrite, cfg.AllowSelfUpdate)
 	return nil

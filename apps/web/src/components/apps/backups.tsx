@@ -1,15 +1,16 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Archive, RotateCcw, Trash2 } from "lucide-react";
-import { formatBytes, type Device, type Workload, type WorkloadBackup } from "@compute-hub/api-client";
+import { Archive, CopyPlus, RotateCcw, Trash2 } from "lucide-react";
+import { formatBytes, type Device, type Workload, type WorkloadAccount, type WorkloadBackup } from "@compute-hub/api-client";
 import { Button, Section, Select } from "@compute-hub/ui";
 import { api } from "@/lib/api";
 import { errorText } from "@/lib/use-automations";
 import { useApp } from "@/components/app-provider";
+import { CopyApp, CopyState, useCopyTargets } from "@/components/apps/copy-app";
 import { ConfirmModal } from "@/components/modal";
 
-const KINDS: Record<WorkloadBackup["kind"], string> = { daily: "Daily", manual: "By hand", before_restore: "Before a restore", before_update: "Before an update" };
+const KINDS: Record<WorkloadBackup["kind"], string> = { daily: "Daily", manual: "By hand", before_restore: "Before a restore", before_update: "Before an update", copied: "From another device" };
 const when = (iso: string) => new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 const hourText = (h: number) => `${String(h).padStart(2, "0")}:00`;
 
@@ -20,12 +21,15 @@ function tested(b: WorkloadBackup, testing?: string): { text: string; warn?: boo
 }
 
 /** Copies of the data of an app: made every night or by hand, tested and brought back. */
-export function Backups({ device, app, admin }: { device: Device; app: Workload; admin: boolean }) {
+export function Backups({ device, account, app, admin }: { device: Device; account: WorkloadAccount; app: Workload; admin: boolean }) {
   const { toast } = useApp();
   const [list, setList] = useState<WorkloadBackup[] | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [ask, setAsk] = useState<{ what: "make" } | { what: "restore" | "delete"; backup: WorkloadBackup } | null>(null);
+  const [copy, setCopy] = useState<WorkloadBackup | null>(null);
+  const canCopy = useCopyTargets(device).length > 0 && account.features.includes("copies") && admin;
+  const copying = !!app.copy && !app.copy.done;
   const working = busy || !!app.testing || !!app.checking || !!app.updating || app.state === "backing_up" || app.state === "restoring";
 
   const load = useCallback(async () => {
@@ -108,6 +112,7 @@ export function Backups({ device, app, admin }: { device: Device; app: Workload;
             Checking that the backup can be read. The app is running.
           </p>
         )}
+        <CopyState app={app} />
         {error ? (
           <p className="text-sm text-muted-foreground">{error}</p>
         ) : list === null ? (
@@ -136,6 +141,11 @@ export function Backups({ device, app, admin }: { device: Device; app: Workload;
                         <Button size="xs" variant="secondary" disabled={working} aria-label={`Restore the backup of ${when(b.created_at)}`} onClick={() => setAsk({ what: "restore", backup: b })}>
                           <RotateCcw className="h-3.5 w-3.5" /> Restore
                         </Button>
+                        {canCopy && (
+                          <Button size="icon-sm" variant="ghost" disabled={working || copying} aria-label={`Copy the app to another device with the backup of ${when(b.created_at)}`} title="Copy to another device" onClick={() => setCopy(b)}>
+                            <CopyPlus className="h-4 w-4" />
+                          </Button>
+                        )}
                         <Button size="icon-sm" variant="ghost" disabled={working} aria-label={`Delete the backup of ${when(b.created_at)}`} title="Delete" onClick={() => setAsk({ what: "delete", backup: b })}>
                           <Trash2 className="h-4 w-4" />
                         </Button>
@@ -148,6 +158,7 @@ export function Backups({ device, app, admin }: { device: Device; app: Workload;
           </ul>
         )}
       </div>
+      {canCopy && <CopyApp device={device} app={app} backup={copy} when={copy ? when(copy.created_at) : ""} onClose={() => setCopy(null)} />}
       <ConfirmModal
         open={ask !== null}
         onClose={() => setAsk(null)}

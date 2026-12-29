@@ -189,6 +189,7 @@ func TestJudge(t *testing.T) {
 		{"never started", "ActiveState=inactive\nMemoryCurrent=[not set]", nil, Running, "stopped"},
 		{"no container behind the unit", "ActiveState=active", nil, Running, "starting"},
 		{"unknown unit", "", nil, Running, "stopped"},
+		{"ended well, starts again", "ActiveState=inactive\nResult=success\nExecMainExitTimestampMonotonic=5", nil, Running, "stopped"},
 	} {
 		w := sample()
 		w.Wanted = c.wanted
@@ -322,15 +323,43 @@ func (f *fakeEngine) Remove(_ context.Context, w Workload) error {
 func (f *fakeEngine) State(_ context.Context, w Workload) (State, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if s := f.state[w.ID]; s != "" {
+	if s := f.state[w.ID]; s == "ended" {
+		return State{State: "stopped", Ended: true}, nil
+	} else if s != "" {
 		return State{State: s}, nil
 	}
 	return State{State: "stopped"}, nil
 }
-func (f *fakeEngine) Logs(_ context.Context, w Workload, _ string) ([]string, error) {
-	return []string{"cannot open port 80", baseName(w.ID) + ".service: Failed"}, nil
+func (f *fakeEngine) Logs(_ context.Context, w Workload, _, _ string) (Log, error) {
+	return Log{Lines: []string{"cannot open port 80", baseName(w.ID) + ".service: Failed"}}, nil
 }
-func (f *fakeEngine) Secrets(context.Context, string, map[string]string) error { return nil }
+func (f *fakeEngine) Secrets(_ context.Context, id string, values map[string]string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for name, v := range values {
+		f.data[secretName(id, name)] = v
+	}
+	return nil
+}
+func (f *fakeEngine) Reveal(_ context.Context, w Workload) (map[string]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := map[string]string{}
+	for _, name := range w.SecretNames() {
+		out[name] = f.data[secretName(w.ID, name)]
+	}
+	return out, nil
+}
+func (f *fakeEngine) Erase(_ context.Context, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for name := range f.data {
+		if strings.HasPrefix(name, baseName(id)+"-") {
+			delete(f.data, name)
+		}
+	}
+	return nil
+}
 func (f *fakeEngine) count() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -344,12 +373,14 @@ type managerBench struct {
 	mu     sync.Mutex
 	last   Report
 	clock  time.Time
+	disk   int64
 }
 
 func newManagerBench(t *testing.T, e *fakeEngine, path string) *managerBench {
-	b := &managerBench{T: t, engine: e, clock: time.Now()}
+	b := &managerBench{T: t, engine: e, clock: time.Now(), disk: 100 << 30}
 	b.Manager = newManager(e, path, filepath.Join(t.TempDir(), "backups"), "test", slog.New(slog.NewTextHandler(io.Discard, nil)))
 	b.now = func() time.Time { b.mu.Lock(); defer b.mu.Unlock(); return b.clock }
+	b.free = func(string) (int64, error) { b.mu.Lock(); defer b.mu.Unlock(); return b.disk, nil }
 	b.SetSender(func(r Report) error { b.mu.Lock(); defer b.mu.Unlock(); b.last = r; return nil })
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -357,6 +388,8 @@ func newManagerBench(t *testing.T, e *fakeEngine, path string) *managerBench {
 	t.Cleanup(func() { cancel(); <-done })
 	return b
 }
+
+func (b *managerBench) space(n int64) { b.mu.Lock(); b.disk = n; b.mu.Unlock() }
 
 func (b *managerBench) later(d time.Duration) {
 	b.mu.Lock()
@@ -522,10 +555,11 @@ func TestTailnetPorts(t *testing.T) {
 		}
 		return "", nil
 	}}
-	host, res, err := Tailnet{Run: m.run}.Sync(context.Background(), []Access{{Name: "a", Port: 25565, Host: 21000, Web: false}, {Name: "b", Port: 25570, Host: 21001, Web: false}, {Name: "c", Port: 443, Host: 21002, Web: false}, {Name: "d", Port: 5432, Host: 21003, Web: false},
+	out, err := Tailnet{Run: m.run}.Sync(context.Background(), []Access{{Name: "a", Port: 25565, Host: 21000, Web: false}, {Name: "b", Port: 25570, Host: 21001, Web: false}, {Name: "c", Port: 443, Host: 21002, Web: false}, {Name: "d", Port: 5432, Host: 21003, Web: false},
 		{Name: "e", Port: 8443, Host: 8080, Web: false}, {Name: "f", Port: 22, Host: 21004, Web: false}, {Name: "g", Port: 9001, Host: 21008, Web: true}, {Name: "h", Port: 9003, Host: 21009, Web: true}, {Name: "i", Port: 9004, Host: 21010, Web: true}})
-	if err != nil || host != "server.example.ts.net" {
-		t.Fatal(host, err)
+	res := out.Ports
+	if err != nil || out.Host != "server.example.ts.net" {
+		t.Fatal(out, err)
 	}
 	for i, ok := range []bool{true, true, false, false, false, false, true, false, true} {
 		if (res[i].Error == "") != ok {

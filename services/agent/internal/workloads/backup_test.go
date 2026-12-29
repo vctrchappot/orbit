@@ -74,7 +74,6 @@ func newBackupBench(t *testing.T) (*managerBench, *fakeEngine, Workload) {
 	w := notes()
 	e := &fakeEngine{memory: 4096, own: true, state: map[string]string{}, data: map[string]string{}}
 	b := newManagerBench(t, e, filepath.Join(t.TempDir(), "list.json"))
-	b.free = func(string) (int64, error) { return 100 << 30, nil }
 	b.trialRuns = 20 * time.Millisecond
 	e.write(w.ID, "db", "one")
 	if err := b.Set([]Workload{w}); err != nil {
@@ -366,7 +365,7 @@ func TestTryingABackup(t *testing.T) {
 
 func TestNoBackupWithoutSpace(t *testing.T) {
 	b, e, w := newBackupBench(t)
-	b.free = func(string) (int64, error) { return spareBytes, nil }
+	b.space(spareBytes)
 	stops := e.count()
 	b.do(w.ID, "create", "")
 	b.idle(w.ID)

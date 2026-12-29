@@ -141,7 +141,7 @@ func (s *Server) workloadProblems(ctx context.Context, out findings, d model.Dev
 			out.problems[app] = problem{hold: time.Minute, Message: notify.Message{
 				Kind: model.NotifyService, Title: row.Name + " failed on " + d.Name, Body: e.Message, URL: url,
 			}}
-		} else if e.State != workloads.Running && row.Wanted == workloads.Running {
+		} else if e.State != workloads.Running && e.State != workloads.Stopped && row.Wanted == workloads.Running {
 			out.unknown[app] = true // on its way, or not well yet
 		}
 		if e.BackupProblem != "" {

@@ -11,23 +11,32 @@ import (
 // firewall and helper). contracts/helper-command.json keeps both sides honest.
 
 type Report struct {
-	CollectedAt time.Time         `json:"collected_at"`
-	OS          string            `json:"os"`
-	User        string            `json:"user"`
-	SSH         *SSH              `json:"ssh,omitempty"`
-	Keys        []Key             `json:"keys"`
-	Firewall    *FirewallState    `json:"firewall,omitempty"`
-	Ports       []Port            `json:"ports"`
-	PublicIP    bool              `json:"public_ip"`
-	Tailscale   *Tailscale        `json:"tailscale,omitempty"`
-	Updates     *Updates          `json:"updates,omitempty"`
-	Logins      *Logins           `json:"logins,omitempty"`
-	Sessions    []Session         `json:"sessions"`
-	Accounts    []Account         `json:"accounts"`
-	Privileged  *Privileged       `json:"privileged,omitempty"`
-	Protection  Protection        `json:"protection"`
-	Helper      Helper            `json:"helper"`
-	Unknown     map[string]string `json:"unknown"`
+	CollectedAt time.Time      `json:"collected_at"`
+	OS          string         `json:"os"`
+	User        string         `json:"user"`
+	SSH         *SSH           `json:"ssh,omitempty"`
+	Keys        []Key          `json:"keys"`
+	Firewall    *FirewallState `json:"firewall,omitempty"`
+	Ports       []Port         `json:"ports"`
+	PublicIP    bool           `json:"public_ip"`
+	Tailscale   *Tailscale     `json:"tailscale,omitempty"`
+	Updates     *Updates       `json:"updates,omitempty"`
+	Logins      *Logins        `json:"logins,omitempty"`
+	Sessions    []Session      `json:"sessions"`
+	Accounts    []Account      `json:"accounts"`
+	Privileged  *Privileged    `json:"privileged,omitempty"`
+	Protection  Protection     `json:"protection"`
+	Helper      Helper         `json:"helper"`
+	// Opened are ports of workloads that an administrator opened beyond the tailnet.
+	Opened  []Opened          `json:"opened"`
+	Unknown map[string]string `json:"unknown"`
+}
+
+type Opened struct {
+	Port     int    `json:"port"`
+	Protocol string `json:"protocol"`
+	Reach    string `json:"reach"`
+	Name     string `json:"name"`
 }
 
 type SSH struct {

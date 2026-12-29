@@ -121,6 +121,9 @@ func withDefaults(c *workloads.Container) {
 	set(&c.MemoryMB, 512)
 	set(&c.PIDs, 512)
 	set(&c.StopSeconds, 30)
+	if c.Restart == "always" { // the specification leaves out what is normal
+		c.Restart = ""
+	}
 	if c.CPUs == 0 {
 		c.CPUs = 2
 	}

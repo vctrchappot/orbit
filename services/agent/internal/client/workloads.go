@@ -20,6 +20,7 @@ func NewWorkloadRunner(cfg config.Config, logger *slog.Logger, home, statePath s
 	r := NewRunner(config.Config{ServerURL: cfg.ServerURL, DeviceID: cfg.DeviceID, DeviceName: cfg.DeviceName, AgentToken: cfg.AgentToken,
 		AllowSelfUpdate: cfg.AllowSelfUpdate, UpdatePublicKey: cfg.UpdatePublicKey, WorkloadAgent: true}, logger)
 	r.workloads = workloads.NewManager(home, statePath, AgentVersion, logger)
+	r.workloads.SetCarrier(newCarrier(cfg))
 	return r
 }
 
@@ -99,6 +100,11 @@ func (r *Runner) workloadInfo(ctx context.Context, payload json.RawMessage) any 
 			Host      string            `json:"host"`
 			Username  string            `json:"username"`
 			Password  string            `json:"password"`
+			After     string            `json:"after"`
+			Transfer  string            `json:"transfer"`
+			Key       []byte            `json:"key"`
+			Bytes     int64             `json:"bytes"`
+			Size      int64             `json:"size"`
 		} `json:"params"`
 	}
 	if json.Unmarshal(payload, &req) != nil {
@@ -108,9 +114,7 @@ func (r *Runner) workloadInfo(ctx context.Context, payload json.RawMessage) any 
 	var err error
 	switch req.Kind {
 	case "workload_logs":
-		var lines []string
-		lines, err = r.workloads.Logs(ctx, req.Params.ID, req.Params.Container)
-		out = map[string]any{"lines": lines}
+		out, err = r.workloads.Logs(ctx, req.Params.ID, req.Params.Container, req.Params.After)
 	case "workload_secrets":
 		err = r.workloads.Secrets(ctx, req.Params.ID, req.Params.Secrets)
 		out = map[string]any{}
@@ -128,6 +132,19 @@ func (r *Runner) workloadInfo(ctx context.Context, payload json.RawMessage) any 
 		out = map[string]any{}
 	case "registry_delete":
 		err = r.workloads.DeleteRegistry(req.Params.Host)
+		out = map[string]any{}
+	case "copy_expect":
+		var key []byte
+		key, err = r.workloads.ExpectCopy(req.Params.ID, req.Params.Transfer, req.Params.Bytes, req.Params.Size)
+		out = map[string]any{"key": key}
+	case "copy_send":
+		err = r.workloads.SendCopy(req.Params.ID, req.Params.Backup, req.Params.Transfer, req.Params.Key)
+		out = map[string]any{}
+	case "copy_take":
+		err = r.workloads.TakeCopy(req.Params.ID, req.Params.Transfer)
+		out = map[string]any{}
+	case "copy_drop":
+		err = r.workloads.DropCopy(req.Params.ID)
 		out = map[string]any{}
 	default:
 		err = errors.New("unknown request")
@@ -156,11 +173,10 @@ func (r *Runner) openPorts(ctx context.Context, params json.RawMessage) workload
 	defer r.portsMu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
-	host, results, err := r.tailnet.Sync(ctx, req.Ports)
+	out, err := r.tailnet.Sync(ctx, req.Ports)
 	if refused != nil {
 		err = refused
 	}
-	out := workloads.OpenPorts{Host: host, Ports: results}
 	if err != nil {
 		out.Error = err.Error()
 	}

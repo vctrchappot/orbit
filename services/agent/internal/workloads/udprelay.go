@@ -4,8 +4,12 @@ package workloads
 // come in through Tailscale go to a workload's loopback port, and the answers go
 // back to whoever sent them. It runs in the management agent, without any special
 // rights. The workload account cannot reach the tailnet and does not need to.
+//
+// A second relay does it for the device's own network, for the ports that an
+// administrator opened there: see home.go. That one passes on TCP too.
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -38,7 +42,7 @@ const (
 	udpCheck     = 15 * time.Second
 )
 
-// Relay keeps the UDP ports of workloads open to the tailnet.
+// Relay keeps ports of workloads open on some of the device's addresses.
 type Relay struct {
 	path   string // the saved list; empty keeps none
 	logger *slog.Logger
@@ -47,19 +51,63 @@ type Relay struct {
 	// find looks for the network interface that has an address of the tailnet.
 	find func(netip.Addr) (name string, index int, err error)
 	// listen opens a socket that only takes what comes in through that interface.
-	listen func(name string, at netip.AddrPort) (*net.UDPConn, error)
+	listen    func(name string, at netip.AddrPort) (*net.UDPConn, error)
+	listenTCP func(name string, at netip.AddrPort) (net.Listener, error)
+	// lacks is what people read when the device has no address for a port.
+	lacks string
+	// pick leaves out addresses that a port must not be open on, and admit clients
+	// that may not come in. Without them, all may.
+	pick  func(Access, []netip.Addr) []netip.Addr
+	admit func(w Access, at, client netip.Addr) bool
+	// permit is asked again for ports from the saved list.
+	permit func(Access) bool
+	// moved reports whether the device has other addresses than before.
+	moved func(context.Context) bool
 
 	mu     sync.Mutex
-	addrs  []netip.Addr // of this device on the tailnet
+	addrs  []netip.Addr // of this device
 	wanted []Access
-	open   map[int]*udpDoor // by the port that people use
+	open   map[Door]relayed // by the port that people use
 	total  atomic.Int64
+}
+
+// relayed is one open port.
+type relayed interface {
+	base() *door
+	close()
+}
+
+// door is what TCP and UDP ports have in common.
+type door struct {
+	relay  *Relay
+	way    Access
+	at     map[netip.Addr]int // address -> index of its interface
+	broken atomic.Bool
+
+	mu     sync.Mutex
+	closed bool
+	warned time.Time
+}
+
+func (d *door) base() *door { return d }
+
+func (d *door) admits(at, client netip.Addr) bool {
+	return d.relay.admit == nil || d.relay.admit(d.way, at, client.Unmap().WithZone(""))
+}
+
+// full notes that somebody was turned away. The caller holds the lock.
+func (d *door) full(what string, open, same int) {
+	if now := time.Now(); now.Sub(d.warned) > time.Minute {
+		d.warned = now
+		d.relay.logger.Warn("too many "+what+"; new ones are ignored", "host_port", d.way.Host, "open", open, "of_this_client", same)
+	}
 }
 
 // NewRelay remembers its ports in path, so that they are open again after a
 // restart also while the control plane is away.
 func NewRelay(path string, logger *slog.Logger) *Relay {
-	return &Relay{path: path, logger: logger, idle: udpIdle, quiet: udpQuiet, find: interfaceOf, listen: listenOn, open: map[int]*udpDoor{}}
+	return &Relay{path: path, logger: logger, idle: udpIdle, quiet: udpQuiet, find: interfaceOf, listen: listenOn, listenTCP: listenTCPOn,
+		lacks: "Tailscale has no address on this device", open: map[Door]relayed{}}
 }
 
 // Set opens exactly these ports on the addresses and closes all others.
@@ -77,64 +125,93 @@ func (r *Relay) Set(addrs []netip.Addr, ways []Access) []PortResult {
 
 func (r *Relay) apply() []PortResult {
 	results := []PortResult{}
-	keep := map[int]bool{}
+	keep := map[Door]bool{}
 	for _, w := range r.wanted {
-		res := PortResult{Port: w.Port, Protocol: UDP}
+		res := PortResult{Port: w.Port, Protocol: w.Protocol}
 		if err := r.openDoor(w); err != nil {
 			res.Error = err.Error()
 		} else {
-			keep[w.Port] = true
+			keep[w.Door()] = true
 		}
 		results = append(results, res)
 	}
-	for port, d := range r.open {
-		if !keep[port] {
+	for at, d := range r.open {
+		if !keep[at] {
 			d.close()
-			delete(r.open, port)
+			delete(r.open, at)
 		}
 	}
 	return results
 }
 
+func (r *Relay) addrsFor(w Access) []netip.Addr {
+	if r.pick == nil {
+		return r.addrs
+	}
+	return r.pick(w, r.addrs)
+}
+
 func (r *Relay) openDoor(w Access) error {
-	if !between(w.Host, PortMin, PortMax) || !between(w.Port, 1024, 65535) || w.Web {
+	if !between(w.Host, PortMin, PortMax) || !between(w.Port, 1024, 65535) || w.Web && w.Protocol == UDP {
 		return errors.New("This port is not allowed for workloads")
 	}
-	if len(r.addrs) == 0 {
-		return errors.New("Tailscale has no address on this device")
+	addrs := r.addrsFor(w)
+	if len(addrs) == 0 {
+		return errors.New(r.lacks)
 	}
-	at := make(map[netip.Addr]int, len(r.addrs))
+	at := make(map[netip.Addr]int, len(addrs))
 	names := map[netip.Addr]string{}
-	for _, a := range r.addrs {
+	for _, a := range addrs {
 		name, index, err := r.find(a)
 		if err != nil {
 			return err
 		}
 		at[a], names[a] = index, name
 	}
-	if d := r.open[w.Port]; d != nil {
-		if d.host == w.Host && maps.Equal(d.at, at) && !d.broken.Load() {
+	if old := r.open[w.Door()]; old != nil {
+		d := old.base()
+		if d.way.Host == w.Host && d.way.Reach == w.Reach && maps.Equal(d.at, at) && !d.broken.Load() {
 			return nil
 		}
-		d.close()
-		delete(r.open, w.Port)
+		old.close()
+		delete(r.open, w.Door())
 	}
-	d := &udpDoor{relay: r, host: w.Host, at: at, talks: map[netip.AddrPort]*udpTalk{}}
-	for _, a := range r.addrs {
+	base := door{relay: r, way: w, at: at}
+	failed := func(kind string, err error) error {
+		if errors.Is(err, syscall.EADDRINUSE) {
+			return fmt.Errorf("%s port %d is already used by another program on this device", kind, w.Port)
+		}
+		return fmt.Errorf("%s port %d could not be opened: %w", kind, w.Port, err)
+	}
+	if w.Protocol != UDP {
+		d := &tcpDoor{door: &base, talks: map[*net.TCPConn]netip.Addr{}}
+		for _, a := range addrs {
+			l, err := r.listenTCP(names[a], netip.AddrPortFrom(a, uint16(w.Port)))
+			if err != nil {
+				d.close()
+				return failed("TCP", err)
+			}
+			d.listeners = append(d.listeners, l)
+		}
+		for i, l := range d.listeners {
+			go d.accept(l, addrs[i])
+		}
+		r.open[w.Door()] = d
+		return nil
+	}
+	d := &udpDoor{door: &base, talks: map[netip.AddrPort]*udpTalk{}}
+	for _, a := range addrs {
 		conn, err := r.listen(names[a], netip.AddrPortFrom(a, uint16(w.Port)))
 		if err != nil {
 			d.close()
-			if errors.Is(err, syscall.EADDRINUSE) {
-				return fmt.Errorf("UDP port %d is already used by another program on this device", w.Port)
-			}
-			return fmt.Errorf("UDP port %d could not be opened: %w", w.Port, err)
+			return failed("UDP", err)
 		}
 		d.conns = append(d.conns, conn)
 	}
-	for _, conn := range d.conns {
-		go d.receive(conn)
+	for i, conn := range d.conns {
+		go d.receive(conn, addrs[i])
 	}
-	r.open[w.Port] = d
+	r.open[w.Door()] = d
 	return nil
 }
 
@@ -143,31 +220,48 @@ func (r *Relay) Listed() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	out := []string{}
-	for _, port := range slices.Sorted(maps.Keys(r.open)) {
-		out = append(out, fmt.Sprintf("%d/udp → 127.0.0.1:%d", port, r.open[port].host))
+	doors := slices.SortedFunc(maps.Keys(r.open), func(a, b Door) int {
+		return cmp.Or(cmp.Compare(a.Port, b.Port), cmp.Compare(a.Protocol, b.Protocol))
+	})
+	for _, at := range doors {
+		out = append(out, fmt.Sprintf("%d/%s → 127.0.0.1:%d", at.Port, cmp.Or(at.Protocol, "tcp"), r.open[at].base().way.Host))
+	}
+	return out
+}
+
+// Open are the ports that are open now.
+func (r *Relay) Open() []Access {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := []Access{}
+	for _, d := range r.open {
+		out = append(out, d.base().way)
 	}
 	return out
 }
 
 // Keep restores the saved ports and holds them open: when Tailscale restarts, its
 // interface is a new one and the old sockets hear nothing any more. addresses asks
-// Tailscale for its addresses.
+// for the present addresses, which Tailscale or a router can change.
 func (r *Relay) Keep(ctx context.Context, addresses func(context.Context) ([]netip.Addr, error)) {
 	r.mu.Lock()
 	if raw, err := os.ReadFile(r.path); err == nil && r.wanted == nil {
 		_ = json.Unmarshal(raw, &r.wanted)
+		if r.permit != nil {
+			r.wanted = slices.DeleteFunc(r.wanted, func(w Access) bool { return !r.permit(w) })
+		}
 	}
 	r.mu.Unlock()
 	tick := time.NewTicker(udpCheck)
 	defer tick.Stop()
 	for {
-		if !r.settled() {
+		if !r.settled() || r.moved != nil && r.moved(ctx) {
 			if addrs, err := addresses(ctx); err == nil {
 				r.mu.Lock()
 				r.addrs = addrs
 				for _, res := range r.apply() {
 					if res.Error != "" {
-						r.logger.Warn("a UDP port is not open", "port", res.Port, "error", res.Error)
+						r.logger.Warn("a port of a workload is not open", "port", res.Port, "protocol", cmp.Or(res.Protocol, "tcp"), "error", res.Error)
 					}
 				}
 				r.mu.Unlock()
@@ -176,9 +270,9 @@ func (r *Relay) Keep(ctx context.Context, addresses func(context.Context) ([]net
 		select {
 		case <-ctx.Done():
 			r.mu.Lock()
-			for port, d := range r.open {
+			for at, d := range r.open {
 				d.close()
-				delete(r.open, port)
+				delete(r.open, at)
 			}
 			r.mu.Unlock()
 			return
@@ -192,11 +286,11 @@ func (r *Relay) settled() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, w := range r.wanted {
-		d := r.open[w.Port]
-		if d == nil || d.host != w.Host || d.broken.Load() {
+		open := r.open[w.Door()]
+		if open == nil || open.base().way.Host != w.Host || open.base().broken.Load() {
 			return false
 		}
-		for a, index := range d.at {
+		for a, index := range open.base().at {
 			if _, now, err := r.find(a); err != nil || now != index {
 				return false
 			}
@@ -205,18 +299,11 @@ func (r *Relay) settled() bool {
 	return true
 }
 
-// udpDoor is one open port.
+// udpDoor is one open port for UDP.
 type udpDoor struct {
-	relay  *Relay
-	host   int
-	at     map[netip.Addr]int // address -> index of its interface
-	conns  []*net.UDPConn
-	broken atomic.Bool
-
-	mu     sync.Mutex
-	closed bool
-	talks  map[netip.AddrPort]*udpTalk
-	warned time.Time
+	*door
+	conns []*net.UDPConn
+	talks map[netip.AddrPort]*udpTalk
 }
 
 // udpTalk is the conversation with one client. The workload sees a port of its
@@ -238,7 +325,7 @@ func (d *udpDoor) close() {
 	}
 }
 
-func (d *udpDoor) receive(outer *net.UDPConn) {
+func (d *udpDoor) receive(outer *net.UDPConn, at netip.Addr) {
 	buf := make([]byte, udpPacket)
 	for {
 		n, from, err := outer.ReadFromUDPAddrPort(buf)
@@ -251,6 +338,9 @@ func (d *udpDoor) receive(outer *net.UDPConn) {
 			}
 			d.broken.Store(true) // the next check opens it again
 			return
+		}
+		if !d.admits(at, from.Addr()) {
+			continue
 		}
 		if t := d.talk(outer, from); t != nil {
 			// UDP makes no promises: what a stopped workload misses is lost.
@@ -281,27 +371,41 @@ func (d *udpDoor) talk(outer *net.UDPConn, from netip.AddrPort) *udpTalk {
 		return t
 	}
 	same := 0
-	var quietest netip.AddrPort
-	for a, t := range d.talks {
+	// The quietest conversation of this client, and of all.
+	var own, any netip.AddrPort
+	quieter := func(a, than netip.AddrPort) bool { return d.talks[a].heard.Load() < d.talks[than].heard.Load() }
+	for a := range d.talks {
 		if a.Addr() == from.Addr() {
-			if same++; same == 1 || t.heard.Load() < d.talks[quietest].heard.Load() {
-				quietest = a
+			if same++; same == 1 || quieter(a, own) {
+				own = a
 			}
 		}
-	}
-	if same >= udpPerClient && now.Sub(time.Unix(0, d.talks[quietest].heard.Load())) >= d.relay.quiet {
-		_ = d.talks[quietest].inner.Close() // its answer() tidies up
-		delete(d.talks, quietest)
-		same--
-	}
-	if same >= udpPerClient || len(d.talks) >= udpPerPort || d.relay.total.Load() >= udpInTotal {
-		if now.Sub(d.warned) > time.Minute {
-			d.warned = now
-			d.relay.logger.Warn("too many UDP conversations; new ones are ignored", "host_port", d.host, "open", len(d.talks), "of_this_client", same)
+		if !any.IsValid() || quieter(a, any) {
+			any = a
 		}
+	}
+	replace := func(a netip.AddrPort) bool {
+		t := d.talks[a]
+		if t == nil || now.Sub(time.Unix(0, t.heard.Load())) < d.relay.quiet {
+			return false
+		}
+		_ = t.inner.Close() // its answer() tidies up
+		delete(d.talks, a)
+		return true
+	}
+	ok := true
+	if same >= udpPerClient {
+		ok = replace(own)
+	} else if len(d.talks) >= udpPerPort || d.relay.total.Load() >= udpInTotal {
+		// Anybody can send packets with made-up addresses. Players are never quiet,
+		// so that such conversations go first.
+		ok = replace(any)
+	}
+	if !ok {
+		d.full("UDP conversations", len(d.talks), same)
 		return nil
 	}
-	inner, err := net.DialUDP("udp4", nil, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: d.host})
+	inner, err := net.DialUDP("udp4", nil, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: d.way.Host})
 	if err != nil {
 		return nil
 	}
@@ -343,6 +447,20 @@ func (d *udpDoor) answer(outer *net.UDPConn, to netip.AddrPort, t *udpTalk) {
 	}
 }
 
+func onlyFrom(name string) *net.ListenConfig {
+	return &net.ListenConfig{Control: func(_, _ string, raw syscall.RawConn) error {
+		var bindErr error
+		if err := raw.Control(func(fd uintptr) { bindErr = bindToInterface(fd, name) }); err != nil {
+			return err
+		}
+		return bindErr
+	}}
+}
+
+func listenTCPOn(name string, at netip.AddrPort) (net.Listener, error) {
+	return onlyFrom(name).Listen(context.Background(), "tcp", at.String())
+}
+
 // interfaceOf finds the interface that has the address.
 func interfaceOf(a netip.Addr) (string, int, error) {
 	list, err := net.Interfaces()
@@ -357,21 +475,17 @@ func interfaceOf(a netip.Addr) (string, int, error) {
 			}
 		}
 	}
-	return "", 0, errors.New("UDP needs Tailscale's own network interface, which this device does not have")
+	if tailnetRange.Contains(a) || a.Is6() {
+		return "", 0, errors.New("UDP needs Tailscale's own network interface, which this device does not have")
+	}
+	return "", 0, errors.New("the device has another address by now")
 }
 
 // listenOn takes packets only from the interface of that name. The address alone
 // would not be enough: Linux also accepts packets for it that a neighbour on the
 // home network sends.
 func listenOn(name string, at netip.AddrPort) (*net.UDPConn, error) {
-	conf := net.ListenConfig{Control: func(_, _ string, raw syscall.RawConn) error {
-		var bindErr error
-		if err := raw.Control(func(fd uintptr) { bindErr = bindToInterface(fd, name) }); err != nil {
-			return err
-		}
-		return bindErr
-	}}
-	conn, err := conf.ListenPacket(context.Background(), "udp", at.String())
+	conn, err := onlyFrom(name).ListenPacket(context.Background(), "udp", at.String())
 	if err != nil {
 		return nil, err
 	}

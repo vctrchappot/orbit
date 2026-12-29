@@ -524,7 +524,57 @@ export interface WorkloadAccount {
   /** Why nothing can run. */
   problem?: string;
   /** What the agents of the device can do. Older ones lack some. */
-  features: ("udp" | "updates" | "registries")[];
+  features: ("udp" | "updates" | "registries" | "lifecycle" | "copies")[];
+  /** Processor in the words of image registries, such as amd64. */
+  arch?: string;
+  disk_free_mb?: number;
+  /** How far the owner lets ports be opened (--workload-reach). */
+  reach: WorkloadReach;
+}
+
+/** Who may use a way in: only the tailnet, also the device's own network, or everybody. */
+export type WorkloadReach = "tailnet" | "home" | "public";
+
+/** A device and whether an application fits there. The best one comes first. */
+export interface WorkloadPlacement {
+  device_id: string;
+  device_name: string;
+  fits: boolean;
+  recommended: boolean;
+  /** Why it does not fit. */
+  reason?: string;
+  arch?: string;
+  memory_mb?: number;
+  memory_free_mb: number;
+  cpus?: number;
+  /** How busy the whole device is. */
+  cpu_percent?: number;
+  disk_free_mb?: number;
+}
+
+/** An application that an administrator saved to install it again. Secrets are only names. */
+export interface OwnTemplate {
+  id: string;
+  name: string;
+  description: string;
+  containers: WorkloadContainer[];
+  access: WorkloadWay[];
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+/** A copy on its way to another device, or how the last one ended. */
+export interface WorkloadCopy {
+  device_id: string;
+  device_name: string;
+  /** The application there, once it is installed. */
+  workload_id?: string;
+  bytes: number;
+  total_bytes: number;
+  done: boolean;
+  error?: string;
+  ended_at?: string;
 }
 
 /** A login that the device keeps. Its password never leaves the device. */
@@ -609,6 +659,13 @@ export interface WorkloadAccess {
   web: boolean;
   protocol: "tcp" | "udp";
   message?: string;
+  /** What an administrator chose. */
+  reach: WorkloadReach;
+  /** The device really opened it beyond the tailnet. */
+  open_outside?: boolean;
+  outside_message?: string;
+  /** Addresses of the device on its own network. */
+  home_addresses?: string[];
 }
 
 export interface Workload {
@@ -624,7 +681,7 @@ export interface Workload {
   started_at?: string;
   created_at: string;
   access: WorkloadAccess[];
-  containers: { name: string; image: string; tag?: string; memory_mb: number; cpus: number; pids: number; root?: boolean }[];
+  containers: { name: string; image: string; tag?: string; memory_mb: number; cpus: number; pids: number; root?: boolean; restart: "always" | "on-failure" | "no" }[];
   /** False when no folder is kept, so that there is nothing to back up. */
   has_data: boolean;
   /** Hour of the daily backup in the device's own time. */
@@ -643,13 +700,16 @@ export interface Workload {
   usage?: WorkloadUsage[];
   /** Size of the kept folders, measured about once an hour. */
   data_bytes?: number;
+  /** Earlier versions that one can return to, newest first. */
+  previous?: { id: number; until: string; images: Record<string, { image: string; tag?: string }> }[];
+  copy?: WorkloadCopy;
 }
 
 export interface WorkloadBackup {
   id: string;
   created_at: string;
-  /** "before_restore" is what a restore replaced, "before_update" what an update goes back to. */
-  kind: "daily" | "manual" | "before_restore" | "before_update";
+  /** "before_restore" is what a restore replaced, "before_update" what an update goes back to, "copied" came from another device. */
+  kind: "daily" | "manual" | "before_restore" | "before_update" | "copied";
   bytes: number;
   /** What ran then, by container. */
   images: Record<string, string>;
@@ -692,7 +752,12 @@ export interface WorkloadContainer {
   memory_mb?: number;
   cpus?: number;
   pids?: number;
+  /** Time to end in good order before it is ended by force. */
   stop_seconds?: number;
+  /** Without one, what the image names. */
+  stop_signal?: string;
+  /** When the program ends by itself. Default is always. */
+  restart?: "always" | "on-failure" | "no";
   health?: { command?: string[]; interval_seconds?: number; start_seconds?: number };
   volumes?: { name: string; path: string }[];
   ports?: { container: number; protocol?: "tcp" | "udp" }[];
@@ -1596,9 +1661,47 @@ export class ComputeHubClient {
     });
   }
 
-  getWorkloadLogs(deviceId: string, id: string, container?: string) {
-    const query = container ? `?container=${encodeURIComponent(container)}` : "";
-    return this.request<{ lines: string[] }>(`${this.workloadsPath(deviceId, id)}/logs${query}`);
+  /**
+   * The last lines. With the cursor of the answer before, only newer ones; the answer then waits up to 12 seconds
+   * for them. Older agents return no cursor.
+   */
+  getWorkloadLogs(deviceId: string, id: string, container?: string, after?: string, signal?: AbortSignal) {
+    const query = new URLSearchParams({ ...(container ? { container } : {}), ...(after ? { after } : {}) }).toString();
+    return this.request<{ lines: string[]; cursor?: string }>(`${this.workloadsPath(deviceId, id)}/logs${query && `?${query}`}`, { signal });
+  }
+
+  /** Opening needs the password. The answer says whether the device did it. */
+  setWorkloadReach(deviceId: string, id: string, payload: { port: number; protocol: "tcp" | "udp"; reach: WorkloadReach; password?: string }) {
+    return this.request<{ workload: Workload }>(`${this.workloadsPath(deviceId, id)}/reach`, { method: "PUT", body: JSON.stringify({ ...payload, confirm: true }) });
+  }
+
+  /** Installs the application on another device with the data of a backup. The original stays as it is. */
+  copyWorkload(deviceId: string, id: string, backup: string, payload: { device_id: string; name?: string; password: string }) {
+    return this.request<{ copy: WorkloadCopy }>(`${this.workloadsPath(deviceId, id)}/backups/${encodeURIComponent(backup)}/copy`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  /** Which devices suit an application. Nothing is installed. */
+  findWorkloadPlacement(payload: { template?: string; memory_mb?: number; containers?: WorkloadContainer[] }) {
+    return this.request<{ placements: WorkloadPlacement[] }>("/api/v1/workload-placements", { method: "POST", body: JSON.stringify(payload) });
+  }
+
+  listOwnTemplates() {
+    return this.request<{ templates: OwnTemplate[] }>("/api/v1/workload-templates/own");
+  }
+
+  /** Creates a template, or replaces the one with the id. */
+  saveOwnTemplate(payload: { name: string; description?: string; containers: WorkloadContainer[]; access?: WorkloadWay[] }, id?: string) {
+    return this.request<{ template: OwnTemplate }>(`/api/v1/workload-templates/own${id ? `/${encodeURIComponent(id)}` : ""}`, {
+      method: id ? "PUT" : "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  deleteOwnTemplate(id: string) {
+    return this.request<void>(`/api/v1/workload-templates/own/${encodeURIComponent(id)}`, { method: "DELETE", body: JSON.stringify({ confirm: true }) });
   }
 
   listWorkloadBackups(deviceId: string, id: string) {
@@ -1643,6 +1746,11 @@ export class ComputeHubClient {
       method: "POST",
       body: JSON.stringify({ password, confirm: true, versions }),
     });
+  }
+
+  /** Returns to an earlier version. The data stays as it is. */
+  returnToWorkloadVersion(deviceId: string, id: string, password: string, back: number) {
+    return this.request<{ workload: Workload }>(`${this.workloadsPath(deviceId, id)}/update`, { method: "POST", body: JSON.stringify({ password, confirm: true, back }) });
   }
 
   getWorkloadUsage(deviceId: string, id: string, range: HistoryRange = "1h") {

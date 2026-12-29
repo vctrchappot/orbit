@@ -28,7 +28,9 @@ const STATES: Record<WorkloadState, { label: string; dot: string; busy?: boolean
 
 export const appHref = (deviceId: string, id: string) => `/services/${deviceId}/${id}`;
 export const removing = (w: Workload) => w.wanted === "removed";
-export const stateLabel = (w: Workload) => (removing(w) ? "Being removed" : STATES[w.state].label);
+/** It ended by itself, and its restart policy leaves it off. */
+export const finished = (w: Workload) => w.state === "stopped" && w.wanted === "running";
+export const stateLabel = (w: Workload) => (removing(w) ? "Being removed" : finished(w) ? "Ended by itself" : STATES[w.state].label);
 
 export function StateDot({ app, className }: { app: Workload; className?: string }) {
   const { dot, busy } = STATES[app.state];
@@ -69,12 +71,12 @@ export function PowerButton({ device, app, size = "sm", className }: { device: D
     }
   };
   // What has failed is wanted to run; starting it again is what helps.
-  const start = app.wanted === "stopped" || app.state === "failed";
+  const start = app.wanted === "stopped" || app.state === "failed" || finished(app);
   return (
     <>
       <Button size={size} variant="secondary" loading={busy} aria-label={`${start ? "Start" : "Stop"} ${app.name}`} onClick={() => (start ? void set("running") : setAsking(true))} className={className}>
         {!busy && (start ? <Play className="h-3.5 w-3.5" /> : <Square className="h-3.5 w-3.5" />)}
-        {start ? (app.wanted === "stopped" ? "Start" : "Try again") : "Stop"}
+        {start ? (app.state === "failed" && app.wanted === "running" ? "Try again" : "Start") : "Stop"}
       </Button>
       <ConfirmModal
         open={asking}

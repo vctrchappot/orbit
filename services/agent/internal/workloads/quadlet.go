@@ -9,6 +9,9 @@ import (
 
 const labelKey = "orbit.workload"
 
+// signalExit is how a program ends that does not handle the signal: 128 and its number.
+var signalExit = map[string]int{"SIGINT": 130, "SIGQUIT": 131, "SIGHUP": 129, "SIGUSR1": 138, "SIGUSR2": 140}
+
 func baseName(id string) string                 { return "orbit-" + id }
 func containerName(id, container string) string { return baseName(id) + "-app-" + container }
 func containerUnit(id, container string) string { return containerName(id, container) + ".service" }
@@ -134,6 +137,10 @@ func containerFile(w Workload, c Container, before []Container) string {
 	line("Memory=%dm", c.MemoryMB)
 	line("PidsLimit=%d", c.PIDs)
 	line("StopTimeout=%d", c.StopSeconds)
+	if c.StopSignal != "" {
+		// Quadlet has no field of its own for it in Podman 5.0. The name is from a fixed list.
+		line("PodmanArgs=--stop-signal=%s", c.StopSignal)
+	}
 	if len(c.Health.Command) > 0 {
 		line("HealthCmd=%s", strings.Join(c.Health.Command, " "))
 		line("HealthInterval=%ds", c.Health.IntervalSeconds)
@@ -145,9 +152,21 @@ func containerFile(w Workload, c Container, before []Container) string {
 	line("")
 	line("[Service]")
 	line("CPUQuota=%d%%", int(c.CPUs*100))
-	line("Restart=on-failure")
+	if c.Restart == RestartNever {
+		line("Restart=no")
+	} else {
+		line("Restart=on-failure")
+	}
 	line("RestartSec=10")
-	line("SuccessExitStatus=143") // ended by the signal that asks it to
+	if n, ok := signalExit[c.StopSignal]; ok {
+		line("SuccessExitStatus=143 %d", n)
+	} else {
+		line("SuccessExitStatus=143") // ended by the signal that asks it to
+	}
+	if w.TrialOf != "" && c.Restart != "" {
+		// Nothing else would keep systemd from forgetting that it ended well.
+		line("RemainAfterExit=yes")
+	}
 	line("TimeoutStartSec=%d", c.Health.StartSeconds+300)
 	line("TimeoutStopSec=%d", c.StopSeconds+30)
 	if w.Wanted == Running && w.TrialOf == "" {

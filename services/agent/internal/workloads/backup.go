@@ -22,7 +22,7 @@ const (
 	keepDaily  = 7
 	keepBefore = 2 // of every kind that Orbit makes before it changes something
 	// spareBytes stay free on the disk, whatever a backup needs.
-	spareBytes = 2 << 30
+	spareBytes = SpareDiskMB << 20
 	// A device that was off at the hour of the backup makes it later.
 	backupLate = 36 * time.Hour
 	retryDaily = 6 * time.Hour
@@ -347,7 +347,7 @@ func (m *Manager) save(ctx context.Context, w Workload, kind string, j *job) (Ba
 		// Whatever happens next, the application comes back.
 		defer m.again(j)
 	}
-	if err := m.engine.Stop(ctx, w); err != nil {
+	if err := m.stop(ctx, w); err != nil {
 		return Backup{}, err
 	}
 	for _, name := range w.volumes() {
@@ -532,7 +532,7 @@ func (m *Manager) finishRestore(ctx context.Context, w Workload, j *job) error {
 		// because reading a large backup takes a while.
 		off := w
 		off.Wanted = Stopped
-		if err := m.engine.Stop(ctx, off); err != nil {
+		if err := m.stop(ctx, off); err != nil {
 			return err
 		}
 		b, err := m.backup(w.ID, name)
@@ -621,11 +621,11 @@ func (m *Manager) try(ctx context.Context, w Workload, b Backup, j *job) error {
 func (m *Manager) lastWords(ctx context.Context, w Workload) string {
 	var out strings.Builder
 	for _, c := range w.Containers {
-		lines, err := m.engine.Logs(ctx, w, c.Name)
+		log, err := m.engine.Logs(ctx, w, c.Name, "")
 		if err != nil {
 			continue
 		}
-		for _, line := range slices.Backward(lines) {
+		for _, line := range slices.Backward(log.Lines) {
 			// systemd writes about the unit into the same log.
 			if strings.Contains(line, baseName(w.ID)) || strings.TrimSpace(line) == "" {
 				continue
@@ -666,12 +666,13 @@ func (m *Manager) settle(ctx context.Context, w Workload) error {
 			return errors.New("it did not start: " + st.Message)
 		case strings.HasPrefix(st.Message, "It ended by itself"):
 			return errors.New("it did not start: the program ends by itself")
-		case st.State != Running:
+		case st.State != Running && !st.Ended:
 			since = time.Time{}
 		case since.IsZero():
 			since = time.Now()
 		}
-		if !since.IsZero() && (!simple || time.Since(since) >= m.trialRuns) {
+		// "Ended" may still be about the program from before.
+		if !since.IsZero() && (!simple && !st.Ended || time.Since(since) >= m.trialRuns) {
 			return nil
 		}
 		if time.Since(started) > limit {

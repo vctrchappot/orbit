@@ -22,23 +22,34 @@ import (
 // Report is what the control plane rates. A nil part was not found out;
 // Unknown says why.
 type Report struct {
-	CollectedAt time.Time         `json:"collected_at"`
-	OS          string            `json:"os"`
-	User        string            `json:"user"`
-	SSH         *SSH              `json:"ssh,omitempty"`
-	Keys        []authkeys.Key    `json:"keys"`
-	Firewall    *firewall.State   `json:"firewall,omitempty"`
-	Ports       []Port            `json:"ports"`
-	PublicIP    bool              `json:"public_ip"` // an adapter has a public IPv4 address
-	Tailscale   *Tailscale        `json:"tailscale,omitempty"`
-	Updates     *Updates          `json:"updates,omitempty"`
-	Logins      *Logins           `json:"logins,omitempty"`
-	Sessions    []Session         `json:"sessions"`
-	Accounts    []Account         `json:"accounts"`
-	Privileged  *Privileged       `json:"privileged,omitempty"`
-	Protection  Protection        `json:"protection"`
-	Helper      Helper            `json:"helper"`
-	Unknown     map[string]string `json:"unknown"`
+	CollectedAt time.Time       `json:"collected_at"`
+	OS          string          `json:"os"`
+	User        string          `json:"user"`
+	SSH         *SSH            `json:"ssh,omitempty"`
+	Keys        []authkeys.Key  `json:"keys"`
+	Firewall    *firewall.State `json:"firewall,omitempty"`
+	Ports       []Port          `json:"ports"`
+	PublicIP    bool            `json:"public_ip"` // an adapter has a public IPv4 address
+	Tailscale   *Tailscale      `json:"tailscale,omitempty"`
+	Updates     *Updates        `json:"updates,omitempty"`
+	Logins      *Logins         `json:"logins,omitempty"`
+	Sessions    []Session       `json:"sessions"`
+	Accounts    []Account       `json:"accounts"`
+	Privileged  *Privileged     `json:"privileged,omitempty"`
+	Protection  Protection      `json:"protection"`
+	Helper      Helper          `json:"helper"`
+	// Opened are ports of workloads that Orbit opened beyond the tailnet.
+	Opened  []Opened          `json:"opened"`
+	Unknown map[string]string `json:"unknown"`
+}
+
+// Opened is one port that an administrator opened to the home network or, with
+// Reach "public", to everybody.
+type Opened struct {
+	Port     int    `json:"port"`
+	Protocol string `json:"protocol"`
+	Reach    string `json:"reach"`
+	Name     string `json:"name"`
 }
 
 type SSH struct {
@@ -121,6 +132,9 @@ type Collector struct {
 	Dial   func(ctx context.Context, port int) bool
 	Helper func(ctx context.Context) (helper.Response, error)
 	Now    func() time.Time
+	// Opened are ports of workloads that an administrator opened beyond the tailnet
+	// and that this agent passes on.
+	Opened func() []Opened
 	// Relayed are UDP ports that this agent itself opens to the tailnet.
 	Relayed func() []string
 }
@@ -255,6 +269,10 @@ func (c *Collector) Collect(ctx context.Context) Report {
 			r.Firewall = st.Firewall
 			delete(r.Unknown, "firewall")
 		}
+	}
+	r.Opened = []Opened{}
+	if c.Opened != nil {
+		r.Opened = append(r.Opened, c.Opened()...)
 	}
 	r.CollectedAt = c.Now().UTC()
 	return r

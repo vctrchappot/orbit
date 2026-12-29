@@ -2,8 +2,9 @@
 
 Status: **built up to the page in the dashboard, see [Order](#order).** The design was tried by hand on the
 server on 2026-12-25, and the finished commands, API and page ran there on the same day. UDP, private
-registries, updates, usage and kept data were added on 2026-12-28 and tried on two Linux virtual machines, not
-yet on the server. [Below](#tried-on-virtual-machines) is what was tried and what was not.
+registries, updates, usage and kept data were added on 2026-12-28; ways in beyond the tailnet, live logs, restart
+rules, own templates, going back to earlier versions, the choice of a device and copies between devices on
+2026-12-30. Both were tried on two Linux virtual machines, not yet on the server. [Below](#tried-on-virtual-machines) is what was tried and what was not.
 
 Orbit runs containers (game servers, media, web apps) with rootless Podman. Orbit writes
 Quadlet files, systemd runs them. Orbit itself stays a native service and never depends on them.
@@ -26,6 +27,7 @@ compute-hub-agent workloads setup --allow-own-images # also run images that do n
 compute-hub-agent workloads remove                   # refuses while there is data
 compute-hub-agent workloads remove --delete-data     # also deletes worlds and other data for good
 compute-hub-agent configure --allow-workloads=false  # keep everything, but open no ports and install nothing new
+compute-hub-agent configure --workload-reach home    # an admin may open single ports to the home network; also: public, tailnet (default)
 ```
 
 The account cannot reach the home network or the tailnet. Two addresses are let through if they are private: that
@@ -50,7 +52,8 @@ same revision twice changes nothing.
 
 ```text
 Workload  id, name, revision, wanted (running|stopped|removed), delete_data, containers[]
-Container name, image@sha256, args[], env{}, secrets[], user, writable, health, limits, volumes[], ports[], stop time, tag
+Container name, image@sha256, args[], env{}, secrets[], user, writable, health, limits, volumes[], ports[],
+          stop time, stop signal, restart (always|on-failure|no), tag
 Port      number in the container, protocol (tcp|udp), loopback port on the device
 Update    revision, previous images        (only while a newer version still has to prove itself)
 Limits    memory, cpus, pids          (required)
@@ -61,8 +64,9 @@ Health    command[], interval, start time   (templates always have one)
   compares them.
 - Not in it: folders of the device.
 - A port without a protocol is TCP, so specifications from before UDP mean the same as before. The agent reports
-  what it understands (`features`). Core refuses UDP, updates and registry logins for a device whose agents are
-  older, because those would ignore the new fields and open a TCP port instead.
+  what it understands (`features`). Core refuses UDP, updates, registry logins, restart rules, stop signals and
+  copies for a device whose agents are older, because those would ignore the new fields and, for example, open a
+  TCP port instead.
 - A workload has a list of containers from the start; they share one private network,
   reach each other by name and start in the order of the list.
 - A template (Minecraft, Jellyfin) is data that fills in this specification. Nothing in core or the
@@ -118,6 +122,22 @@ default, no home network.
   readable by that account and root, not encrypted. They stay as long as the data does.
 - **Not possible yet:** folders of the device.
 
+### Starting, stopping and restarting
+
+- **When it ends by itself:** start again always (default), only after an error, or never. With "never" it still
+  starts with the device and when a person starts it.
+- **Stopping** sends the image's own signal, or one of `SIGTERM SIGINT SIGQUIT SIGHUP SIGUSR1 SIGUSR2`, and waits for
+  the stop time (up to 5 minutes) before the program is ended by force. Some game servers only save their world after `SIGINT`.
+- **Compose:** `restart`, `stop_signal` and `stop_grace_period` are taken over.
+
+### Own templates
+
+An administrator can save an application as a template and install it again, also on another device
+(`/api/v1/workload-templates/own`). A template has the images with their digests, settings, folders, limits and ways in.
+It names the secrets but never has their values. It gives no rights: installing needs the password and the owner's
+permission as always, and nothing changes in applications when their template does.
+**Settings are saved as they are**, so a password belongs into the secrets, not into the settings.
+
 ### Private registries
 
 Services → Add an app → Private registries, or `POST /api/v1/devices/{id}/workload-registries` (admin, password).
@@ -137,6 +157,19 @@ whatever the server asks for. Inside, every container has its own limits, and co
 place more memory than the account has. In the next step CI jobs move to the same account and count
 against the same budget; the CI scheduler then asks that budget instead of only looking at its own jobs.
 
+## Choosing a device
+
+Services → Add an app shows for each device whether the application fits, why not, and recommends one
+(`POST /api/v1/workload-placements`). A device fits when
+
+- it is online, set up, and its owner allows these images,
+- its agents understand everything that the application uses, and 2 GB of the disk are free,
+- the account has the memory left that the application asks for,
+- the images exist for its processor (the device asks the registry).
+
+The one with the most memory left (70%) and the least busy processor (30%) is recommended. A person decides:
+Orbit never moves or starts an application on another device by itself, because its data is on one device only.
+
 ## Network
 
 Containers publish on `127.0.0.1` only. The account's limits block the home network and the tailnet
@@ -145,19 +178,44 @@ in both directions, so who gets in is decided outside the container:
 | Exposure | How | Who allows it |
 | --- | --- | --- |
 | Private (default) | TCP: `tailscale serve` to the loopback port. UDP: the relay below. Both by the management agent | Admin, by installing the workload |
-| Home network (later) | The management agent relays the port (TCP); the firewall opens only through `orbit-helper` or by hand | Admin, per service, with password |
-| Public | Off. Web apps could use Tailscale Funnel later; Minecraft cannot, it does not speak TLS | Admin, per service, with password and a clear warning |
+| Home network | The management agent relays TCP and UDP on the device's own IPv4 addresses | The owner on the device (`--workload-reach home`) **and** an admin, per port, with password |
+| Public | The same relay for everybody. Web pages: Tailscale Funnel | The owner (`--workload-reach public`) **and** an admin, per port, with password and a clear warning |
 
 The containers of one workload reach each other by name. Different workloads do not reach each other.
 
 Relays hide the client's address from the application, so IP bans do not work.
+
+### Beyond the tailnet
+
+On the app's page, an administrator opens one port at a time (`PUT /api/v1/devices/{id}/workloads/{workload}/reach`). The tailnet
+keeps working beside it.
+
+- **Two people have to agree.** The owner allows it on the device with a command. Nothing in Orbit can change
+  that, and without it everything stays private. Taking it back closes the ports.
+- **Home network** means that only private addresses of the network that the device itself is in are let in. What a
+  router passes on from the internet has another sender and is refused.
+- **Public** lets everybody in who reaches the device. Orbit does not touch the router: from the internet it
+  only works after you forward the port there yourself. Orbit cannot check that and says so.
+- **Web pages** for everybody go through Tailscale Funnel with HTTPS. Funnel only has the ports 8443 and 10000 for this, and
+  the access rules of the tailnet have to allow it. In the home network a page is
+  open without encryption (`http`).
+- **The device's firewall** is never changed or checked. If it blocks the port, open it under Security (with
+  `orbit-helper`) or by hand.
+- **Only workloads.** The same limits as [below](#udp) keep core, the web app and the agent from being named.
+- **Limits** for TCP: 64 connections for one address and 256 for a port. For UDP they are those below. They keep the
+  device usable, but they are no protection against a flood of traffic, and an open game server is found by scanners within hours.
+- **It ends with the application.** Stopping closes the port, starting opens it again. New, brought back and copied applications are
+  private.
+- **Closing while the device is off** takes effect when it is back. Until the device confirms it, the page says that the port may still be open.
+- Every open port is a finding under Security: low for the home network, medium for everybody. Every change is audited.
+- The agent remembers the ports, opens them again without core and follows when the device gets another address.
 
 ### UDP
 
 `tailscale serve` has no UDP. The management agent therefore passes the packets on itself
 (`internal/workloads/udprelay.go`), without any administrator rights and without touching the firewall:
 
-- **Only from the tailnet.** Its sockets have the device's Tailscale addresses and are tied to Tailscale's network
+- **Only from the tailnet**, unless the port was [opened further](#beyond-the-tailnet). Its sockets have the device's Tailscale addresses and are tied to Tailscale's network
   interface. The address alone would not do: Linux also accepts packets for it that a neighbour sends over the
   home network. The access rules of the tailnet count as for every other port.
 - **Only to workloads.** It accepts only the loopback ports 21000 to 21999 as a target and ports from 1024 on the
@@ -201,8 +259,26 @@ with checksums, images, the reason and the last test.
   workload, on top of what is already given out.
 - **Secrets** are not in a backup. They stay on the device as long as the data does.
 - **Same disk.** A backup helps after a mistake or a bad update, not when the disk breaks. The page says so.
-  Copies on another device are the next step.
+  A copy on another device, below, helps then. It is made by hand, not every day.
 - Failed backups, restores and tests, and applications that fail, become a notification.
+
+### Copying to another device
+
+A backup can become a new application on another device: to move it, to share the load, or to have a second one. The
+original does not change and keeps running.
+
+- An administrator starts it from the list of backups, with the password. The other device has to
+  [fit](#choosing-a-device).
+- The data goes from one workload account through core to the other. Core passes it on without
+  storing it. The other device checks the size and every checksum before anything is installed.
+- **Secrets** go along, encrypted for the other device with a key that it makes for this one copy. They do not appear in
+  core's database, files or log. Core passes that key on, so a core that somebody else controls could put its
+  own in its place. This protects against reading along, not against that.
+- The copy gets free ports, is private and starts from the backup. Without enough memory it stays stopped.
+- If anything breaks off, the other device deletes what it has. Then start it again; it does not
+  continue in the middle.
+- To move an application, stop it, make a backup, copy that, and remove the original once the new one works. Otherwise
+  both run, and what people do in the old one after the backup is not in the new one.
 
 ## Updates
 
@@ -223,7 +299,11 @@ following, and needs core for none of it:
 - While a new version proves itself, it is already reachable. What people do in it is lost when it is undone. With a version that hangs,
   the workload can be unusable for those 5 minutes.
 - A health check decides how much this is worth. Without one, a program that runs but does not work passes.
-- Only updates have a way back. The Change form replaces the settings at once.
+- **Earlier versions.** Orbit remembers the last 5 versions of the images. Going back to one is an update like any other: with a
+  backup first, and undone when the old version does not run. The data stays that of today. If the old version cannot read it,
+  restore the backup from before the update.
+- Settings have no way back. The Change form replaces them at once. When it changes to other images,
+  the earlier versions are no longer offered.
 - There are no automatic updates.
 
 ## Removing and bringing back
@@ -231,6 +311,13 @@ following, and needs core for none of it:
 Removing asks whether the data goes too. If it stays, the application is listed under Services as removed, and an
 administrator can bring it back with its data, secrets and backups, or delete all of it for good. If something
 else uses one of its ports by then, it gets the next free one.
+
+## Log
+
+The page shows the last lines of each container and can follow them live: new lines appear as they are written, without
+loading the old ones again. The device waits up to 12 seconds for a new line before it answers, so an open page costs
+little. The lines come from the device's journal. Core does not store them. Viewers cannot see them, because programs sometimes
+write secrets into their log.
 
 ## Usage
 
@@ -371,6 +458,37 @@ disappeared from Orbit when the device connected again.
 (Headscale gives no certificates; they are unchanged), registries of real providers with a login, IPv6 from another
 device, a slow or lossy connection, and more than 32 clients from different devices.
 
+### Added on 2026-12-30
+
+The same kind of machines (arm64, 3 cores, 4 GB, the same versions), one with core, the applications a TCP and a UDP echo server
+and Redis.
+
+| Check | Result |
+| --- | --- |
+| Upgrade from 0.16.0 | No container restarted. With the old agents, opening ports is refused and logs work without following |
+| Not allowed by the owner | Nothing opens. After allowing it the ports are still closed until an admin opens one |
+| Home network | TCP and UDP open 0.1 s after the request, the tailnet goes on. A sender from outside the network is refused |
+| Public | The same sender gets an answer |
+| Closing | Closed when the application stops, when an admin closes it and when the owner takes the permission back |
+| Agent restarted, core off | The ports are open again after 2.5 s |
+| Live log | New lines at once, none twice |
+| Restart rules | After SIGKILL: back after 11 s with "after an error", off with "never". After a clean end: off with "after an error" |
+| Choosing a device | The one with more memory is recommended; too little memory and an unknown image are named as reasons |
+| Copy | 700 MB in 3 s, running after 15 s, the same checksum, Redis with its data and its secret; the original did not notice |
+| Core killed during a copy | Nothing is installed, nothing is left on the other device, and copying again works |
+| Update and back | Redis 7.4.12 → 7.4.0 → 7.4.12, about 35 s each, the data of today is kept |
+| Version that cannot read the data | Redis 6.0 ignores the newer folder and starts empty. Without a health check that counted as a success; going back to 7.4.12 brought the data back |
+| Own template | Saved, installed from it, deleted; the application goes on |
+| Broken update | Redis 6.0 does not know a setting and ends: undone after 39 s with the old version and data |
+| Page | In a browser without a window, 1280 and 390 pixels wide: install, compare devices, open a port, copy, save a template, live log |
+
+It showed four mistakes, which are fixed: a port that was closed while the device was off looked closed at once,
+a request to a device that disconnected waited until its time was up, a copy that arrived while core restarted
+stayed on the other device for a day, and the dashboard could miss one of two events that arrived together.
+
+**Not tried:** Tailscale Funnel (Headscale has none), forwarding on a real router and visitors from the internet, copies between
+x86-64 and arm64, a device with a firewall of its own, and everything under "Not tried" above.
+
 ## Order
 
 1. **Built:** setup command, second identity, specification, Quadlet writer, private access, API, Minecraft as
@@ -379,5 +497,7 @@ device, a slow or lossy connection, and more than 32 clients from different devi
 3. **Built:** page: add from an image, a Compose file or a template; change, start, stop, log, open.
 4. **Built:** backups, restore, tests of backups, notifications.
 5. **Built:** UDP, private registries, updates with a way back, usage, kept data that can come back.
-6. Copies of backups on another device, a limit for disk space.
-7. Shared budget with CI, folders of the device, home network access.
+6. **Built:** home network and public access for single ports, live log, restart rules, own templates, earlier versions, choice of a
+   device, copies to another device.
+7. Daily backups on another device, a limit for disk space.
+8. Shared budget with CI, folders of the device.

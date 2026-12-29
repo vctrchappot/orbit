@@ -6,10 +6,12 @@ import type { Device, WorkloadAccount } from "@compute-hub/api-client";
 import { Button, Field, FormError, Input, Section, Select, cn } from "@compute-hub/ui";
 import { api } from "@/lib/api";
 import {
-  allFolders, emptyContainer, freeName, imageName, looksSecret, newId, opening, openingName, slug, toRequest, withImage,
+  allFolders, STOP_SIGNALS, emptyContainer, freeName, imageName, looksSecret, newId, opening, openingName, slug, toRequest, withImage,
   type AppDraft, type ContainerDraft, type Setting,
 } from "@/lib/own-app";
 import { errorText } from "@/lib/use-automations";
+import { SaveTemplate } from "@/components/apps/own-templates";
+import { Placement } from "@/components/apps/placement";
 import { PasswordInput, SecretInput } from "@/components/secret-fields";
 
 const plain = { autoCapitalize: "none", autoCorrect: "off", spellCheck: false, autoComplete: "off" } as const;
@@ -92,8 +94,10 @@ function SettingRow({ s, secrets, onChange, onRemove }: { s: Setting; secrets: {
 }
 
 function ContainerFields({
-  c, draft, look, onChange, onLookUp, onRemove,
+  c, draft, look, lifecycle, onChange, onLookUp, onRemove,
 }: {
+  /** The agent knows restart policies and stop signals. */
+  lifecycle: boolean;
   c: ContainerDraft;
   draft: AppDraft;
   look?: Look;
@@ -171,7 +175,7 @@ function ContainerFields({
         </div>
       )}
 
-      <Group title="Who can reach it" hint={hint("Open ports are for your own devices on Tailscale only, never for your home network or the internet. Game and voice servers often need UDP; their instructions say so.")}>
+      <Group title="Who can reach it" hint={hint("Open ports are for your own devices on Tailscale only. Once the app runs, you can open single ones to your home network or everybody on its page. Game and voice servers often need UDP; their instructions say so.")}>
         <ul className="space-y-2">
           {c.openings.map((o, i) => (
             <li key={i} className="flex flex-wrap items-center gap-x-2 gap-y-2 text-sm text-foreground">
@@ -259,6 +263,44 @@ function ContainerFields({
             <Field label="Health check" htmlFor={id("health")} hint="A program inside the container that ends well while the app works. Without one, it counts as running as soon as it has started.">
               <Input id={id("health")} {...plain} className="font-mono" value={c.health} onChange={(e) => onChange({ health: e.target.value })} />
             </Field>
+            {c.health.trim() && (
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <Field label="Check every, seconds" htmlFor={id("interval")}>
+                  <Input id={id("interval")} inputMode="numeric" placeholder="30" value={c.healthInterval} onChange={(e) => onChange({ healthInterval: e.target.value })} />
+                </Field>
+                <Field label="Time to start, seconds" htmlFor={id("start")}>
+                  <Input id={id("start")} inputMode="numeric" placeholder="300" value={c.healthStart} onChange={(e) => onChange({ healthStart: e.target.value })} />
+                </Field>
+              </div>
+            )}
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              {lifecycle && (
+                <>
+                  <Field label="When it ends by itself" htmlFor={id("restart")} className="col-span-2">
+                    <Select id={id("restart")} value={c.restart} onChange={(e) => onChange({ restart: e.target.value as ContainerDraft["restart"] })}>
+                      <option value="always">Start it again</option>
+                      <option value="on-failure">Start it again after an error</option>
+                      <option value="no">Leave it off</option>
+                    </Select>
+                  </Field>
+                  <Field label="Stop with" htmlFor={id("signal")}>
+                    <Select id={id("signal")} value={c.stopSignal} onChange={(e) => onChange({ stopSignal: e.target.value })}>
+                      <option value="">From the image</option>
+                      {STOP_SIGNALS.map((s) => (
+                        <option key={s}>{s}</option>
+                      ))}
+                    </Select>
+                  </Field>
+                </>
+              )}
+              <Field label="Time to stop, seconds" htmlFor={id("stop")}>
+                <Input id={id("stop")} inputMode="numeric" value={c.stopSeconds} onChange={(e) => onChange({ stopSeconds: e.target.value })} />
+              </Field>
+              <Field label="Most processes" htmlFor={id("pids")}>
+                <Input id={id("pids")} inputMode="numeric" value={c.pids} onChange={(e) => onChange({ pids: e.target.value })} />
+              </Field>
+            </div>
+            <p className="max-w-prose text-xs text-muted-foreground">A server that saves when it stops, such as a game world, needs enough time for that. After it, the program is ended by force.</p>
             <label className="flex cursor-pointer items-center gap-2 text-sm text-foreground">
               <input type="checkbox" checked={!c.writable} onChange={(e) => onChange({ writable: !e.target.checked })} />
               It may not change its own program files
@@ -287,6 +329,7 @@ export function AppForm({
   start,
   fromFile,
   change,
+  onDevice,
   onSaved,
 }: {
   device: Device;
@@ -298,6 +341,8 @@ export function AppForm({
   fromFile?: boolean;
   /** Id of the app that is being changed. */
   change?: string;
+  /** Set when there are other devices to choose from. */
+  onDevice?: (id: string) => void;
   onSaved: (id: string) => void;
 }) {
   const [draft, setDraft] = useState(start);
@@ -306,6 +351,8 @@ export function AppForm({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const newest = useRef<Record<string, string>>({});
+  const current = useRef(draft);
+  current.current = draft;
 
   const lookUp = useCallback(
     async (id: string, typed: string) => {
@@ -333,11 +380,13 @@ export function AppForm({
 
   useEffect(() => {
     // Images that are known already, such as those of an installed app, stay as they are.
-    for (const c of start.containers) {
-      if (c.image) newest.current[c.id] = c.typed;
-      else void lookUp(c.id, c.typed);
-    }
-  }, [start, lookUp]);
+    for (const c of start.containers) if (c.image) newest.current[c.id] = c.typed;
+  }, [start]);
+  useEffect(() => {
+    // Another device may need another build, or not be able to get it. Its answers replace the old ones.
+    if (!change) newest.current = {};
+    for (const c of current.current.containers) if (!c.image || !change) void lookUp(c.id, c.typed);
+  }, [device.id, change, lookUp]);
 
   const setContainer = (id: string, part: Partial<ContainerDraft>) => {
     if (part.typed !== undefined) {
@@ -374,6 +423,7 @@ export function AppForm({
           c={c}
           draft={draft}
           look={looks[c.id]}
+          lifecycle={account.features.includes("lifecycle")}
           onChange={(part) => setContainer(c.id, part)}
           onLookUp={() => void lookUp(c.id, c.typed)}
           onRemove={draft.containers.length > 1 ? () => setDraft((d) => ({ ...d, containers: d.containers.filter((x) => x.id !== c.id) })) : undefined}
@@ -389,14 +439,18 @@ export function AppForm({
         <p className={cn("text-sm", needs > freeMB ? "text-warning" : "text-muted-foreground")}>
           Reserves {mb(needs)} of memory. {device.name} has {mb(Math.max(0, freeMB))} of {mb(account.memory_mb ?? 0)} left for apps.
         </p>
+        {onDevice && <Placement device={device} demand={() => ({ containers: toRequest(draft, "").containers })} onChoose={onDevice} />}
         {change && <p className="text-sm text-muted-foreground">The app starts again with the new settings. Its data stays.</p>}
         <Field label="Your Orbit password" htmlFor="app-password" className="max-w-sm">
           <PasswordInput id="app-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
         </Field>
         <FormError>{error}</FormError>
-        <Button type="submit" loading={busy} disabled={draft.containers.some((c) => !c.image)}>
-          {change ? "Save and restart" : "Install"}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="submit" loading={busy} disabled={draft.containers.some((c) => !c.image)}>
+            {change ? "Save and restart" : "Install"}
+          </Button>
+          <SaveTemplate draft={draft} disabled={draft.containers.some((c) => !c.image)} />
+        </div>
       </div>
     </form>
   );

@@ -129,7 +129,7 @@ func TestUpdateThatCannotBeDownloadedStopsNothing(t *testing.T) {
 
 func TestUpdateWithoutSpaceForABackupChangesNothing(t *testing.T) {
 	b, e, w := newBackupBench(t)
-	b.free = func(string) (int64, error) { return 0, nil }
+	b.space(0)
 	next := newer(w)
 	b.set(next)
 	if got := b.result(next.Revision); got.Update.OK || !strings.Contains(got.Update.Message, "space") || e.lastImage() != w.Containers[0].Image {

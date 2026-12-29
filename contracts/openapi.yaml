@@ -590,6 +590,79 @@ paths:
       summary: Applications that can be installed, with their questions
       responses:
         "200": { description: Template list }
+  /workload-templates/own:
+    get:
+      tags: [Workloads]
+      summary: Applications that administrators saved to install again (admin, browser session)
+      responses:
+        "200":
+          description: By name
+          content:
+            application/json:
+              schema: { type: object, properties: { templates: { type: array, items: { $ref: "#/components/schemas/WorkloadOwnTemplate" } } } }
+    post:
+      tags: [Workloads]
+      summary: Save a template (admin, browser session)
+      description: >-
+        It is checked like an application. Secrets are only names here; installing from it asks for their values. A
+        template does nothing by itself.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/WorkloadOwnTemplate" } } }
+      responses:
+        "200": { description: Saved }
+        "400": { description: The specification is not valid }
+  /workload-templates/own/{template}:
+    put:
+      tags: [Workloads]
+      summary: Replace a template (admin, browser session)
+      description: Applications that were installed from it do not change.
+      parameters:
+        - { name: template, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/WorkloadOwnTemplate" } } }
+      responses:
+        "200": { description: Saved }
+        "404": { description: No such template }
+    delete:
+      tags: [Workloads]
+      summary: Delete a template (admin, browser session, confirm)
+      parameters:
+        - { name: template, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [confirm], properties: { confirm: { type: boolean } } }
+      responses:
+        "204": { description: Deleted }
+        "404": { description: No such template }
+  /workload-placements:
+    post:
+      tags: [Workloads]
+      summary: Which devices suit an application (admin, browser session)
+      description: >-
+        Compares the Linux devices that the person may manage: set up, allowed and online, agent new enough, enough
+        memory left of the account's limit, space on the disk, and whether the registry has every image for the
+        processor, which each device finds out itself. Nothing is installed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                template: { type: string, description: A built-in template instead of containers }
+                memory_mb: { type: integer, description: What it will take, when that differs from the containers }
+                containers: { type: array, maxItems: 8, items: { $ref: "#/components/schemas/WorkloadContainer" } }
+      responses:
+        "200":
+          description: The best one first
+          content:
+            application/json:
+              schema: { type: object, properties: { placements: { type: array, items: { $ref: "#/components/schemas/WorkloadPlacement" } } } }
+        "400": { description: Neither a template nor containers }
   /devices/{id}/workloads:
     get:
       tags: [Workloads]
@@ -874,6 +947,64 @@ paths:
       responses:
         "202": { description: "Started; the backup then says when it was tested and what went wrong" }
         "409": { description: "Offline, busy, or not possible now; the message says why" }
+  /devices/{id}/workloads/{workload}/backups/{backup}/copy:
+    post:
+      tags: [Workloads]
+      summary: Install the application on another device with the data of a backup (admin, browser session, password)
+      description: >-
+        Needs the permission to manage both devices. The data goes through Orbit without being kept, the secrets are
+        sealed for the other device. The copy starts there with free ports and is private; the original stays as it is.
+        The answer comes once it has started, `copy` of the workload shows the rest.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: workload, in: path, required: true, schema: { type: string } }
+        - { name: backup, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password, device_id]
+              properties:
+                password: { type: string, format: password }
+                device_id: { type: string, description: Where it goes }
+                name: { type: string, maxLength: 60, description: Default is the same name }
+      responses:
+        "202": { description: Started }
+        "403": { description: Wrong password }
+        "404": { description: No such backup or device }
+        "409": { description: "It does not fit there, or one of the devices cannot do it now; the message says why" }
+  /devices/{id}/workloads/{workload}/reach:
+    put:
+      tags: [Workloads]
+      summary: Open one way in beyond the tailnet, or close it again (admin, browser session, password)
+      description: >-
+        Only as far as the owner allowed it on the device (`compute-hub-agent configure --workload-reach`). "home" lets
+        in addresses of the device's own network, "public" everybody; the router must pass public ports on, which
+        Orbit neither changes nor checks. A web page becomes public over Tailscale Funnel, on port 8443 or 10000 only.
+        Closing needs neither password nor confirm.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: workload, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [port, reach]
+              properties:
+                port: { type: integer }
+                protocol: { type: string, enum: [tcp, udp], default: tcp }
+                reach: { type: string, enum: [tailnet, home, public] }
+                password: { type: string, format: password }
+                confirm: { type: boolean }
+      responses:
+        "200": { description: "Saved; the workload says whether the device did it" }
+        "403": { description: Wrong password }
+        "404": { description: No such way in }
+        "409": { description: "The owner does not allow it, or the port cannot be opened to the internet" }
   /devices/{id}/workloads/{workload}/state:
     put:
       tags: [Workloads]
@@ -897,13 +1028,21 @@ paths:
   /devices/{id}/workloads/{workload}/logs:
     get:
       tags: [Workloads]
-      summary: Last 200 log lines of a container (operator, browser session)
+      summary: Log lines of a container (operator, browser session)
+      description: >-
+        Without a cursor the last 200 lines. With the cursor of the answer before, only what came since then; when
+        there is nothing new, the answer waits up to 12 seconds for it. Older agents return no cursor.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
         - { name: workload, in: path, required: true, schema: { type: string } }
         - { name: container, in: query, schema: { type: string }, description: Default is the first one }
+        - { name: after, in: query, schema: { type: string }, description: Cursor of the answer before }
       responses:
-        "200": { description: Lines }
+        "200":
+          description: Lines and where to go on
+          content:
+            application/json:
+              schema: { type: object, properties: { lines: { type: array, items: { type: string } }, cursor: { type: string } } }
         "409": { description: The workload agent is offline }
   /devices/{id}/workloads/{workload}/update:
     get:
@@ -946,6 +1085,7 @@ paths:
                   type: object
                   description: Other tags to move to, by container. Not for templates.
                   additionalProperties: { type: string }
+                back: { type: integer, description: Id of one of the `previous` versions to return to. The data stays as it is. }
       responses:
         "202": { description: Saved and sent to the device }
         "400": { description: "Not confirmed, unknown container, or the version was not found" }
@@ -1086,6 +1226,43 @@ paths:
       summary: The workload account was deleted on the device (management agent's bearer token)
       responses:
         "204": { description: Token revoked and workloads forgotten }
+  /agent/workloads/copies/{transfer}:
+    put:
+      tags: [Workloads]
+      summary: The device with the backup sends it (bearer token of its workload account)
+      parameters:
+        - { name: transfer, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content: { application/octet-stream: { schema: { type: string, format: binary } } }
+      responses:
+        "204": { description: The other device took all of it }
+        "404": { description: "Unknown, ended, or not for this device" }
+        "409": { description: The other device ended the connection }
+    get:
+      tags: [Workloads]
+      summary: The other device gets it at the same time (bearer token of its workload account)
+      parameters:
+        - { name: transfer, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The same bytes
+          content: { application/octet-stream: { schema: { type: string, format: binary } } }
+        "404": { description: "Unknown, ended, or not for this device" }
+  /agent/workloads/copies/{transfer}/result:
+    post:
+      tags: [Workloads]
+      summary: How the copy ended (bearer token of a workload account)
+      parameters:
+        - { name: transfer, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, properties: { id: { type: string, description: "The new workload" }, error: { type: string, description: "Empty: the data is complete. Only the device that got it can say that." } } }
+      responses:
+        "204": { description: Noted }
+        "404": { description: "Unknown, ended, or not for this device" }
   /agent/workloads/ws:
     get:
       tags: [Workloads]
@@ -1729,12 +1906,41 @@ components:
         runtime: { type: string, example: podman 5.7.0 }
         memory_mb: { type: integer, description: Most memory that all workloads together may use }
         cpus: { type: integer }
+        arch: { type: string, example: amd64 }
+        disk_free_mb: { type: integer }
+        reach: { type: string, enum: [tailnet, home, public], description: How far the owner lets ports be opened (--workload-reach) }
         own_images: { type: boolean, description: "The owner allows images that do not come with Orbit (--allow-own-images)" }
         problem: { type: string, description: Why nothing can run }
         features:
           type: array
           description: What the agents of the device can do. Older ones lack some.
-          items: { type: string, enum: [udp, updates, registries] }
+          items: { type: string, enum: [udp, updates, registries, lifecycle, copies] }
+    WorkloadOwnTemplate:
+      type: object
+      required: [name, containers]
+      properties:
+        id: { type: string, readOnly: true }
+        name: { type: string, maxLength: 60 }
+        description: { type: string, maxLength: 500 }
+        containers: { type: array, minItems: 1, items: { $ref: "#/components/schemas/WorkloadContainer" } }
+        access: { type: array, items: { type: object }, description: As when installing }
+        created_by: { type: string, readOnly: true }
+        created_at: { type: string, format: date-time, readOnly: true }
+        updated_at: { type: string, format: date-time, readOnly: true }
+    WorkloadPlacement:
+      type: object
+      properties:
+        device_id: { type: string }
+        device_name: { type: string }
+        fits: { type: boolean }
+        recommended: { type: boolean, description: "The best one that fits: most memory left over, then the least busy processor" }
+        reason: { type: string, description: Why it does not fit }
+        arch: { type: string }
+        memory_mb: { type: integer }
+        memory_free_mb: { type: integer, description: What the running workloads leave of the limit }
+        cpus: { type: integer }
+        cpu_percent: { type: number, description: How busy the whole device is }
+        disk_free_mb: { type: integer }
     WorkloadNewest:
       type: object
       properties:
@@ -1762,7 +1968,7 @@ components:
       properties:
         id: { type: string }
         created_at: { type: string, format: date-time }
-        kind: { type: string, enum: [daily, manual, before_restore, before_update] }
+        kind: { type: string, enum: [daily, manual, before_restore, before_update, copied] }
         bytes: { type: integer }
         images: { type: object, additionalProperties: { type: string }, description: What ran then, by container }
         volumes: { type: array, items: { type: object } }
@@ -1790,7 +1996,13 @@ components:
         memory_mb: { type: integer, default: 512 }
         cpus: { type: number, default: 2 }
         pids: { type: integer, default: 512 }
-        stop_seconds: { type: integer, default: 30 }
+        stop_seconds: { type: integer, default: 30, description: Time to end in good order before it is ended by force }
+        stop_signal: { type: string, enum: [SIGTERM, SIGINT, SIGQUIT, SIGHUP, SIGUSR1, SIGUSR2], description: Default is what the image names }
+        restart:
+          type: string
+          enum: [always, on-failure, "no"]
+          default: always
+          description: "What happens when the program ends by itself. on-failure leaves it off after an end without an error"
         health:
           type: object
           description: Without a command, it counts as running as soon as the program runs
@@ -1858,6 +2070,31 @@ components:
               protocol: { type: string, enum: [tcp, udp] }
               web: { type: boolean, description: "Opens in a browser at https://address:port" }
               message: { type: string }
+              reach: { type: string, enum: [tailnet, home, public], description: What an administrator chose }
+              open_outside: { type: boolean, description: The device really opened it beyond the tailnet }
+              outside_message: { type: string, description: Why it is not open there }
+              home_addresses: { type: array, items: { type: string }, description: Addresses of the device on its own network }
+        previous:
+          type: array
+          description: Earlier versions that one can return to, newest first
+          items:
+            type: object
+            properties:
+              id: { type: integer }
+              until: { type: string, format: date-time }
+              images: { type: object, additionalProperties: { type: object, properties: { image: { type: string }, tag: { type: string } } } }
+        copy:
+          type: object
+          description: The last copy to another device since Orbit started
+          properties:
+            device_id: { type: string }
+            device_name: { type: string }
+            workload_id: { type: string, description: The application there }
+            bytes: { type: integer, format: int64 }
+            total_bytes: { type: integer, format: int64 }
+            done: { type: boolean }
+            error: { type: string }
+            ended_at: { type: string, format: date-time }
         containers:
           type: array
-          items: { type: object, properties: { name: { type: string }, image: { type: string }, memory_mb: { type: integer }, cpus: { type: number }, pids: { type: integer }, tag: { type: string }, root: { type: boolean } } }
+          items: { type: object, properties: { name: { type: string }, image: { type: string }, memory_mb: { type: integer }, cpus: { type: number }, pids: { type: integer }, tag: { type: string }, root: { type: boolean }, restart: { type: string } } }

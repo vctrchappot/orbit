@@ -314,17 +314,20 @@ same file in core and agent.
 | Direction | Type | Payload |
 | --- | --- | --- |
 | core → workload agent | `workloads` | `{workloads: Workload[]}`: the whole list with revisions. Sent on connect and after every change. A workload missing from the list is left alone; removing needs `wanted: "removed"` |
-| core → workload agent | `info_request` | `kind: "workload_logs"`, `params: {id, container}` → `info_response` with `{lines}` or `{error}` |
+| core → workload agent | `info_request` | `kind: "workload_logs"`, `params: {id, container, after?}` → `info_response` with `{lines, cursor}` or `{error}`. `after` is the cursor of the answer before; the agent then waits up to 12 seconds for new lines |
 | core → workload agent | `info_request` | `kind: "image_info"`, `params: {image}` → `ImageInfo` or `{error}`. The agent asks the registry over HTTPS; addresses on private networks and the device itself are refused |
 | core → workload agent | `info_request` | `kind: "workload_secrets"`, `params: {id, secrets: {name: value}}` → `{}` or `{error}`. Sent once, before the workload that uses them. Core does not store or log the values |
 | core → workload agent | `info_request` | `kind: "workload_backups"`, `params: {id}` → `{backups: Backup[]}` or `{error}`. The device keeps them; core has no list of its own |
 | core → workload agent | `info_request` | `kind: "workload_backup"`, `params: {id, action, backup}` with `action` create\|restore\|test\|delete → `{}` once it has started, or `{error}`. The state (`backing_up`, `restoring`), `testing`, `last_backup` and `backup_problem` then come with the reports |
 | core → workload agent | `info_request` | `kind: "registry_save"`, `params: {host, username, password}` → `{}` or `{error}`. The agent tries the login at the registry over HTTPS before it keeps it. `registry_delete` takes `{host}` |
+| core → workload agent | `info_request` | `kind: "copy_expect"`, `params: {id, transfer, bytes, size}` → `{key}` or `{error}`. The device that will get a copy makes room and a key (X25519) for its secrets. `copy_take` `{id, transfer}` then makes it fetch the data, `copy_drop` `{id}` delete what arrived |
+| core → workload agent | `info_request` | `kind: "copy_send"`, `params: {id, backup, transfer, key}` → `{}` once it has started, or `{error}`. See "Copies" |
 | core → workload agent | `update` | None. Install the published signed release, sent once per version after the ordinary agent was updated |
 | core → workload agent | `ping`, `revoked` | As for the ordinary agent |
 | workload agent → core | `workloads_state` | `Report`: limits of the account, a problem if nothing can run, and the state of each workload with the revision it answers. After every change and every 15 seconds |
 
-`Report.features` names what the agent understands: `udp`, `updates`, `registries`. Core refuses what a device lacks
+`Report.features` names what the agent understands: `udp`, `updates`, `registries`, `lifecycle` (`restart`
+and `stop_signal`), `copies`. Core refuses what a device lacks
 instead of sending it, because an older agent would ignore the field and, for example, open a UDP port for TCP.
 
 A workload with `update: {revision, previous: {container: {image, tag}}}` names images that never ran there. The
@@ -333,15 +336,29 @@ waits until they are healthy. It reports `update: {revision, ok, message, at}`. 
 run again with the data from the backup, and the agent does not try that revision again. Core then sends the
 workload without `update` and with the images that won. The agent does all of this without core.
 
+### Copies
+
+The device with the backup sends `PUT /api/v1/agent/workloads/copies/{transfer}`, the one that gets it reads the same
+bytes at the same time with `GET`. Core stores nothing. The body is a tar archive: `manifest.json` (the backup),
+`secrets` (sealed with `key`: X25519, HKDF-SHA256 and AES-256-GCM, bound to the transfer) and one compressed archive
+per volume. The receiver checks the size and the checksums of every volume and reports with `POST …/result`
+`{id, error}`. Only then does core create the workload, whose first start fills its folders from that backup. `404` with
+the code `not_found` means that core has neither the copy nor a workload with that id, for example after a restart, and
+the receiver deletes the data. Without any answer it deletes data that no workload claims within a day.
+
 The workload agent ignores every other message, and core ignores every other message from it.
 
 The ordinary agent opens the ports, because its account may use Tailscale: `info_request` with
-`kind: "workload_ports"` and `params: {ports: [{name, port, host, web?, protocol?}]}`. With `web: true` the port is served as HTTPS with the
+`kind: "workload_ports"` and `params: {ports: [{name, port, host, web?, protocol?, reach?}]}`. With `web: true` the port is served as HTTPS with the
 device's certificate, otherwise as plain TCP. The list is complete. The agent closes
 other ports that lead to the range 21000 to 21999 on loopback and never touches an entry that leads elsewhere.
 With `protocol: "udp"` the agent relays the packets itself, on a socket that only hears Tailscale's interface. Core
 sends such ports only when the heartbeat has `capabilities.workload_udp`. The agent remembers them for a restart
-without core. It answers `{host, ports: [{port, protocol?, error?}], error?}`. Its heartbeat has `capabilities.workloads` when the owner
+without core. `reach: "home"` or `"public"` also opens the port on the device's cable and Wi-Fi addresses, `"public"`
+with `web` uses Tailscale Funnel. The agent does so only as far as `capabilities.workload_reach` in its heartbeat says,
+which the owner sets on the device. It answers
+`{host, home?, ports: [{port, protocol?, error?, reach?, outside?}], error?}`; `outside` says why a port is not open
+beyond the tailnet. Its heartbeat has `capabilities.workloads` when the owner
 allowed this with `--allow-workloads`.
 
 ## Reconnect Policy

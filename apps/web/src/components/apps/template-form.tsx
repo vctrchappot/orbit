@@ -4,10 +4,11 @@ import React, { useState } from "react";
 import type { Device, WorkloadTemplate } from "@compute-hub/api-client";
 import { Button, Field, FormError, Input } from "@compute-hub/ui";
 import { api } from "@/lib/api";
+import { Placement } from "@/components/apps/placement";
 import { errorText } from "@/lib/use-automations";
 
 /** An app that comes with Orbit: a few questions instead of all settings. */
-export function TemplateForm({ device, template: t, onSaved }: { device: Device; template: WorkloadTemplate; onSaved: (id: string) => void }) {
+export function TemplateForm({ device, template: t, onSaved, onDevice }: { device: Device; template: WorkloadTemplate; onDevice?: (id: string) => void; onSaved: (id: string) => void }) {
   const [name, setName] = useState(t.name);
   const [options, setOptions] = useState<Record<string, string>>(() => Object.fromEntries(t.options.map((o) => [o.key, o.default ?? ""])));
   const [accepted, setAccepted] = useState(false);
@@ -57,6 +58,7 @@ export function TemplateForm({ device, template: t, onSaved }: { device: Device;
           </span>
         </label>
       )}
+      {onDevice && <Placement device={device} demand={() => ({ template: t.id, memory_mb: Number(options.memory_mb) || undefined })} onChoose={onDevice} />}
       <FormError>{error}</FormError>
       <Button type="submit" loading={busy}>
         Install

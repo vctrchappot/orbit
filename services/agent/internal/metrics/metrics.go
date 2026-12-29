@@ -40,6 +40,8 @@ type Capabilities struct {
 	Workloads bool `json:"workloads,omitempty"`
 	// WorkloadUDP means it can do that for UDP too.
 	WorkloadUDP bool `json:"workload_udp,omitempty"`
+	// WorkloadReach is how far beyond the tailnet its owner lets it open them.
+	WorkloadReach string `json:"workload_reach,omitempty"`
 }
 
 // CICapability is what this device grants to CI right now.

@@ -250,7 +250,8 @@ func TestSyncSplitsTheProtocols(t *testing.T) {
 	}}
 	relay := newTestRelay(t, "")
 	both := []Access{{Name: "a", Port: port, Host: host, Protocol: UDP}, {Name: "b", Port: port, Host: PortMax}}
-	_, res, err := Tailnet{Run: m.run, UDP: relay}.Sync(context.Background(), both)
+	out, err := Tailnet{Run: m.run, UDP: relay}.Sync(context.Background(), both)
+	res := out.Ports
 	if err != nil || len(res) != 2 || res[0].Error+res[1].Error != "" || res[0].Protocol == res[1].Protocol {
 		t.Fatalf("%+v %v", res, err)
 	}
@@ -302,7 +303,7 @@ func TestRelayGivesUpTheQuietest(t *testing.T) {
 			t.Fatal(i, err)
 		}
 	}
-	if n := len(r.open[port].talks); n != udpPerClient {
+	if n := len(r.open[Door{port, UDP}].(*udpDoor).talks); n != udpPerClient {
 		t.Fatal(n, "conversations")
 	}
 }

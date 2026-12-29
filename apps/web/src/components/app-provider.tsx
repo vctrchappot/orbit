@@ -1,6 +1,7 @@
 "use client";
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { CheckCircle2, Info, X, XCircle } from "lucide-react";
 import {
   ApiError,
@@ -285,7 +286,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       ws.onmessage = (evt) => {
         try {
           const ev = JSON.parse(evt.data) as LiveEvent;
-          setLastEvent(ev);
+          // Each one by itself: of two that arrive together, React would only show the last.
+          flushSync(() => setLastEvent(ev));
           if (ev.type === "device.updated") {
             const dev = ev.payload as Device;
             setDevices((prev) => {

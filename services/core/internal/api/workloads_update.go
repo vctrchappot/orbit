@@ -119,6 +119,8 @@ func (s *Server) handleUpdateWorkload(w http.ResponseWriter, r *http.Request) {
 		Confirm  bool   `json:"confirm"`
 		// Versions are tags by container, to move to another version than before.
 		Versions map[string]string `json:"versions"`
+		// Back is the id of a version that ran before, to return to it.
+		Back int64 `json:"back"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_body", "Invalid JSON payload")
@@ -147,7 +149,24 @@ func (s *Server) handleUpdateWorkload(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	found := s.newest(r.Context(), row, req.Versions)
+	var found []updateView
+	if req.Back != 0 {
+		if len(req.Versions) > 0 {
+			writeError(w, http.StatusBadRequest, "invalid_options", "Choose either a version that ran before or another one")
+			return
+		}
+		i := slices.IndexFunc(row.Previous, func(p store.PastVersion) bool { return p.ID == req.Back })
+		if i < 0 || !fitsAgain(row, row.Previous[i]) {
+			writeError(w, http.StatusNotFound, "not_found", "Orbit does not know this version any more")
+			return
+		}
+		for _, c := range row.Containers {
+			old := row.Previous[i].Images[c.Name]
+			found = append(found, updateView{Container: c.Name, Tag: old.Tag, Current: c.Image, Newest: old.Image, Available: old.Image != c.Image})
+		}
+	} else {
+		found = s.newest(r.Context(), row, req.Versions)
+	}
 
 	s.workloads.change.Lock()
 	defer s.workloads.change.Unlock()
@@ -159,6 +178,7 @@ func (s *Server) handleUpdateWorkload(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "changed_meanwhile", "This workload was changed in the meantime. Try again.")
 		return
 	}
+	row.Access = now.Access // who may use it can change without a new revision
 	previous, details := map[string]workloads.Version{}, map[string]string{}
 	row.Containers = slices.Clone(row.Containers)
 	for i, v := range found {
@@ -188,9 +208,23 @@ func (s *Server) handleUpdateWorkload(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to save the change")
 		return
 	}
-	s.auditSecurity(r, dev.ID, "workload.update_started", "workload", row.ID, map[string]any{"name": row.Name, "images": details})
+	s.auditSecurity(r, dev.ID, "workload.update_started", "workload", row.ID, map[string]any{"name": row.Name, "images": details, "back": req.Back != 0})
 	s.pushWorkloads(r.Context(), dev.ID)
 	writeJSON(w, http.StatusAccepted, map[string]any{"workload": s.viewWorkload(row)})
+}
+
+// fitsAgain reports whether an earlier version belongs to the same images of the
+// same containers. After other changes it says nothing any more.
+func fitsAgain(row store.WorkloadRow, p store.PastVersion) bool {
+	changed := false
+	for _, c := range row.Containers {
+		old, ok := p.Images[c.Name]
+		if !ok || repo(old.Image) != repo(c.Image) {
+			return false
+		}
+		changed = changed || old.Image != c.Image
+	}
+	return changed
 }
 
 // updatable answers for the caller when an update could not prove itself now.
@@ -224,11 +258,13 @@ func (s *Server) finishUpdate(ctx context.Context, deviceID, id string, res work
 		return
 	}
 	row := list[i]
+	before := row.Before()
 	if !res.OK {
-		row.Workload = row.Before()
+		row.Workload = before
 	}
 	row.Update, row.LastUpdate = nil, &res
 	row.Revision++
+	row.Remember(before.Containers, time.Now())
 	if err := s.store.ChangeWorkload(ctx, row); err != nil {
 		s.logger.Error("the end of an update could not be saved", "workload", id, "error", err)
 		return

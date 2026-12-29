@@ -41,6 +41,9 @@ type Config struct {
 	// AllowWorkloads permits opening the ports of containers that Orbit runs in the
 	// separate workload account of this device. "workloads setup" turns it on.
 	AllowWorkloads bool `json:"allow_workloads,omitempty"`
+	// WorkloadReach is how far an administrator may open single ports of those
+	// containers: "home", "public", or empty for the tailnet only.
+	WorkloadReach string `json:"workload_reach,omitempty"`
 	// WorkloadAgent marks the config of the agent inside that account. It does
 	// nothing but run workloads, whatever else is allowed above.
 	WorkloadAgent bool `json:"workload_agent,omitempty"`

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"time"
 
@@ -23,8 +24,42 @@ type WorkloadRow struct {
 	CreatedAt time.Time
 	// LastUpdate is how the last update ended.
 	LastUpdate *workloads.UpdateResult
+	// Previous are the versions that ran before, newest first.
+	Previous []PastVersion
 	// KeptAt is set when only the data is left on the device.
 	KeptAt time.Time
+}
+
+// PastVersion is what ran until an update or a change replaced it.
+type PastVersion struct {
+	// ID is the revision that replaced it.
+	ID    int64     `json:"id"`
+	Until time.Time `json:"until"`
+	// Images by container.
+	Images map[string]workloads.Version `json:"images"`
+}
+
+const maxPrevious = 5
+
+// Remember keeps the images of before, when they are others than now.
+func (w *WorkloadRow) Remember(before []workloads.Container, now time.Time) {
+	images := func(list []workloads.Container) map[string]workloads.Version {
+		out := map[string]workloads.Version{}
+		for _, c := range list {
+			out[c.Name] = workloads.Version{Image: c.Image, Tag: c.Tag}
+		}
+		return out
+	}
+	same := func(a, b map[string]workloads.Version) bool {
+		return maps.EqualFunc(a, b, func(x, y workloads.Version) bool { return x.Image == y.Image })
+	}
+	old, current := images(before), images(w.Containers)
+	if same(old, current) {
+		return
+	}
+	list := slices.DeleteFunc(slices.Clone(w.Previous), func(p PastVersion) bool { return same(p.Images, old) || same(p.Images, current) })
+	list = slices.Insert(list, 0, PastVersion{ID: w.Revision, Until: now.UTC(), Images: old})
+	w.Previous = list[:min(len(list), maxPrevious)]
 }
 
 // optional is NULL for a nil pointer and JSON otherwise.
@@ -140,10 +175,14 @@ func (s *Store) ChangeWorkload(ctx context.Context, w WorkloadRow) error {
 	if err != nil {
 		return err
 	}
+	previous, err := json.Marshal(w.Previous)
+	if err != nil {
+		return err
+	}
 	res, err := s.db.ExecContext(ctx, `
-		UPDATE workloads SET name = ?, containers_json = ?, access_json = ?, revision = ?, edited = ?, update_json = ?, last_update_json = ?, updated_at = ?
+		UPDATE workloads SET name = ?, containers_json = ?, access_json = ?, revision = ?, edited = ?, update_json = ?, last_update_json = ?, history_json = ?, updated_at = ?
 		WHERE id = ? AND device_id = ? AND revision = ? AND wanted != 'removed'
-	`, w.Name, string(containers), string(access), w.Revision, w.Edited, update, last, formatTime(time.Now().UTC()), w.ID, w.DeviceID, w.Revision-1)
+	`, w.Name, string(containers), string(access), w.Revision, w.Edited, update, last, string(previous), formatTime(time.Now().UTC()), w.ID, w.DeviceID, w.Revision-1)
 	if err != nil {
 		return err
 	}
@@ -165,7 +204,7 @@ func (s *Store) ListKeptWorkloads(ctx context.Context, deviceID string) ([]Workl
 func (s *Store) listWorkloads(ctx context.Context, deviceID string, kept bool) ([]WorkloadRow, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, device_id, name, template, wanted, delete_data, revision, edited, backup_hour, containers_json, access_json, created_by, created_at,
-			update_json, last_update_json, kept_at
+			update_json, last_update_json, history_json, kept_at
 		FROM workloads WHERE device_id = ? AND (kept_at IS NOT NULL) = ? ORDER BY created_at, id
 	`, deviceID, kept)
 	if err != nil {
@@ -176,8 +215,8 @@ func (s *Store) listWorkloads(ctx context.Context, deviceID string, kept bool) (
 	for rows.Next() {
 		var w WorkloadRow
 		var containers, access, created string
-		var update, last, keptAt sql.NullString
-		if err := rows.Scan(&w.ID, &w.DeviceID, &w.Name, &w.Template, &w.Wanted, &w.DeleteData, &w.Revision, &w.Edited, &w.BackupHour, &containers, &access, &w.CreatedBy, &created, &update, &last, &keptAt); err != nil {
+		var update, last, history, keptAt sql.NullString
+		if err := rows.Scan(&w.ID, &w.DeviceID, &w.Name, &w.Template, &w.Wanted, &w.DeleteData, &w.Revision, &w.Edited, &w.BackupHour, &containers, &access, &w.CreatedBy, &created, &update, &last, &history, &keptAt); err != nil {
 			return nil, err
 		}
 		if err := errors.Join(json.Unmarshal([]byte(containers), &w.Containers), json.Unmarshal([]byte(access), &w.Access)); err != nil {
@@ -190,6 +229,11 @@ func (s *Store) listWorkloads(ctx context.Context, deviceID string, kept bool) (
 		}
 		if last.Valid {
 			if err := json.Unmarshal([]byte(last.String), &w.LastUpdate); err != nil {
+				return nil, err
+			}
+		}
+		if history.Valid {
+			if err := json.Unmarshal([]byte(history.String), &w.Previous); err != nil {
 				return nil, err
 			}
 		}
@@ -209,6 +253,25 @@ func (s *Store) SetWorkloadWanted(ctx context.Context, deviceID, id, wanted stri
 		UPDATE workloads SET wanted = ?, delete_data = ?, revision = revision + 1, updated_at = ?
 		WHERE id = ? AND device_id = ? AND wanted != 'removed'
 	`, wanted, deleteData, formatTime(time.Now().UTC()), id, deviceID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// SetWorkloadAccess saves who may use the ways in. The device's workload agent has
+// nothing to do with that, so it is no new revision.
+func (s *Store) SetWorkloadAccess(ctx context.Context, w WorkloadRow) error {
+	access, err := json.Marshal(w.Access)
+	if err != nil {
+		return err
+	}
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE workloads SET access_json = ?, updated_at = ? WHERE id = ? AND device_id = ? AND revision = ? AND wanted != 'removed' AND kept_at IS NULL
+	`, string(access), formatTime(time.Now().UTC()), w.ID, w.DeviceID, w.Revision)
 	if err != nil {
 		return err
 	}

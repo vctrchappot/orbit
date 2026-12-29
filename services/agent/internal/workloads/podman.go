@@ -36,6 +36,8 @@ type State struct {
 	MemoryBytes int64
 	StartedAt   *time.Time
 	Usage       []Usage
+	// Ended means that all programs are done and should not start again by themselves.
+	Ended bool
 }
 
 // engine runs workloads. Podman with systemd is the only one until a device
@@ -53,7 +55,8 @@ type engine interface {
 	// Remove deletes the workload, and its data only with DeleteData.
 	Remove(ctx context.Context, w Workload) error
 	State(ctx context.Context, w Workload) (State, error)
-	Logs(ctx context.Context, w Workload, container string) ([]string, error)
+	// Logs returns the newest lines, or those that came after a cursor.
+	Logs(ctx context.Context, w Workload, container, after string) (Log, error)
 	// Secrets stores values for a workload that Start then uses by name.
 	Secrets(ctx context.Context, id string, values map[string]string) error
 	// Size is how much space the data takes at most in a backup.
@@ -62,6 +65,10 @@ type engine interface {
 	Export(ctx context.Context, w Workload, volume string, to io.Writer) (mode string, err error)
 	// Import replaces a volume with what Export wrote.
 	Import(ctx context.Context, w Workload, volume, mode string, from io.Reader) error
+	// Erase deletes the data and secrets of a workload that is not there.
+	Erase(ctx context.Context, id string) error
+	// Reveal reads the stored secrets of a workload, to hand them to another device.
+	Reveal(ctx context.Context, w Workload) (map[string]string, error)
 }
 
 // podman writes Quadlet files and lets the account's systemd run them, so that
@@ -367,32 +374,12 @@ func (p *podman) Remove(ctx context.Context, w Workload) error {
 			return errors.New("a container could not be removed: " + err.Error())
 		}
 	}
-	gone := func(kind, name string) error {
-		if _, err := p.run(ctx, 30*time.Second, "podman", kind, "exists", name); err != nil {
-			return nil
-		}
-		if _, err := p.run(ctx, 5*time.Minute, "podman", kind, "rm", name); err != nil {
-			return fmt.Errorf("the %s could not be deleted: %w", kind, err)
-		}
-		return nil
-	}
-	if err := gone("network", baseName(w.ID)); err != nil {
+	if err := p.gone(ctx, "network", baseName(w.ID)); err != nil {
 		return err
 	}
-	if w.DeleteData { // the secrets too: without the data they open nothing
-		// By name and not from the list, which may have been longer once.
-		for kind, prefix := range map[string]string{"volume": volumeName(w.ID, ""), "secret": secretName(w.ID, "")} {
-			out, err := p.run(ctx, 30*time.Second, "podman", kind, "ls", "--format", "{{.Name}}")
-			if err != nil {
-				return fmt.Errorf("podman did not list its %ss: %w", kind, err)
-			}
-			for _, name := range strings.Fields(out) {
-				if strings.HasPrefix(name, prefix) {
-					if err := gone(kind, name); err != nil {
-						return err
-					}
-				}
-			}
+	if w.DeleteData {
+		if err := p.Erase(ctx, w.ID); err != nil {
+			return err
 		}
 	}
 	if w.TrialOf != "" {
@@ -400,6 +387,39 @@ func (p *podman) Remove(ctx context.Context, w Workload) error {
 	}
 	for _, c := range w.Containers {
 		p.Forget(ctx, []string{c.Image})
+	}
+	return nil
+}
+
+// gone deletes something of Podman's if it is there.
+func (p *podman) gone(ctx context.Context, kind, name string) error {
+	if _, err := p.run(ctx, 30*time.Second, "podman", kind, "exists", name); err != nil {
+		return nil
+	}
+	if _, err := p.run(ctx, 5*time.Minute, "podman", kind, "rm", name); err != nil {
+		return fmt.Errorf("the %s could not be deleted: %w", kind, err)
+	}
+	return nil
+}
+
+// Erase deletes the data and the secrets, which open nothing without it.
+func (p *podman) Erase(ctx context.Context, id string) error {
+	if !ValidID(id) {
+		return errors.New("invalid id")
+	}
+	// By name and not from the list, which may have been longer once.
+	for kind, prefix := range map[string]string{"volume": volumeName(id, ""), "secret": secretName(id, "")} {
+		out, err := p.run(ctx, 30*time.Second, "podman", kind, "ls", "--format", "{{.Name}}")
+		if err != nil {
+			return fmt.Errorf("podman did not list its %ss: %w", kind, err)
+		}
+		for _, name := range strings.Fields(out) {
+			if strings.HasPrefix(name, prefix) {
+				if err := p.gone(ctx, kind, name); err != nil {
+					return err
+				}
+			}
+		}
 	}
 	return nil
 }
@@ -518,7 +538,7 @@ func (p *podman) State(ctx context.Context, w Workload) (State, error) {
 	if err != nil {
 		return State{}, err
 	}
-	out, err := p.systemctl(ctx, 20*time.Second, append([]string{"show", "-p", "Id,ActiveState,SubState,Result,NRestarts,MemoryCurrent,TasksCurrent,CPUUsageNSec"}, w.units()...)...)
+	out, err := p.systemctl(ctx, 20*time.Second, append([]string{"show", "-p", "Id,ActiveState,SubState,Result,NRestarts,MemoryCurrent,TasksCurrent,CPUUsageNSec,ExecMainExitTimestampMonotonic"}, w.units()...)...)
 	if err != nil {
 		return State{}, errors.New("systemd did not answer: " + err.Error())
 	}
@@ -534,6 +554,7 @@ type unitState struct {
 	memory              int64
 	tasks               int
 	cpu                 int64 // nanoseconds since it started
+	ended               bool  // its program ran and ended without an error
 }
 
 // parseUnits reads "systemctl show" for several units.
@@ -553,7 +574,9 @@ func parseUnits(out string) map[string]unitState {
 		if err != nil {
 			cpu = -1
 		}
-		units[v["Id"]] = unitState{v["ActiveState"], v["SubState"], v["Result"], restarts, memory, tasks, cpu}
+		exited, _ := strconv.ParseInt(v["ExecMainExitTimestampMonotonic"], 10, 64)
+		ended := exited > 0 && v["Result"] == "success" && (v["ActiveState"] == "inactive" || v["SubState"] == "exited")
+		units[v["Id"]] = unitState{v["ActiveState"], v["SubState"], v["Result"], restarts, memory, tasks, cpu, ended}
 	}
 	return units
 }
@@ -566,8 +589,13 @@ func judge(w Workload, list []podmanContainer, units map[string]unitState) State
 	worst := State{State: severity[0]}
 	var memory int64
 	var started *time.Time
+	ended := 0
 	for _, c := range w.Containers {
 		u := units[containerUnit(w.ID, c.Name)]
+		if u.ended && c.Restart != "" && w.Wanted == Running {
+			ended++ // done, such as a step that prepares a database
+			continue
+		}
 		var box podmanContainer
 		if i := slices.IndexFunc(list, func(p podmanContainer) bool {
 			return slices.Contains(p.Names, containerName(w.ID, c.Name))
@@ -601,6 +629,9 @@ func judge(w Workload, list []podmanContainer, units map[string]unitState) State
 			}
 		}
 	}
+	if ended == len(w.Containers) {
+		return State{State: "stopped", Message: "It ended by itself without an error and stays off, as chosen", Ended: true}
+	}
 	worst.MemoryBytes, worst.StartedAt = memory, started
 	return worst
 }
@@ -624,16 +655,60 @@ var colors = regexp.MustCompile("\x1b\\[[0-9;?]*[A-Za-z]")
 // the image, and the bare id of a new container. Its errors look different.
 var events = regexp.MustCompile(`^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+ \+0000 UTC m=\+\S+ (container|image|volume|network|secret) .*|[0-9a-f]{64})$`)
 
-func (p *podman) Logs(ctx context.Context, w Workload, container string) ([]string, error) {
+// Log is a part of what a container wrote. Cursor is where the next part begins;
+// it is empty while nothing was written.
+type Log struct {
+	Lines  []string `json:"lines"`
+	Cursor string   `json:"cursor,omitempty"`
+}
+
+// cursorRE is how the journal names a place in itself.
+var cursorRE = regexp.MustCompile(`^[a-z0-9]+=[a-z0-9]+(;[a-z0-9]+=[a-z0-9]+)*$`)
+
+const cursorMark = "-- cursor: "
+
+func (p *podman) Logs(ctx context.Context, w Workload, container, after string) (Log, error) {
 	if !slices.ContainsFunc(w.Containers, func(c Container) bool { return c.Name == container }) {
-		return nil, errors.New("no such container")
+		return Log{}, errors.New("no such container")
 	}
 	// From the journal and not from podman: it still has them after a crash.
-	out, err := p.run(ctx, 15*time.Second, "journalctl", "--user", "--unit", containerUnit(w.ID, container), "--lines", "400", "--output", "cat", "--no-pager", "--quiet")
-	if err != nil {
-		return nil, err
+	args := []string{"--user", "--unit", containerUnit(w.ID, container), "--lines", "400", "--output", "cat", "--no-pager", "--quiet", "--show-cursor"}
+	if after != "" {
+		if len(after) > 400 || !cursorRE.MatchString(after) {
+			return Log{}, errors.New("the place in the log is not valid")
+		}
+		args = append(args, "--after-cursor="+after)
 	}
-	return cleanLines(out), nil
+	out, err := p.run(ctx, 15*time.Second, "journalctl", args...)
+	if err != nil {
+		return Log{}, err
+	}
+	log := Log{Cursor: after}
+	if i := strings.LastIndex(out, cursorMark); i >= 0 && (i == 0 || out[i-1] == '\n') {
+		if cursor := strings.TrimSpace(out[i+len(cursorMark):]); cursorRE.MatchString(cursor) {
+			out, log.Cursor = out[:i], cursor
+		}
+	}
+	log.Lines = cleanLines(out)
+	return log, nil
+}
+
+// Reveal asks Podman for the values. Its answer has one line break at the end that
+// does not belong to the value.
+func (p *podman) Reveal(ctx context.Context, w Workload) (map[string]string, error) {
+	out := map[string]string{}
+	for _, name := range w.SecretNames() {
+		var value strings.Builder
+		if err := p.pipe(ctx, 30*time.Second, nil, &value, "podman", "secret", "inspect", "--showsecret", "--format", "{{.SecretData}}", secretName(w.secretOwner(), name)); err != nil {
+			return nil, errors.New("the secret " + name + " could not be read") // without what podman says
+		}
+		text := strings.TrimSuffix(value.String(), "\n")
+		if !ValidSecret(name, text) {
+			return nil, errors.New("the secret " + name + " could not be read")
+		}
+		out[name] = text
+	}
+	return out, nil
 }
 
 func cleanLines(out string) []string {

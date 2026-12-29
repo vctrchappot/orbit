@@ -173,18 +173,23 @@ func workloadsRemove(args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if _, _, err := workloads.NewTailnet().Sync(ctx, nil); err != nil {
+	if _, err := workloads.NewTailnet().Sync(ctx, nil); err != nil {
 		fmt.Println("Check for open ports with \"tailscale serve status\":", err)
 	}
 	err = allowWorkloads(*configPath, false)
-	if gone := os.Remove(udpPath(*configPath)); !errors.Is(gone, os.ErrNotExist) {
-		err = errors.Join(err, gone)
+	for _, path := range []string{udpPath(*configPath), homePath(*configPath)} {
+		if gone := os.Remove(path); !errors.Is(gone, os.ErrNotExist) {
+			err = errors.Join(err, gone)
+		}
 	}
 	return err
 }
 
 // udpPath is where the management agent remembers the open UDP ports.
 func udpPath(configPath string) string { return configPath + ".udp.json" }
+
+// homePath is where it remembers those that are open beyond the tailnet.
+func homePath(configPath string) string { return configPath + ".home.json" }
 
 // allowWorkloads saves the owner's permission and restarts the management agent
 // so that it counts.

@@ -138,7 +138,7 @@ func (m *Manager) finishUpdate(ctx context.Context, w Workload, j *job) error {
 		}
 	}
 	old.Wanted = Stopped // so that systemd does not start it with half of its data
-	if err := m.engine.Stop(ctx, old); err != nil {
+	if err := m.stop(ctx, old); err != nil {
 		return err
 	}
 	if todo.Before != "" {
@@ -164,7 +164,7 @@ func (m *Manager) prove(ctx context.Context, next Workload) error {
 	off := next
 	off.Wanted = Stopped
 	// What still runs would otherwise pass for the new version.
-	if err := m.engine.Stop(ctx, off); err != nil {
+	if err := m.stop(ctx, off); err != nil {
 		return err
 	}
 	if err := m.engine.Start(ctx, next, func(string) {}); err != nil {

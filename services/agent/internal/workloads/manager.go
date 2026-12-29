@@ -7,7 +7,9 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -44,6 +46,8 @@ type Manager struct {
 	copying bool
 	daily   map[string]time.Time // the last try of the daily backup
 	sizes   map[string]dataSize
+	copies  map[string]*incoming // on their way to this device, by workload
+	carrier Carrier
 }
 
 // job is what this program is doing or tried last for one workload.
@@ -71,6 +75,7 @@ func NewManager(home, path, version string, logger *slog.Logger) *Manager {
 func newManager(e engine, path, backups, version string, logger *slog.Logger) *Manager {
 	m := &Manager{engine: e, path: path, backups: backups, version: version, logger: logger, now: time.Now, free: freeSpace, trialRuns: trialRuns, registry: newRegistry,
 		wake: make(chan struct{}, 1), jobs: map[string]*job{}, daily: map[string]time.Time{}, sizes: map[string]dataSize{},
+		copies: map[string]*incoming{},
 		logins: &logins{path: filepath.Join(backups, "auth.json")}}
 	m.tidy()
 	if raw, err := os.ReadFile(path); err == nil {
@@ -79,6 +84,7 @@ func newManager(e engine, path, backups, version string, logger *slog.Logger) *M
 			logger.Warn("the saved workloads are not readable; waiting for the control plane", "error", err)
 		}
 		m.list = m.valid(saved)
+		m.claim(m.list)
 	}
 	return m
 }
@@ -125,6 +131,7 @@ func (m *Manager) Set(list []Workload) error {
 		}
 	}
 	m.mu.Unlock()
+	m.claim(list)
 	m.poke()
 	return nil
 }
@@ -168,7 +175,10 @@ func (m *Manager) Run(ctx context.Context) {
 func (m *Manager) check(ctx context.Context) {
 	info, infoErr := m.engine.Info(ctx)
 	rep := Report{AgentVersion: m.version, Runtime: info.Runtime, MemoryMB: info.MemoryMB, CPUs: info.CPUs, OwnImages: info.OwnImages,
-		Features: Features, Registries: m.logins.list(), Workloads: []Entry{}}
+		Arch: runtime.GOARCH, Features: Features, Registries: m.logins.list(), Workloads: []Entry{}}
+	if free, err := m.free(filepath.Dir(m.backups)); err == nil {
+		rep.DiskFreeMB = free >> 20
+	}
 	if infoErr != nil {
 		rep.Problem = infoErr.Error()
 	}
@@ -272,10 +282,17 @@ func (m *Manager) look(ctx context.Context, asked Workload, infoErr error, fits 
 	}
 	entry.State, entry.Message, entry.MemoryBytes, entry.StartedAt = st.State, st.Message, st.MemoryBytes, st.StartedAt
 	entry.Usage = st.Usage
+	if !done && w.Wanted == Running && (st.Ended || st.State != "stopped" && st.State != "failed") && m.started(w) {
+		// This program started anew, not the workload: a step that is done is not
+		// done once more.
+		m.mu.Lock()
+		j.done, done = w.Revision, true
+		m.mu.Unlock()
+	}
 
 	// After a new wish always; later only for what silently is not as wanted. What
 	// systemd gave up on stays that way until a person asks again.
-	work := !done || w.Wanted == Running && st.State == "stopped" || w.Wanted == Stopped && st.State != "stopped" && st.State != "stopping"
+	work := !done || w.Wanted == Running && st.State == "stopped" && !st.Ended || w.Wanted == Stopped && st.State != "stopped" && st.State != "stopping"
 	switch {
 	case beside:
 	case work && due:
@@ -310,7 +327,9 @@ func (m *Manager) finish(w Workload, todo journal) (string, bool) {
 	if todo.Test {
 		state, do = "stopping", func(ctx context.Context, _ *job) error { return m.endTrial(ctx, now) }
 	}
-	return state, m.start(w, state, true, do) == nil
+	err := m.start(w, state, true, do)
+	// While the data of another workload is copied, this one waits for its turn.
+	return state, err == nil || !todo.Test && errors.Is(err, errBusy)
 }
 
 // work carries out one workload in the background and returns what to call it.
@@ -337,8 +356,11 @@ func (m *Manager) work(parent context.Context, w Workload, j *job) string {
 					m.poke()
 				}
 			})
+			if err == nil && w.Managed() {
+				err = writeFile(m.folder(w.ID, startedFile), []byte(strconv.FormatInt(w.Revision, 10)))
+			}
 		case Stopped:
-			err = m.engine.Stop(ctx, w)
+			err = m.stop(ctx, w)
 		case Removed:
 			err = m.engine.Remove(ctx, w)
 			if err == nil && w.DeleteData {
@@ -372,6 +394,24 @@ func (m *Manager) work(parent context.Context, w Workload, j *job) string {
 	return state
 }
 
+// startedFile has the last revision that was started, for workloads whose programs
+// may end for good.
+const startedFile = "started"
+
+func (m *Manager) started(w Workload) bool {
+	raw, err := os.ReadFile(m.folder(w.ID, startedFile))
+	return err == nil && string(raw) == strconv.FormatInt(w.Revision, 10)
+}
+
+// stop also forgets that the workload was started, or a program that was stopped in
+// the middle of its work would count as done.
+func (m *Manager) stop(ctx context.Context, w Workload) error {
+	if err := os.Remove(m.folder(w.ID, startedFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return m.engine.Stop(ctx, w)
+}
+
 func (j *job) wait(now time.Time) {
 	j.retryAt = now.Add(min(retryFirst<<min(j.tries, 10), retryMost))
 	j.tries++
@@ -400,11 +440,27 @@ func (m *Manager) Image(ctx context.Context, name string) (ImageInfo, error) {
 	return r.Look(ctx, name)
 }
 
-// Logs returns the last lines of a container.
-func (m *Manager) Logs(ctx context.Context, id, container string) ([]string, error) {
+// logWait is how long a question for new lines waits for some.
+const logWait = 12 * time.Second
+
+// Logs returns the last lines of a container. With a cursor it waits for lines that
+// come after it, so that a page can follow a log without asking all the time.
+func (m *Manager) Logs(ctx context.Context, id, container, after string) (Log, error) {
 	w, found := m.wanted(id)
 	if !found {
-		return nil, errors.New("this workload is not on the device")
+		return Log{}, errors.New("this workload is not on the device")
 	}
-	return m.engine.Logs(ctx, w, container)
+	for end := time.Now().Add(logWait); ; {
+		log, err := m.engine.Logs(ctx, w, container, after)
+		if err != nil || after == "" || len(log.Lines) > 0 || time.Now().After(end) {
+			return log, err
+		}
+		// Lines that were left out moved the place on.
+		after = log.Cursor
+		select {
+		case <-ctx.Done():
+			return Log{}, ctx.Err()
+		case <-time.After(700 * time.Millisecond):
+		}
+	}
 }

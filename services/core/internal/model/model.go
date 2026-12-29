@@ -93,6 +93,9 @@ type DeviceCapabilities struct {
 	Workloads bool `json:"workloads,omitempty"`
 	// WorkloadUDP means it can do that for UDP too. Older agents would open TCP.
 	WorkloadUDP bool `json:"workload_udp,omitempty"`
+	// WorkloadReach is how far the owner lets ports of workloads open beyond the
+	// tailnet: empty is not at all, then "home" and "public".
+	WorkloadReach string `json:"workload_reach,omitempty"`
 	// CI is set when the agent was started with --allow-ci.
 	CI *CICapability `json:"ci,omitempty"`
 }

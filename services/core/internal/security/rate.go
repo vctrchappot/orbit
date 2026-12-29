@@ -255,6 +255,16 @@ func ratePorts(r Report, add func(Finding)) {
 			Detail: "It listens on all adapters, so " + where + ".",
 			Advice: "Let the program listen on 127.0.0.1 or the Tailscale address only, or block the port in the firewall."})
 	}
+	for _, o := range r.Opened {
+		at := strconv.Itoa(o.Port) + "/" + o.Protocol
+		f := Finding{ID: "app-port-" + strconv.Itoa(o.Port) + "-" + o.Protocol, Area: "network", Severity: Low, Title: o.Name + " is open to your home network",
+			Detail: "Every device in the same network can reach port " + at + ".", Advice: "If only you use it, choose “Tailnet” for it on the page of the application."}
+		if o.Reach == "public" {
+			f.Severity, f.Title = Medium, o.Name+" is open to everybody"
+			f.Detail = "Port " + at + " answers to every address, also from the internet if the router passes it on."
+		}
+		add(f)
+	}
 	t := r.Tailscale
 	if t == nil || !t.Installed {
 		return

@@ -32,6 +32,10 @@ const (
 	PortMax = 21999
 )
 
+// SpareDiskMB is what backups and copies leave free. A device with less than that
+// gets no new workloads.
+const SpareDiskMB = 2048
+
 // Workload is one application: containers that share a private network.
 type Workload struct {
 	ID       string `json:"id"`
@@ -98,6 +102,28 @@ type Container struct {
 	Volumes     []Volume `json:"volumes,omitempty"`
 	Ports       []Port   `json:"ports,omitempty"`
 	StopSeconds int      `json:"stop_seconds"`
+	// StopSignal asks the program to end. Empty is the one that the image names,
+	// mostly SIGTERM; some game servers only save after SIGINT.
+	StopSignal string `json:"stop_signal,omitempty"`
+	// Restart says what happens when the program ends by itself. Empty starts it
+	// again, whatever the reason.
+	Restart string `json:"restart,omitempty"`
+}
+
+// What Container.Restart can be besides empty.
+const (
+	// RestartOnFailure leaves a program off that ended without an error.
+	RestartOnFailure = "on-failure"
+	// RestartNever leaves it off until a person or the device starts it again.
+	RestartNever = "no"
+)
+
+// StopSignals are those that programs use to end in good order.
+var StopSignals = []string{"SIGTERM", "SIGINT", "SIGQUIT", "SIGHUP", "SIGUSR1", "SIGUSR2"}
+
+// Managed reports whether a container has settings of FeatureLifecycle.
+func (w Workload) Managed() bool {
+	return slices.ContainsFunc(w.Containers, func(c Container) bool { return c.StopSignal != "" || c.Restart != "" })
 }
 
 // Health is a command inside the container that ends with 0 when all is well.
@@ -166,7 +192,7 @@ func (w Workload) Own() bool {
 func (c Container) shipped() bool {
 	name, _, _ := strings.Cut(c.Image, "@")
 	known, ok := ShippedImages[name]
-	if !ok || c.Root || len(c.Args) > 0 || len(c.Secrets) > 0 || !slices.Equal(c.Health.Command, known.Health) {
+	if !ok || c.Root || c.StopSignal != "" || c.Restart != "" || len(c.Args) > 0 || len(c.Secrets) > 0 || !slices.Equal(c.Health.Command, known.Health) {
 		return false
 	}
 	for k, v := range c.Env {
@@ -204,12 +230,16 @@ func (w Workload) HasUDP() bool {
 
 // Features are what this version understands beyond the first one. An agent
 // reports them, so that core never sends what it would misread.
-var Features = []string{FeatureUDP, FeatureUpdates, FeatureRegistries}
+var Features = []string{FeatureUDP, FeatureUpdates, FeatureRegistries, FeatureLifecycle, FeatureCopies}
 
 const (
 	FeatureUDP        = "udp"
 	FeatureUpdates    = "updates"
 	FeatureRegistries = "registries"
+	// FeatureLifecycle is Container.StopSignal and Container.Restart.
+	FeatureLifecycle = "lifecycle"
+	// FeatureCopies hands a backup to another device and takes one from there.
+	FeatureCopies = "copies"
 )
 
 // Registry is a login that the device keeps. Its password never leaves it.
@@ -265,6 +295,10 @@ type Report struct {
 	// MemoryMB and CPUs are what all workloads together may use at most.
 	MemoryMB int `json:"memory_mb"`
 	CPUs     int `json:"cpus"`
+	// Arch is the processor in the words of image registries, such as amd64.
+	Arch string `json:"arch,omitempty"`
+	// DiskFreeMB is what is left where the data and the backups are.
+	DiskFreeMB int64 `json:"disk_free_mb,omitempty"`
 	// OwnImages means the owner allowed images that Orbit does not ship.
 	OwnImages bool `json:"own_images"`
 	// Features is empty for agents from before there was more than one version.
@@ -336,6 +370,8 @@ const (
 	BackupBefore = "before_restore"
 	// BackupUpdate is what an update that fails goes back to.
 	BackupUpdate = "before_update"
+	// BackupCopied came from another device and is what the workload began with.
+	BackupCopied = "copied"
 )
 
 // Backup is a copy of all volumes of a workload, made while it was stopped.
@@ -383,6 +419,34 @@ type Access struct {
 	Web bool `json:"web,omitempty"`
 	// Protocol is UDP or empty for TCP. The same number can be open for both.
 	Protocol string `json:"protocol,omitempty"`
+	// Reach is who else than the tailnet may come in. Empty is nobody.
+	Reach string `json:"reach,omitempty"`
+}
+
+// What Access.Reach can be besides empty. The device has to allow it too.
+const (
+	// ReachHome is the network that the device is connected to.
+	ReachHome = "home"
+	// ReachPublic is everybody. For a web page it is Tailscale Funnel; other ports
+	// answer to every address, and the router has to pass them on.
+	ReachPublic = "public"
+)
+
+// FunnelPorts are the only ones that Tailscale opens to the internet, without 443,
+// which is below the range of workloads.
+var FunnelPorts = []int{8443, 10000}
+
+// ReachAllowed reports whether a device whose owner allowed so much may open that.
+func ReachAllowed(owner, asked string) bool {
+	switch asked {
+	case "":
+		return true
+	case ReachHome:
+		return owner == ReachHome || owner == ReachPublic
+	case ReachPublic:
+		return owner == ReachPublic
+	}
+	return false
 }
 
 // Door is one port number for one protocol.
@@ -399,13 +463,18 @@ type OpenPorts struct {
 	// Host is the device's name on the tailnet.
 	Host  string       `json:"host"`
 	Ports []PortResult `json:"ports"`
-	Error string       `json:"error,omitempty"`
+	// Home are the device's addresses on its own network, when a port is open there.
+	Home  []string `json:"home,omitempty"`
+	Error string   `json:"error,omitempty"`
 }
 
 type PortResult struct {
 	Port     int    `json:"port"`
 	Protocol string `json:"protocol,omitempty"`
 	Error    string `json:"error,omitempty"`
+	// Reach is what was asked for beyond the tailnet, Outside why that did not work.
+	Reach   string `json:"reach,omitempty"`
+	Outside string `json:"outside,omitempty"`
 }
 
 // ValidID reports whether id can name a workload, its units and its volumes.
@@ -539,6 +608,10 @@ func (c Container) validate() error {
 		return errors.New("a process limit is required")
 	case !between(c.StopSeconds, 1, 300):
 		return errors.New("the time to stop must be 1 to 300 seconds")
+	case c.StopSignal != "" && !slices.Contains(StopSignals, c.StopSignal):
+		return errors.New("the signal to stop must be one of " + strings.Join(StopSignals, ", "))
+	case c.Restart != "" && c.Restart != RestartOnFailure && c.Restart != RestartNever:
+		return errors.New("the restart policy must be on-failure, no, or empty for always")
 	case len(c.Health.Command) > 20:
 		return errors.New("the health check is too long")
 	case len(c.Health.Command) > 0 && (!between(c.Health.IntervalSeconds, 5, 3600) || !between(c.Health.StartSeconds, 0, 3600)):

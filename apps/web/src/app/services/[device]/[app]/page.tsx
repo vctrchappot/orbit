@@ -1,95 +1,23 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, RefreshCw, Settings2, Trash2 } from "lucide-react";
-import { formatBytes, formatRelativeTime, type Workload } from "@compute-hub/api-client";
-import { Button, CopyButton, DataRow, EmptyState, Section, SegmentedControl, Skeleton, buttonVariants, cn } from "@compute-hub/ui";
+import { ArrowLeft, Settings2, Trash2 } from "lucide-react";
+import { formatBytes, formatRelativeTime } from "@compute-hub/api-client";
+import { Button, DataRow, EmptyState, Section, Skeleton, buttonVariants, cn } from "@compute-hub/ui";
 import { api } from "@/lib/api";
 import { deviceHref } from "@/lib/device";
 import { useApps } from "@/lib/use-apps";
 import { errorText } from "@/lib/use-automations";
 import { useApp } from "@/components/app-provider";
-import { OpenButton, PowerButton, StateDot, address, removing, stateLabel } from "@/components/apps/app-ui";
+import { OpenButton, PowerButton, StateDot, removing, stateLabel } from "@/components/apps/app-ui";
 import { Backups } from "@/components/apps/backups";
+import { LiveLog } from "@/components/apps/live-log";
 import { AppUsage } from "@/components/apps/usage";
 import { Versions } from "@/components/apps/versions";
+import { Ways } from "@/components/apps/ways";
 import { ConfirmModal } from "@/components/modal";
-import { LOG_BOX } from "@/components/runner-log";
-
-/** The last lines of one container. Read again every few seconds while the page is visible. */
-function Log({ deviceId, app }: { deviceId: string; app: Workload }) {
-  const [container, setContainer] = useState(app.containers[app.containers.length - 1].name);
-  const [lines, setLines] = useState<string[] | null>(null);
-  const [error, setError] = useState("");
-  const box = useRef<HTMLPreElement>(null);
-  const follow = useRef(true);
-  const known = app.containers.some((c) => c.name === container) ? container : app.containers[0].name;
-
-  const load = useCallback(async () => {
-    try {
-      setLines((await api.getWorkloadLogs(deviceId, app.id, known)).lines);
-      setError("");
-    } catch (err) {
-      setError(errorText(err, "The log could not be read"));
-    }
-  }, [deviceId, app.id, known]);
-
-  useEffect(() => {
-    let timer = 0;
-    let ended = false;
-    const round = async () => {
-      if (!document.hidden) await load();
-      if (!ended) timer = window.setTimeout(() => void round(), 5000);
-    };
-    void round();
-    return () => {
-      ended = true;
-      window.clearTimeout(timer);
-    };
-  }, [load, app.state]);
-  useEffect(() => {
-    if (follow.current && box.current) box.current.scrollTop = box.current.scrollHeight;
-  }, [lines]);
-
-  return (
-    <Section
-      title="Log"
-      action={
-        <Button variant="ghost" onClick={() => void load()}>
-          <RefreshCw className="h-3.5 w-3.5" /> Refresh
-        </Button>
-      }
-    >
-      <div className="space-y-3 pt-4">
-        {app.containers.length > 1 && (
-          <SegmentedControl
-            label="Container"
-            value={known}
-            onChange={(v) => {
-              setLines(null);
-              setContainer(v);
-            }}
-            options={app.containers.map((c) => ({ value: c.name, label: c.name }))}
-          />
-        )}
-        <pre
-          ref={box}
-          aria-label={`Log of ${known}`}
-          tabIndex={0}
-          onScroll={(e) => {
-            const el = e.currentTarget;
-            follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
-          }}
-          className={cn(LOG_BOX, "max-h-[28rem] break-all whitespace-pre-wrap")}
-        >
-          {error || (lines === null ? "Loading…" : lines.length === 0 ? "Nothing yet." : lines.join("\n"))}
-        </pre>
-      </div>
-    </Section>
-  );
-}
 
 export default function AppPage() {
   const { device: deviceId, app: id } = useParams<{ device: string; app: string }>();
@@ -168,20 +96,7 @@ export default function AppPage() {
 
       <Section title="Details">
         <dl>
-          {app.access.map((a) => {
-            const value = address(a);
-            return (
-              <DataRow key={`${a.port}/${a.protocol}`} label={a.protocol === "udp" && !/udp/i.test(a.name) ? `${a.name} (UDP)` : a.name}>
-                <div className="min-w-0">
-                  <span className="flex min-w-0 items-center justify-end gap-1">
-                    <span className="min-w-0 break-all">{value}</span>
-                    <CopyButton value={value} label={`Copy address of ${a.name}`} />
-                  </span>
-                  {!a.open && a.message && app.wanted === "running" && <span className="block text-warning">{a.message}</span>}
-                </div>
-              </DataRow>
-            );
-          })}
+          <Ways device={device} account={entry.account} app={app} admin={admin} />
           {app.data_bytes !== undefined && <DataRow label="Kept data">{formatBytes(app.data_bytes)}</DataRow>}
           {app.containers.map((c) => (
             <DataRow key={c.name} label={app.containers.length > 1 ? c.name : "Image"}>
@@ -190,6 +105,9 @@ export default function AppPage() {
                   {c.image.split("@")[0]}
                   {c.tag && `:${c.tag}`}
                 </span>
+                {c.restart !== "always" && (
+                  <span className="block font-normal text-muted-foreground">{c.restart === "no" ? "Stays off when it ends" : "Starts again only after an error"}</span>
+                )}
                 {c.root && <span className="block text-warning">Runs as root inside its container</span>}
               </div>
             </DataRow>
@@ -201,9 +119,9 @@ export default function AppPage() {
 
       {admin && <Versions device={device} account={entry.account} app={app} />}
 
-      {operate && !removing(app) && app.has_data && <Backups device={device} app={app} admin={admin} />}
+      {operate && !removing(app) && app.has_data && <Backups device={device} account={entry.account} app={app} admin={admin} />}
 
-      {operate && !removing(app) && <Log deviceId={device.id} app={app} />}
+      {operate && !removing(app) && <LiveLog deviceId={device.id} app={app} />}
 
       <ConfirmModal
         open={removeOpen}

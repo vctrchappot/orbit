@@ -15,6 +15,9 @@ What it cannot read is listed as "not checked" with the reason and does not coun
 
 Ports of workloads that are open to your tailnet are listed under Tailscale, with `/udp` for those that the agent
 passes on itself. See [Workloads](workloads.md#udp).
+Ports that an admin opened further are findings of their own: low for the home network, medium for everybody. That
+needs the owner's permission on the device first (`compute-hub-agent configure --workload-reach home`). See
+[Beyond the tailnet](workloads.md#beyond-the-tailnet).
 
 The **score** starts at 100. Each finding takes something away, depending on how serious it is.
 A device with a critical finding is always at risk. Each finding says what to do about it.

@@ -204,6 +204,8 @@ export interface SecurityReport {
   helper: { installed: boolean; error?: string; status?: HelperStatus };
   /** Parts that could not be read, with the reason. */
   unknown: Record<string, string> | null;
+  /** Ports of apps that an administrator opened beyond the tailnet. Missing from older agents. */
+  opened?: { port: number; protocol: "tcp" | "udp"; reach: "home" | "public"; name: string }[];
 }
 
 export type Severity = "critical" | "high" | "medium" | "low" | "info";

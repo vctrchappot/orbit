@@ -2,6 +2,7 @@ package client
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"path/filepath"
 	"runtime"
@@ -29,6 +31,7 @@ import (
 	"github.com/vctr/compute-hub/services/agent/internal/logbuf"
 	"github.com/vctr/compute-hub/services/agent/internal/metrics"
 	"github.com/vctr/compute-hub/services/agent/internal/pause"
+	"github.com/vctr/compute-hub/services/agent/internal/posture"
 	"github.com/vctr/compute-hub/services/agent/internal/power"
 	"github.com/vctr/compute-hub/services/agent/internal/services"
 	"github.com/vctr/compute-hub/services/agent/internal/update"
@@ -217,10 +220,34 @@ func (r *Runner) KeepPrivate(configPath string) {
 // EnablePauses lets the agent explain times without reports. path keeps its notes.
 func (r *Runner) EnablePauses(path string) { r.pauses = pause.New(path, metrics.BootTime) }
 
-// EnableUDP lets the agent pass UDP on to workloads. path keeps the list of ports.
-func (r *Runner) EnableUDP(path string) {
-	r.tailnet.UDP = workloads.NewRelay(path, r.logger)
+// EnableRelays lets the agent pass UDP on to workloads, and other ports beyond the
+// tailnet as far as its owner allows. The paths keep the lists of ports.
+func (r *Runner) EnableRelays(udp, home string) {
+	r.tailnet.UDP = workloads.NewRelay(udp, r.logger)
+	r.tailnet.Home = workloads.NewHome(home, r.cfg.WorkloadReach, ownNetworks, r.logger)
 	r.security.collector.Relayed = r.tailnet.UDP.Listed
+	r.security.collector.Opened = func() (out []posture.Opened) {
+		for _, w := range r.tailnet.Home.Open() {
+			out = append(out, posture.Opened{Port: w.Port, Protocol: cmp.Or(w.Protocol, "tcp"), Reach: w.Reach, Name: w.Name})
+		}
+		return out
+	}
+}
+
+// ownNetworks are the addresses on cables and Wi-Fi, without those of containers,
+// virtual machines and VPNs.
+func ownNetworks(ctx context.Context) (out []netip.Prefix) {
+	for _, i := range metrics.Interfaces(ctx) {
+		if !i.Up || i.Kind != metrics.KindEthernet && i.Kind != metrics.KindWiFi {
+			continue
+		}
+		for _, a := range i.IPv4 {
+			if addr, err := netip.ParseAddr(a.IP); err == nil {
+				out = append(out, netip.PrefixFrom(addr, a.Prefix))
+			}
+		}
+	}
+	return out
 }
 
 func (r *Runner) Run(parent context.Context) (err error) {
@@ -228,7 +255,13 @@ func (r *Runner) Run(parent context.Context) (err error) {
 	defer cancel()
 	if r.tailnet.UDP != nil && r.cfg.AllowWorkloads {
 		done := make(chan struct{})
-		go func() { r.tailnet.UDP.Keep(ctx, r.tailnet.Addresses); close(done) }()
+		go func() {
+			var both sync.WaitGroup
+			both.Go(func() { r.tailnet.UDP.Keep(ctx, r.tailnet.Addresses) })
+			both.Go(func() { r.tailnet.Home.Keep(ctx, r.tailnet.Home.Addresses) })
+			both.Wait()
+			close(done)
+		}()
 		defer func() { cancel(); <-done }()
 	}
 	if r.pauses != nil {
@@ -366,6 +399,9 @@ func (r *Runner) runOnce(ctx context.Context) error {
 	caps.Terminal, caps.Tunnels = r.cfg.AllowTerminal, r.cfg.AllowTunnels
 	caps.Security, caps.SSHKeys, caps.Workloads = true, r.cfg.AllowSSHKeys, r.cfg.AllowWorkloads
 	caps.WorkloadUDP = r.cfg.AllowWorkloads && r.tailnet.UDP != nil
+	if r.cfg.AllowWorkloads && r.tailnet.Home != nil {
+		caps.WorkloadReach = r.tailnet.Home.Allowed
+	}
 	screen := &screenProbe{address: vncAddress}
 	sendHeartbeatForce := func(hbCtx context.Context, force bool) error {
 		now := caps

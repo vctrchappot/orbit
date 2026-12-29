@@ -106,8 +106,11 @@
 ## Next — Workloads
 - [x] Any image, Compose files, secrets, backups with tests and restore
 - [x] UDP over Tailscale, private registries, updates with rollback, usage per container, bringing removed apps back
+- [x] Single ports for the home network or everybody, live log, restart rules, own templates, earlier versions
+- [x] Recommended device for an application, copies of an application on another device
 - [ ] The additions verified on the server, with a real game client and several people
-- [ ] Copies of backups on another device
+- [ ] Tailscale Funnel and a forwarded port verified from the internet
+- [ ] Daily backups on another device
 - [ ] Limit for disk space
 
 ## Open
