@@ -843,6 +843,15 @@ func (s *Server) openWorkloadPorts(ctx context.Context, deviceID string) {
 		}
 	}
 	s.workloads.mu.Lock()
+	if state.err != "" {
+		// Nothing was heard about them, so what was open beyond the tailnet may still be.
+		for door, p := range s.workloads.ports[deviceID].byPort {
+			if _, known := state.byPort[door]; !known && p.Reach != "" && p.Outside == "" {
+				p.Error = state.err
+				state.byPort[door] = p
+			}
+		}
+	}
 	s.workloads.ports[deviceID] = state
 	s.workloads.mu.Unlock()
 	s.workloadsChanged(deviceID)

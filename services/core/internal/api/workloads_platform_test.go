@@ -76,13 +76,16 @@ func TestReach(t *testing.T) {
 	b := newWorkloadBench(t)
 	var mu sync.Mutex
 	var asked []workloads.Access
-	broken := false
+	broken, garbled := false, false
 	b.ports = func(params json.RawMessage) any {
 		var p struct{ Ports []workloads.Access }
 		_ = json.Unmarshal(params, &p)
 		mu.Lock()
 		defer mu.Unlock()
 		asked = p.Ports
+		if garbled {
+			return "nonsense"
+		}
 		out := []workloads.PortResult{}
 		for _, a := range p.Ports {
 			r := workloads.PortResult{Port: a.Port, Protocol: a.Protocol, Reach: a.Reach}
@@ -165,9 +168,29 @@ func TestReach(t *testing.T) {
 		t.Fatalf("%+v", a)
 	}
 	// A device that does not answer keeps its ports: say so instead of "closed".
+	mu.Lock()
+	broken = false
+	mu.Unlock()
+	closing := map[string]any{"port": 27015, "protocol": "udp", "reach": "tailnet"}
+	if a := put(b.client, open(27015, "udp", "home"), http.StatusOK).Access[1]; !a.OpenOutside {
+		t.Fatalf("%+v", a)
+	}
+	mu.Lock()
+	garbled = true
+	mu.Unlock()
+	if a := put(b.client, closing, http.StatusOK).Access[1]; a.Reach != "tailnet" || a.OutsideMessage == "" {
+		t.Fatalf("claims to be closed: %+v", a)
+	}
+	mu.Lock()
+	garbled = false
+	mu.Unlock()
+	if a := put(b.client, closing, http.StatusOK).Access[1]; a.OutsideMessage != "" {
+		t.Fatalf("%+v", a)
+	}
+	put(b.client, open(27015, "udp", "home"), http.StatusOK)
 	b.device.conn.CloseNow()
 	soon(t, "the device is gone", func() bool { return !testServer.hub.IsAgentConnected(b.device.deviceID) })
-	if a := put(b.client, map[string]any{"port": 27015, "protocol": "udp", "reach": "tailnet"}, http.StatusOK).Access[1]; a.Reach != "tailnet" || a.OutsideMessage == "" {
+	if a := put(b.client, closing, http.StatusOK).Access[1]; a.Reach != "tailnet" || a.OutsideMessage == "" {
 		t.Fatalf("%+v", a)
 	}
 }
