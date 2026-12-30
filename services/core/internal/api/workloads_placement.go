@@ -97,14 +97,19 @@ func (s *Server) handlePlacement(w http.ResponseWriter, r *http.Request) {
 			out = append(out, placementView{DeviceID: dev.ID, DeviceName: dev.Name})
 		}
 	}
+	s.compare(r.Context(), devices, need, out)
+	writeJSON(w, http.StatusOK, map[string]any{"placements": out})
+}
+
+// compare fills in the list for these devices and puts the best first.
+func (s *Server) compare(ctx context.Context, devices []model.Device, need demand, out []placementView) {
 	var all sync.WaitGroup
 	for i := range out {
 		dev := devices[slices.IndexFunc(devices, func(d model.Device) bool { return d.ID == out[i].DeviceID })]
-		all.Go(func() { s.judge(r.Context(), dev, need, &out[i]) })
+		all.Go(func() { s.judge(ctx, dev, need, &out[i]) })
 	}
 	all.Wait()
 	rank(out)
-	writeJSON(w, http.StatusOK, map[string]any{"placements": out})
 }
 
 // judge fills in what a device has and whether the application fits.

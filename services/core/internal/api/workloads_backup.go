@@ -99,13 +99,17 @@ func (s *Server) handleBackupPlan(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_body", "The hour must be 0 to 23, or null for no daily backup")
 		return
 	}
+	s.planBackup(w, r, req.Hour, http.StatusOK)
+}
+
+func (s *Server) planBackup(w http.ResponseWriter, r *http.Request, hour *int, status int) {
 	s.workloads.change.Lock()
 	defer s.workloads.change.Unlock()
 	row, ok := s.workload(w, r)
 	if !ok {
 		return
 	}
-	err := s.store.SetWorkloadBackupHour(r.Context(), row.DeviceID, row.ID, req.Hour)
+	err := s.store.SetWorkloadBackupHour(r.Context(), row.DeviceID, row.ID, hour)
 	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusConflict, "being_removed", "This workload is being removed")
 		return
@@ -114,10 +118,10 @@ func (s *Server) handleBackupPlan(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to save the change")
 		return
 	}
-	s.auditSecurity(r, row.DeviceID, "workload.backup_planned", "workload", row.ID, map[string]any{"name": row.Name, "hour": req.Hour})
+	s.auditSecurity(r, row.DeviceID, "workload.backup_planned", "workload", row.ID, map[string]any{"name": row.Name, "hour": hour})
 	s.pushWorkloads(r.Context(), row.DeviceID)
-	row.BackupHour, row.Revision = req.Hour, row.Revision+1
-	writeJSON(w, http.StatusOK, map[string]any{"workload": s.viewWorkload(row)})
+	row.BackupHour, row.Revision = hour, row.Revision+1
+	s.answerWorkload(w, r, status, row)
 }
 
 // workloadProblems finds applications that failed and backups that did not work.
@@ -179,27 +183,40 @@ func (s *Server) recordUsage(ctx context.Context, deviceID string, e workloads.E
 	}
 }
 
-// handleWorkloadUsage returns the history of what a workload used.
-func (s *Server) handleWorkloadUsage(w http.ResponseWriter, r *http.Request) {
-	name := r.URL.Query().Get("range")
-	if name == "" {
-		name = "1h"
+// workloadHistory is what a workload used over the range of the request.
+type workloadHistory struct {
+	name     string
+	from, to time.Time
+	bucket   time.Duration
+	points   []store.WorkloadPoint
+}
+
+func (s *Server) workloadHistory(w http.ResponseWriter, r *http.Request) (h workloadHistory, ok bool) {
+	if h.name = r.URL.Query().Get("range"); h.name == "" {
+		h.name = "1h"
 	}
-	spec, ok := store.HistoryRanges[name]
+	spec, ok := store.HistoryRanges[h.name]
 	if !ok {
 		writeError(w, http.StatusBadRequest, "invalid_range", "range must be one of 1h, 6h, 24h, 7d")
-		return
+		return h, false
 	}
 	row, ok := s.workload(w, r)
 	if !ok {
-		return
+		return h, false
 	}
-	now := time.Now().UTC()
-	from, bucket := now.Add(-spec.Span), max(spec.Bucket, time.Minute)
-	points, err := s.store.WorkloadHistory(r.Context(), row.ID, from, bucket)
-	if err != nil {
+	h.to = time.Now().UTC()
+	h.from, h.bucket = h.to.Add(-spec.Span), max(spec.Bucket, time.Minute)
+	var err error
+	if h.points, err = s.store.WorkloadHistory(r.Context(), row.ID, h.from, h.bucket); err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to load the history")
-		return
+		return h, false
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"range": name, "bucket_seconds": int(bucket.Seconds()), "from": from, "to": now, "points": points})
+	return h, true
+}
+
+// handleWorkloadUsage returns the history of what a workload used.
+func (s *Server) handleWorkloadUsage(w http.ResponseWriter, r *http.Request) {
+	if h, ok := s.workloadHistory(w, r); ok {
+		writeJSON(w, http.StatusOK, map[string]any{"range": h.name, "bucket_seconds": int(h.bucket.Seconds()), "from": h.from, "to": h.to, "points": h.points})
+	}
 }

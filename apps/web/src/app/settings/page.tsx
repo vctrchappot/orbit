@@ -13,12 +13,13 @@ import { NewPasswordInput, PasswordInput } from "@/components/secret-fields";
 import { ROLES } from "@/components/security/access";
 import { api } from "@/lib/api";
 import { errorText } from "@/lib/use-automations";
+import { ServiceAccounts } from "@/components/service-accounts";
 import { UpdatesPanel } from "@/components/updates-panel";
 
-type Tab = "general" | "notifications" | "updates" | "access";
+type Tab = "general" | "notifications" | "updates" | "access" | "services";
 
 /** Older links used one address per kind of token. */
-const HASHES: Record<string, Tab> = { notifications: "notifications", updates: "updates", access: "access", enrollment: "access", api: "access" };
+const HASHES: Record<string, Tab> = { notifications: "notifications", updates: "updates", access: "access", enrollment: "access", api: "access", services: "services" };
 
 function PasswordModal({ onClose }: { onClose: () => void }) {
   const { toast } = useApp();
@@ -149,7 +150,7 @@ export default function SettingsPage() {
     { value: "general", label: "General" },
     { value: "notifications", label: "Notifications" },
   ];
-  if (isAdmin) options.push({ value: "updates", label: "Updates and backup" }, { value: "access", label: "Tokens" });
+  if (isAdmin) options.push({ value: "updates", label: "Updates and backup" }, { value: "access", label: "Tokens" }, { value: "services", label: "Service API" });
   const active = options.some((o) => o.value === tab) ? tab : "general";
 
   return (
@@ -171,6 +172,7 @@ export default function SettingsPage() {
             <ApiTokens />
           </>
         )}
+        {active === "services" && <ServiceAccounts />}
       </div>
     </div>
   );

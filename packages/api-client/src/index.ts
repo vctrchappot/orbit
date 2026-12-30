@@ -14,6 +14,8 @@ import type {
 export * from "./security.js";
 import type { DeviceEnergy, DevicePower, EnergyMeterInput, EnergyOverview, EnergyPeriod, EnergySettings, EnergySettingsInput, EnergyTariff, PowerKind } from "./energy.js";
 export * from "./energy.js";
+import type { ServiceAccount, ServiceAccountPayload, ServiceCredential, ServiceSettings } from "./service-accounts.js";
+export * from "./service-accounts.js";
 
 export type Role = "admin" | "operator" | "viewer";
 export type DeviceStatus = "online" | "offline" | "sleeping" | "waking" | "unknown";
@@ -703,6 +705,8 @@ export interface Workload {
   /** Earlier versions that one can return to, newest first. */
   previous?: { id: number; until: string; images: Record<string, { image: string; tag?: string }> }[];
   copy?: WorkloadCopy;
+  /** Name of the service account that it belongs to. */
+  service?: string;
 }
 
 export interface WorkloadBackup {
@@ -1119,6 +1123,7 @@ export interface LiveEvent<T = unknown> {
     | "session.updated"
     | "workflow.updated"
     | "workloads.updated"
+    | "services.updated"
     | "workflow.deleted"
     | "job.updated"
     | "job.log"
@@ -2004,6 +2009,49 @@ export class ComputeHubClient {
   }
 
   // Scoped API / MCP Tokens (v0.6)
+  /** Service accounts, their credentials and blueprints. For administrators. */
+  serviceSettings() {
+    return this.request<ServiceSettings>("/api/v1/service-accounts");
+  }
+
+  /** The password is needed to turn it on. */
+  enableServiceApi(enabled: boolean, password?: string) {
+    return this.request<void>("/api/v1/service-accounts/enabled", { method: "PUT", body: JSON.stringify({ enabled, password }) });
+  }
+
+  /** Whoever saves an account vouches for it. Saving enables it again. */
+  saveServiceAccount(payload: ServiceAccountPayload, id?: string) {
+    return this.request<{ account: Pick<ServiceAccount, "id" | "name"> }>(`/api/v1/service-accounts${id ? `/${encodeURIComponent(id)}` : ""}`, {
+      method: id ? "PUT" : "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  disableServiceAccount(id: string) {
+    return this.request<void>(`/api/v1/service-accounts/${encodeURIComponent(id)}/disable`, { method: "POST" });
+  }
+
+  /** Its apps stay and belong to the people who use Orbit. */
+  deleteServiceAccount(id: string) {
+    return this.request<void>(`/api/v1/service-accounts/${encodeURIComponent(id)}`, { method: "DELETE", body: JSON.stringify({ confirm: true }) });
+  }
+
+  createServiceCredential(id: string, payload: { label: string; expires_in_days: number; password: string }) {
+    return this.request<{ credential: ServiceCredential; token: string }>(`/api/v1/service-accounts/${encodeURIComponent(id)}/credentials`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  revokeServiceCredential(id: string, credential: string) {
+    return this.request<void>(`/api/v1/service-accounts/${encodeURIComponent(id)}/credentials/${encodeURIComponent(credential)}`, { method: "DELETE" });
+  }
+
+  /** Approving needs the password, and root inside a container has to be allowed on top. */
+  decideServiceBlueprint(id: string, payload: { decision: "approved" | "rejected" | "revoked"; note?: string; allow_root?: boolean; password?: string }) {
+    return this.request<void>(`/api/v1/service-blueprints/${encodeURIComponent(id)}/decision`, { method: "POST", body: JSON.stringify(payload) });
+  }
+
   listApiTokens() {
     return this.request<{ tokens: APIToken[]; available_scopes: string[] }>("/api/v1/api-tokens");
   }

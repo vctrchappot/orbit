@@ -1298,11 +1298,12 @@ func (s *Store) InsertAuditLog(ctx context.Context, entry audit.Entry) (model.Au
 	res, err := s.db.ExecContext(ctx, `
 		INSERT INTO audit_logs (
 			actor_user_id, actor_email, actor_type, device_id, action,
-			resource_type, resource_id, outcome, ip_address, user_agent, details_json, created_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			resource_type, resource_id, outcome, ip_address, user_agent, details_json, created_at, service_account_id
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+			COALESCE(NULLIF(?, ''), (SELECT service_account_id FROM workloads WHERE ? = 'workload' AND id = ?)))
 	`, entry.ActorUserID, entry.ActorEmail, entry.ActorType, entry.DeviceID, entry.Action,
 		entry.ResourceType, entry.ResourceID, entry.Outcome, entry.IPAddress, entry.UserAgent,
-		string(details), formatTime(now))
+		string(details), formatTime(now), entry.ServiceAccountID, entry.ResourceType, entry.ResourceID)
 	if err != nil {
 		return model.AuditLog{}, err
 	}

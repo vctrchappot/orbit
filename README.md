@@ -49,6 +49,7 @@ Or run manually — see [docs/local-development.md](docs/local-development.md).
 - [VIVO quick start (German)](docs/vivo-schnellstart.md)
 - [Security & access](docs/security.md)
 - [Workloads: containers on your devices](docs/workloads.md)
+- [Service API: let other systems run containers](docs/service-api.md)
 - [Deployment reference](docs/deployment.md)
 - [Sessions & files](docs/sessions-and-files.md)
 - [On-demand sessions & automations](docs/sessions-and-automations.md)
@@ -58,6 +59,7 @@ Or run manually — see [docs/local-development.md](docs/local-development.md).
 - [Agent self-updates](docs/agent-updates.md)
 - [MCP server](services/mcp/README.md)
 - [OpenAPI Contract](contracts/openapi.yaml)
+- [Service API Contract](contracts/service-api/v1.yaml)
 - [Agent Protocol](contracts/agent-protocol.md)
 - [Agent & Engineering Rules](AGENTS.md)
 

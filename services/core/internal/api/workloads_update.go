@@ -16,6 +16,7 @@ import (
 	"github.com/vctr/compute-hub/services/core/internal/audit"
 	"github.com/vctr/compute-hub/services/core/internal/auth"
 	"github.com/vctr/compute-hub/services/core/internal/hub"
+	"github.com/vctr/compute-hub/services/core/internal/model"
 	"github.com/vctr/compute-hub/services/core/internal/store"
 	"github.com/vctr/compute-hub/services/core/internal/workloads"
 )
@@ -167,6 +168,12 @@ func (s *Server) handleUpdateWorkload(w http.ResponseWriter, r *http.Request) {
 	} else {
 		found = s.newest(r.Context(), row, req.Versions)
 	}
+	s.startUpdate(w, r, dev, row, found, req.Versions, req.Back != 0, "")
+}
+
+// startUpdate asks the device to try what was found. row is the workload that the
+// decision was about; when it changed since, nothing happens.
+func (s *Server) startUpdate(w http.ResponseWriter, r *http.Request, dev model.Device, row store.WorkloadRow, found []updateView, versions map[string]string, back bool, blueprint string) {
 
 	s.workloads.change.Lock()
 	defer s.workloads.change.Unlock()
@@ -184,7 +191,7 @@ func (s *Server) handleUpdateWorkload(w http.ResponseWriter, r *http.Request) {
 	for i, v := range found {
 		c := &row.Containers[i]
 		// A container without a known version stays as it is, one that was asked for must work.
-		if v.Error != "" && (v.Tag != "" || req.Versions[c.Name] != "") {
+		if v.Error != "" && (v.Tag != "" || versions[c.Name] != "") {
 			writeError(w, http.StatusBadRequest, "image_unknown", c.Name+": "+v.Error)
 			return
 		}
@@ -200,6 +207,10 @@ func (s *Server) handleUpdateWorkload(w http.ResponseWriter, r *http.Request) {
 	}
 	row.Revision++
 	row.Update = &workloads.Update{Revision: row.Revision, Previous: previous}
+	row.BlueprintID, row.BlueprintBefore = blueprint, row.BlueprintID
+	if serviceFrom(r) != nil && !s.stillApproved(w, r, row) {
+		return
+	}
 	if err := row.Validate(); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_workload", err.Error())
 		return
@@ -208,9 +219,9 @@ func (s *Server) handleUpdateWorkload(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to save the change")
 		return
 	}
-	s.auditSecurity(r, dev.ID, "workload.update_started", "workload", row.ID, map[string]any{"name": row.Name, "images": details, "back": req.Back != 0})
+	s.auditSecurity(r, dev.ID, "workload.update_started", "workload", row.ID, map[string]any{"name": row.Name, "images": details, "back": back})
 	s.pushWorkloads(r.Context(), dev.ID)
-	writeJSON(w, http.StatusAccepted, map[string]any{"workload": s.viewWorkload(row)})
+	s.answerWorkload(w, r, http.StatusAccepted, row)
 }
 
 // fitsAgain reports whether an earlier version belongs to the same images of the
@@ -260,8 +271,9 @@ func (s *Server) finishUpdate(ctx context.Context, deviceID, id string, res work
 	row := list[i]
 	before := row.Before()
 	if !res.OK {
-		row.Workload = before
+		row.Workload, row.BlueprintID = before, row.BlueprintBefore
 	}
+	row.BlueprintBefore = ""
 	row.Update, row.LastUpdate = nil, &res
 	row.Revision++
 	row.Remember(before.Containers, time.Now())

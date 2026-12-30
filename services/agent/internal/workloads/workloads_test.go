@@ -617,3 +617,17 @@ func TestCronList(t *testing.T) {
 		}
 	}
 }
+
+// An image without a shell can check its health, and nothing changes for those that
+// are installed: another file would start them again.
+func TestHealthCheckWithoutShell(t *testing.T) {
+	c := Container{Name: "server", Image: "x", MemoryMB: 64, CPUs: 1, PIDs: 16, StopSeconds: 1, Health: Health{Command: []string{"/program", "check"}, IntervalSeconds: 5, StartSeconds: 5}}
+	w := Workload{ID: "wl_0123456789ab", Name: "A", Containers: []Container{c}}
+	if got := containerFile(w, c, nil); !strings.Contains(got, "\nHealthCmd=/program check\n") {
+		t.Error(got)
+	}
+	c.Health.Exec = true
+	if got := containerFile(w, c, nil); !strings.Contains(got, "\nHealthCmd=[\"/program\",\"check\"]\n") {
+		t.Error(got)
+	}
+}

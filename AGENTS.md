@@ -19,7 +19,7 @@ Orbit is a self-hosted, personal, on-demand infrastructure management platform.
 - `services/agent`: Cross-platform Go node agent. Platform code is build-tagged (`*_darwin.go`, `*_windows.go`, `*_linux.go`); keep pure parsing logic in untagged files so it is tested on every OS.
 - `services/agent/cmd/helper` + `internal/helper`: The optional privileged helper (`orbit-helper`), a separate program. See [docs/security.md](docs/security.md).
 - `services/mcp`: Stdio MCP server that talks to core only over its REST API.
-- `contracts`: OpenAPI 3.1 specification and agent WebSocket protocol documentation.
+- `contracts`: OpenAPI 3.1 specification, agent WebSocket protocol documentation and the versioned contract of the Service API (`contracts/service-api`). Within `/v1` it only grows; see [docs/service-api.md](docs/service-api.md).
 - `deploy`: Docker Compose, Dockerfiles, Tailscale Serve guidance, `.env.example`.
 - `scripts`: Local dev, bootstrap, and macOS LaunchAgent installation scripts.
 - `docs`: Architecture, device capabilities, roadmap, local development, and deployment docs.
@@ -46,6 +46,7 @@ Orbit is a self-hosted, personal, on-demand infrastructure management platform.
    - Without the helper, the same signed change is applied once by a person at the device (`compute-hub-agent security apply`). Nothing stays installed.
    - **The workload account is not a second exception for a running program.** `compute-hub-agent workloads setup` is started by a person on the device, who grants the rights for that one run. It creates one locked account without login or sudo, that account's limits, and installs the unprivileged workload agent in it, and nothing else. `compute-hub-agent workloads remove` takes all of it away again and deletes data only when told to. No installer, update, workflow, remote request or running agent starts either command, and nothing with administrator rights stays behind.
 6. **Authenticate and authorize everything.** Every management endpoint enforces session auth and RBAC (`admin`, `operator`, `viewer`). Agent connections use unique, revocable, scoped bearer tokens.
+   - Other systems use the Service API (`/api/service/v1`) with service accounts instead of a session and role. It is off until an `admin` turns it on, and answers only on loopback or the tailnet, only to the addresses of the account. Credentials are stored as a hash, always expire and are revocable. An account has scopes, devices and a quota, sees only what it created, and never has more rights than the `admin` who vouches for it. It runs only blueprints that an `admin` with a browser session approved with their password; a new image needs a new approval. It never reaches terminals, files, power, security settings, people or the opening of ports beyond the tailnet.
 7. **Audit security-sensitive events.** Log auth events, enrollment, revocation, wake requests, device actions, and device registry mutations to `audit_logs`.
 8. **Require confirmation for destructive operations.** Enforce `confirm: true` on the API and explicit confirmation dialogs in the UI.
 9. **Honesty over simulation.** Never fake online status, metrics, or successful Wake-on-LAN / action execution. Clearly label any seeded demo devices (`is_demo: true`).

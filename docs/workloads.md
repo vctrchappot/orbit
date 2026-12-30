@@ -57,7 +57,7 @@ Container name, image@sha256, args[], env{}, secrets[], user, writable, health, 
 Port      number in the container, protocol (tcp|udp), loopback port on the device
 Update    revision, previous images        (only while a newer version still has to prove itself)
 Limits    memory, cpus, pids          (required)
-Health    command[], interval, start time   (templates always have one)
+Health    command[], interval, start time, exec (without a shell)   (templates always have one)
 ```
 
 - The specification is one file, `internal/workloads/spec.go`, that is the same in core and agent. A test
@@ -67,6 +67,8 @@ Health    command[], interval, start time   (templates always have one)
   what it understands (`features`). Core refuses UDP, updates, registry logins, restart rules, stop signals and
   copies for a device whose agents are older, because those would ignore the new fields and, for example, open a
   TCP port instead.
+- `exec` runs the health check directly, so it works in images without a shell. Blueprints of the
+  [Service API](service-api.md) set it. Older agents ignore it and use the shell as before.
 - A workload has a list of containers from the start; they share one private network,
   reach each other by name and start in the order of the list.
 - A template (Minecraft, Jellyfin) is data that fills in this specification. Nothing in core or the
@@ -489,6 +491,30 @@ stayed on the other device for a day, and the dashboard could miss one of two ev
 **Not tried:** Tailscale Funnel (Headscale has none), forwarding on a real router and visitors from the internet, copies between
 x86-64 and arm64, a device with a firewall of its own, and everything under "Not tried" above.
 
+### Service API
+
+Tried on 2026-12-30 with `make e2e-service`: one virtual machine (Ubuntu 26.04, arm64, Podman 5.7) with core, both agents, a
+private registry with a login and TLS, and a second device of the tailnet that calls the API and plays. The
+application is a small TCP and UDP server without a shell in its image.
+
+| Check | Result |
+| --- | --- |
+| Other device of the tailnet | Refused, also with a forged `X-Forwarded-For`; gets in once its address was allowed |
+| Not approved, over the quota, old revision | Refused |
+| Private image | Not found without a login, wrong password refused, found with it |
+| Deployment | Running 11 s after the request, reachable over UDP and TCP, with parameter, secret and data |
+| Core off | The application goes on, and is back 11 s after SIGKILL |
+| Backup | Made, tested and restored with the older data |
+| Update | Succeeds with the data; a broken version that spoiled the data is undone with the old data |
+| Going back | The first version with the data of today |
+| Removed and brought back | With its data; deleted for good, no volume is left |
+| Account disabled | Requests are refused, the application goes on |
+| Secrets | Application secret, registry password and credential are neither in the database nor in the journal |
+
+It showed one mistake, which is fixed: health checks needed a shell, so an image without one was never healthy.
+
+**Not tried:** x86-64, the server itself, registries of real providers with a login, and HTTPS pages.
+
 ## Order
 
 1. **Built:** setup command, second identity, specification, Quadlet writer, private access, API, Minecraft as
@@ -499,5 +525,6 @@ x86-64 and arm64, a device with a firewall of its own, and everything under "Not
 5. **Built:** UDP, private registries, updates with a way back, usage, kept data that can come back.
 6. **Built:** home network and public access for single ports, live log, restart rules, own templates, earlier versions, choice of a
    device, copies to another device.
-7. Daily backups on another device, a limit for disk space.
-8. Shared budget with CI, folders of the device.
+7. **Built:** [Service API](service-api.md) for other systems, with accounts, quotas and approvals.
+8. Daily backups on another device, a limit for disk space.
+9. Shared budget with CI, folders of the device.

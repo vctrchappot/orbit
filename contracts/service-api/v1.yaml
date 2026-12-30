@@ -1,0 +1,1204 @@
+openapi: 3.1.0
+info:
+  title: Orbit Service API
+  version: 1.0.0
+  summary: Lets other systems run OCI workloads on the devices of an Orbit installation.
+  description: |
+    For machines, not for people. Orbit works the same without it: it is off until an administrator
+    turns it on, and everything it creates can be managed in the dashboard too.
+
+    ## Authentication
+    Every request carries `Authorization: Bearer chv_...`, a credential of one service account.
+    Administrators create accounts and credentials in the dashboard. A credential is shown once,
+    always has an end date and can be revoked at any time. Browser sessions and API tokens (`chm_`)
+    do not work here, and a credential works nowhere else. Requests with an `Origin` header are refused.
+
+    ## Permissions
+    A request passes only if all of these allow it:
+
+    1. the Service API is turned on,
+    2. the account is enabled and the administrator who vouches for it still is one,
+    3. the caller's address is in one of the networks of the account (loopback or tailnet only),
+    4. the account has the scope in `x-orbit-scope`,
+    5. the node is one that the account was given,
+    6. the workload, blueprint or registry login belongs to the account. What belongs to somebody else
+       is answered with 404, like what does not exist.
+
+    ## Blueprints
+    A credential cannot start a program of its own choice. The images and settings of a workload are a
+    *blueprint*: the service proposes it, an administrator approves it with their password, and from
+    then on the service can deploy it as often as its quota allows. A blueprint never changes. A new
+    image is a new blueprint. Running images that do not come with Orbit also has to be allowed by the
+    owner of each device.
+
+    ## Networking
+    Endpoints are reachable in the tailnet only. Opening one to the home network or the public is up to
+    an administrator in the dashboard; this API shows it (`reach`) and cannot change it.
+
+    ## Asynchronous changes
+    202 means that the wish is saved. Read the workload until `state` is what you expect. `pending`
+    means that the device has not confirmed the present `revision`; it follows when it is back online.
+
+    ## Compatibility
+    `info.version` follows semantic versioning and is returned by `GET /service` as `api_version`.
+    Within `/v1` changes only add: endpoints, scopes, optional request fields, response fields, and
+    values of lists marked `x-extensible-enum`. **Clients must ignore unknown fields and accept unknown
+    values of those lists.** Everything else becomes `/v2`, served beside `/v1` for at least 12 months.
+    `v1.lock.yaml` is the last published version; a test compares both.
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+  - url: https://{orbit}/api/service/v1
+    description: Your Orbit server in the tailnet
+    variables:
+      orbit: { default: orbit.example.ts.net }
+  - url: http://127.0.0.1:8080/api/service/v1
+    description: On the Orbit server itself
+security:
+  - serviceCredential: []
+tags:
+  - name: Service
+    description: The account itself
+  - name: Nodes
+  - name: Blueprints
+  - name: Workloads
+  - name: Operations
+    description: Lifecycle, updates and rollback
+  - name: Monitoring
+  - name: Backups
+  - name: Registries
+
+paths:
+  /service:
+    get:
+      operationId: getService
+      tags: [Service]
+      summary: Version, account, scopes and quota
+      description: Works with every valid credential.
+      x-orbit-scope: null
+      responses:
+        "200": { description: "The account of the credential", content: { application/json: { schema: { $ref: "#/components/schemas/Service" } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /credential:
+    delete:
+      operationId: revokeCredential
+      tags: [Service]
+      summary: Revoke the credential of this request
+      description: For a credential that leaked or is not needed any more. Only an administrator can make a new one.
+      x-orbit-scope: null
+      parameters: [{ $ref: "#/components/parameters/Confirm" }]
+      responses:
+        "204": { description: "Revoked at once" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /nodes:
+    get:
+      operationId: listNodes
+      tags: [Nodes]
+      summary: Nodes that the account may use
+      x-orbit-scope: nodes:read
+      responses:
+        "200":
+          description: All of them, also those that are offline
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [nodes]
+                properties:
+                  nodes: { type: array, items: { $ref: "#/components/schemas/Node" } }
+        default: { $ref: "#/components/responses/Error" }
+  /nodes/{node}:
+    parameters: [{ $ref: "#/components/parameters/Node" }]
+    get:
+      operationId: getNode
+      tags: [Nodes]
+      summary: One node
+      x-orbit-scope: nodes:read
+      responses:
+        "200":
+          description: The node
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [node]
+                properties: { node: { $ref: "#/components/schemas/Node" } }
+        default: { $ref: "#/components/responses/Error" }
+  /placements:
+    post:
+      operationId: findPlacements
+      tags: [Nodes]
+      summary: Which nodes fit a blueprint, best first
+      description: |
+        Changes nothing. Checks state, features, memory, disk and whether the images exist for the
+        processor of the node, which asks the registry. Can take up to 30 seconds.
+      x-orbit-scope: nodes:read
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [blueprint_id]
+              properties:
+                blueprint_id: { $ref: "#/components/schemas/Id" }
+                resources: { $ref: "#/components/schemas/ResourceOverrides" }
+                node_labels: { $ref: "#/components/schemas/Labels" }
+      responses:
+        "200":
+          description: One entry for each node that has all the labels
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [placements]
+                properties:
+                  placements: { type: array, items: { $ref: "#/components/schemas/Placement" } }
+        default: { $ref: "#/components/responses/Error" }
+
+  /blueprints:
+    get:
+      operationId: listBlueprints
+      tags: [Blueprints]
+      summary: Blueprints of the account, newest first
+      x-orbit-scope: blueprints:read
+      parameters:
+        - { name: status, in: query, schema: { $ref: "#/components/schemas/BlueprintStatus" } }
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: A page of blueprints
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [blueprints, next_cursor]
+                properties:
+                  blueprints: { type: array, items: { $ref: "#/components/schemas/Blueprint" } }
+                  next_cursor: { $ref: "#/components/schemas/NextCursor" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      operationId: proposeBlueprint
+      tags: [Blueprints]
+      summary: Propose a blueprint for approval
+      description: |
+        Safe to repeat: the same name, version and specification return the blueprint that exists (200).
+        The same name and version with another specification are refused (`already_exists`).
+        At most 20 blueprints of an account can wait for approval.
+      x-orbit-scope: blueprints:propose
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BlueprintSpec" }
+            example:
+              name: Forum
+              version: "2.4.1"
+              containers:
+                - name: app
+                  image: registry.example.com/forum/app@sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+                  tag: "2.4.1"
+                  env: { DB_HOST: db }
+                  secrets: [{ env: DB_PASSWORD, name: dbpassword }]
+                  user: 1000
+                  resources: { memory_mb: 512, cpus: 1, pids: 256 }
+                  health: { command: [/bin/healthcheck], interval_seconds: 30, start_seconds: 120 }
+                  volumes: [{ name: uploads, path: /data }]
+                  ports: [{ port: 8080, protocol: tcp }]
+                - name: db
+                  image: registry.example.com/library/postgres@sha256:2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae
+                  secrets: [{ env: POSTGRES_PASSWORD, name: dbpassword }]
+                  user: 999
+                  resources: { memory_mb: 512, cpus: 1, pids: 256 }
+                  volumes: [{ name: database, path: /var/lib/postgresql/data }]
+              endpoints:
+                - { name: Web, container: app, container_port: 8080, port: 8443, protocol: tcp, web: true }
+              parameters:
+                - { key: title, container: app, env: FORUM_TITLE, type: string, pattern: "[A-Za-z0-9 ]{1,40}", required: true }
+      responses:
+        "200": { description: "It was proposed before", content: { application/json: { schema: { $ref: "#/components/schemas/BlueprintResult" } } } }
+        "201": { description: "Waits for approval", content: { application/json: { schema: { $ref: "#/components/schemas/BlueprintResult" } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /blueprints/{blueprint}:
+    parameters: [{ $ref: "#/components/parameters/Blueprint" }]
+    get:
+      operationId: getBlueprint
+      tags: [Blueprints]
+      summary: One blueprint
+      x-orbit-scope: blueprints:read
+      responses:
+        "200": { description: "The blueprint", content: { application/json: { schema: { $ref: "#/components/schemas/BlueprintResult" } } } }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: withdrawBlueprint
+      tags: [Blueprints]
+      summary: Delete a blueprint that no workload uses
+      x-orbit-scope: blueprints:propose
+      parameters: [{ $ref: "#/components/parameters/Confirm" }]
+      responses:
+        "204": { description: "Deleted" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /workloads:
+    get:
+      operationId: listWorkloads
+      tags: [Workloads]
+      summary: Workloads of the account
+      description: The order is stable but has no meaning.
+      x-orbit-scope: workloads:read
+      parameters:
+        - { name: reference, in: query, description: "Only the one with this reference", schema: { $ref: "#/components/schemas/Reference" } }
+        - { name: node_id, in: query, schema: { $ref: "#/components/schemas/Id" } }
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: A page of workloads
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [workloads, next_cursor]
+                properties:
+                  workloads: { type: array, items: { $ref: "#/components/schemas/Workload" } }
+                  next_cursor: { $ref: "#/components/schemas/NextCursor" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      operationId: deployWorkload
+      tags: [Workloads]
+      summary: Deploy a blueprint
+      description: |
+        `reference` makes this safe to repeat: when the account has a workload with this reference and
+        blueprint, that one is returned (200) and nothing changes, whatever else the request says.
+        With another blueprint the answer is `already_exists`.
+
+        Without `node_id` Orbit takes the best node that fits, once. It never moves a workload later.
+        Secrets go to the node and are not stored by Orbit, so they cannot be read back.
+      x-orbit-scope: workloads:deploy
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Deployment" }
+            example:
+              reference: customer-4711
+              name: Forum of customer 4711
+              blueprint_id: bp_0123456789abcdef01234567
+              placement: { node_labels: [production] }
+              parameters: { title: Gardening }
+              secrets: { dbpassword: "" }
+              backup_hour: 3
+      responses:
+        "200": { description: "It exists already", content: { application/json: { schema: { $ref: "#/components/schemas/WorkloadResult" } } } }
+        "202": { description: "The node was asked to run it", content: { application/json: { schema: { $ref: "#/components/schemas/WorkloadResult" } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /workloads/{workload}:
+    parameters: [{ $ref: "#/components/parameters/Workload" }]
+    get:
+      operationId: getWorkload
+      tags: [Workloads]
+      summary: State of a workload
+      x-orbit-scope: workloads:read
+      responses:
+        "200": { description: "The workload", content: { application/json: { schema: { $ref: "#/components/schemas/WorkloadResult" } } } }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      operationId: changeWorkload
+      tags: [Workloads]
+      summary: Replace blueprint, parameters and resources
+      description: |
+        Starts the containers again and keeps the data. Secrets that are left out keep their value.
+        There is no automatic way back from this. If only the images change, use `/update`.
+      x-orbit-scope: workloads:deploy
+      parameters: [{ $ref: "#/components/parameters/IfMatch" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WorkloadChange" }
+      responses:
+        "202": { description: "The node was asked to change it", content: { application/json: { schema: { $ref: "#/components/schemas/WorkloadResult" } } } }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: removeWorkload
+      tags: [Workloads]
+      summary: Remove a workload
+      description: Without `delete_data` its data, secrets and backups stay on the node, see `/kept-workloads`.
+      x-orbit-scope: workloads:delete
+      parameters:
+        - $ref: "#/components/parameters/Confirm"
+        - $ref: "#/components/parameters/IfMatch"
+        - { name: delete_data, in: query, description: "Delete the data and backups for good", schema: { type: boolean, default: false } }
+      responses:
+        "202": { description: "The node was asked to remove it; afterwards it is answered with 404", content: { application/json: { schema: { $ref: "#/components/schemas/WorkloadResult" } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /workloads/{workload}/secrets:
+    parameters: [{ $ref: "#/components/parameters/Workload" }]
+    put:
+      operationId: replaceSecrets
+      tags: [Workloads]
+      summary: Give secrets new values and restart
+      description: Only the secrets that are named change. The node gets them; Orbit does not store them.
+      x-orbit-scope: secrets:write
+      parameters: [{ $ref: "#/components/parameters/IfMatch" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [secrets, confirm]
+              properties:
+                secrets: { $ref: "#/components/schemas/SecretValues" }
+                confirm: { $ref: "#/components/schemas/Confirm" }
+      responses:
+        "202": { description: "The node has them and was asked to restart", content: { application/json: { schema: { $ref: "#/components/schemas/WorkloadResult" } } } }
+        default: { $ref: "#/components/responses/Error" }
+
+  /workloads/{workload}/start:
+    parameters: [{ $ref: "#/components/parameters/Workload" }]
+    post:
+      operationId: startWorkload
+      tags: [Operations]
+      summary: Start
+      description: Also tries again what had given up.
+      x-orbit-scope: workloads:operate
+      parameters: [{ $ref: "#/components/parameters/IfMatch" }]
+      responses:
+        "202": { description: "The node was asked", content: { application/json: { schema: { $ref: "#/components/schemas/WorkloadResult" } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /workloads/{workload}/stop:
+    parameters: [{ $ref: "#/components/parameters/Workload" }]
+    post:
+      operationId: stopWorkload
+      tags: [Operations]
+      summary: Stop
+      x-orbit-scope: workloads:operate
+      parameters: [{ $ref: "#/components/parameters/IfMatch" }]
+      requestBody: { $ref: "#/components/requestBodies/Confirmation" }
+      responses:
+        "202": { description: "The node was asked", content: { application/json: { schema: { $ref: "#/components/schemas/WorkloadResult" } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /workloads/{workload}/restart:
+    parameters: [{ $ref: "#/components/parameters/Workload" }]
+    post:
+      operationId: restartWorkload
+      tags: [Operations]
+      summary: Restart a workload that should be running
+      x-orbit-scope: workloads:operate
+      parameters: [{ $ref: "#/components/parameters/IfMatch" }]
+      requestBody: { $ref: "#/components/requestBodies/Confirmation" }
+      responses:
+        "202": { description: "The node was asked", content: { application/json: { schema: { $ref: "#/components/schemas/WorkloadResult" } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /workloads/{workload}/update:
+    parameters: [{ $ref: "#/components/parameters/Workload" }]
+    post:
+      operationId: updateWorkload
+      tags: [Operations]
+      summary: Move to the images of another blueprint, with automatic rollback
+      description: |
+        The blueprint has to be approved and may differ in the versions of the images only; otherwise the
+        answer is `not_an_update` and `PUT /workloads/{workload}` is the way.
+
+        The node downloads the images, stops the workload, backs up its data and starts the new version.
+        If that is not healthy within its start time and 5 minutes, the old images **and** the old data
+        come back. `update.in_progress` is true meanwhile, then `update.last` says how it ended. The
+        workload has to be running.
+      x-orbit-scope: workloads:deploy
+      parameters: [{ $ref: "#/components/parameters/IfMatch" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [blueprint_id, confirm]
+              properties:
+                blueprint_id: { $ref: "#/components/schemas/Id" }
+                confirm: { $ref: "#/components/schemas/Confirm" }
+      responses:
+        "202": { description: "The update has started", content: { application/json: { schema: { $ref: "#/components/schemas/WorkloadResult" } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /workloads/{workload}/rollback:
+    parameters: [{ $ref: "#/components/parameters/Workload" }]
+    post:
+      operationId: rollbackWorkload
+      tags: [Operations]
+      summary: Go back to images that ran before
+      description: |
+        Runs like an update: with a backup first, and undone when the old version is not healthy. Keeps
+        the data of today; to go back to older data, restore the backup from before the update. The images
+        still have to be in an approved blueprint of the account.
+      x-orbit-scope: workloads:deploy
+      parameters: [{ $ref: "#/components/parameters/IfMatch" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [version_id, confirm]
+              properties:
+                version_id: { type: integer, format: int64, minimum: 1, description: "One of `previous_versions` of the workload" }
+                confirm: { $ref: "#/components/schemas/Confirm" }
+      responses:
+        "202": { description: "The way back has started", content: { application/json: { schema: { $ref: "#/components/schemas/WorkloadResult" } } } }
+        default: { $ref: "#/components/responses/Error" }
+
+  /kept-workloads:
+    get:
+      operationId: listKeptWorkloads
+      tags: [Workloads]
+      summary: Removed workloads whose data is still on its node
+      x-orbit-scope: workloads:read
+      responses:
+        "200":
+          description: All of them
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [kept_workloads]
+                properties:
+                  kept_workloads: { type: array, items: { $ref: "#/components/schemas/KeptWorkload" } }
+        default: { $ref: "#/components/responses/Error" }
+  /kept-workloads/{workload}:
+    parameters: [{ $ref: "#/components/parameters/Workload" }]
+    delete:
+      operationId: deleteKeptWorkload
+      tags: [Workloads]
+      summary: Delete the data, secrets and backups for good
+      x-orbit-scope: workloads:delete
+      parameters: [{ $ref: "#/components/parameters/Confirm" }]
+      responses:
+        "202": { description: "The node was asked to delete them" }
+        default: { $ref: "#/components/responses/Error" }
+  /kept-workloads/{workload}/restore:
+    parameters: [{ $ref: "#/components/parameters/Workload" }]
+    post:
+      operationId: restoreKeptWorkload
+      tags: [Workloads]
+      summary: Install it again with its id, data, secrets and backups
+      x-orbit-scope: workloads:deploy
+      responses:
+        "202": { description: "The node was asked to run it", content: { application/json: { schema: { $ref: "#/components/schemas/WorkloadResult" } } } }
+        default: { $ref: "#/components/responses/Error" }
+
+  /workloads/{workload}/metrics:
+    parameters: [{ $ref: "#/components/parameters/Workload" }]
+    get:
+      operationId: getMetrics
+      tags: [Monitoring]
+      summary: History of what a workload used
+      description: The present numbers are `usage` of the workload.
+      x-orbit-scope: metrics:read
+      parameters:
+        - { name: range, in: query, schema: { type: string, enum: [1h, 6h, 24h, 7d], default: 1h } }
+      responses:
+        "200": { description: "Time without samples is missing", content: { application/json: { schema: { $ref: "#/components/schemas/Metrics" } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /workloads/{workload}/logs:
+    parameters: [{ $ref: "#/components/parameters/Workload" }]
+    get:
+      operationId: getLogs
+      tags: [Monitoring]
+      summary: Last lines of a container, or what is new since a cursor
+      description: |
+        With `after` the node waits up to 12 seconds for a new line. The lines come from the node; Orbit
+        does not store them. Programs sometimes write secrets into their log.
+      x-orbit-scope: logs:read
+      parameters:
+        - { name: container, in: query, description: "The first one if left out", schema: { type: string, maxLength: 40 } }
+        - { name: after, in: query, description: "`cursor` of the answer before", schema: { type: string, maxLength: 1000 } }
+      responses:
+        "200":
+          description: Lines, oldest first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [lines, cursor]
+                properties:
+                  lines: { type: array, items: { type: string } }
+                  cursor: { type: string, description: "Empty when the node cannot follow a log" }
+        default: { $ref: "#/components/responses/Error" }
+  /events:
+    get:
+      operationId: listEvents
+      tags: [Monitoring]
+      summary: What happened to the account and its workloads, oldest first
+      description: |
+        From the audit log, including what people and nodes did. Names and addresses of people are left out.
+        Keep `cursor` and ask again with it.
+      x-orbit-scope: events:read
+      parameters:
+        - { name: after, in: query, description: "`cursor` of the answer before; without it, from the beginning", schema: { type: string, maxLength: 200 } }
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Events after the cursor
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [events, cursor]
+                properties:
+                  events: { type: array, items: { $ref: "#/components/schemas/Event" } }
+                  cursor: { type: string, description: "For the next request. The same as before when there is nothing new." }
+        default: { $ref: "#/components/responses/Error" }
+
+  /workloads/{workload}/backup-schedule:
+    parameters: [{ $ref: "#/components/parameters/Workload" }]
+    put:
+      operationId: planBackups
+      tags: [Backups]
+      summary: Set or clear the hour of the daily backup
+      x-orbit-scope: backups:write
+      parameters: [{ $ref: "#/components/parameters/IfMatch" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [hour]
+              properties: { hour: { $ref: "#/components/schemas/BackupHour" } }
+      responses:
+        "202": { description: "Saved", content: { application/json: { schema: { $ref: "#/components/schemas/WorkloadResult" } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /workloads/{workload}/backups:
+    parameters: [{ $ref: "#/components/parameters/Workload" }]
+    get:
+      operationId: listBackups
+      tags: [Backups]
+      summary: Backups, as the node lists them
+      x-orbit-scope: backups:read
+      responses:
+        "200":
+          description: All of them
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [backups]
+                properties:
+                  backups: { type: array, items: { $ref: "#/components/schemas/Backup" } }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      operationId: createBackup
+      tags: [Backups]
+      summary: Back up now
+      description: The workload is off while its data is read. Backups are on the disk of the node.
+      x-orbit-scope: backups:write
+      requestBody: { $ref: "#/components/requestBodies/Confirmation" }
+      responses:
+        "202": { description: "Started. `backup.last_at` or `backup.problem` of the workload says how it ended." }
+        default: { $ref: "#/components/responses/Error" }
+  /workloads/{workload}/backups/{backup}:
+    parameters: [{ $ref: "#/components/parameters/Workload" }, { $ref: "#/components/parameters/Backup" }]
+    delete:
+      operationId: deleteBackup
+      tags: [Backups]
+      summary: Delete a backup
+      x-orbit-scope: backups:delete
+      parameters: [{ $ref: "#/components/parameters/Confirm" }]
+      responses:
+        "202": { description: "The node deletes it" }
+        default: { $ref: "#/components/responses/Error" }
+  /workloads/{workload}/backups/{backup}/test:
+    parameters: [{ $ref: "#/components/parameters/Workload" }, { $ref: "#/components/parameters/Backup" }]
+    post:
+      operationId: testBackup
+      tags: [Backups]
+      summary: Start a copy from a backup, without network, and remove it again
+      x-orbit-scope: backups:write
+      responses:
+        "202": { description: "Started. `tested_at` or `test_problem` of the backup says how it ended." }
+        default: { $ref: "#/components/responses/Error" }
+  /workloads/{workload}/backups/{backup}/restore:
+    parameters: [{ $ref: "#/components/parameters/Workload" }, { $ref: "#/components/parameters/Backup" }]
+    post:
+      operationId: restoreBackup
+      tags: [Backups]
+      summary: Replace the data with a backup
+      description: The present data becomes a backup first and comes back if this fails.
+      x-orbit-scope: backups:restore
+      requestBody: { $ref: "#/components/requestBodies/Confirmation" }
+      responses:
+        "202": { description: "Started" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /nodes/{node}/registries:
+    parameters: [{ $ref: "#/components/parameters/Node" }]
+    get:
+      operationId: listRegistries
+      tags: [Registries]
+      summary: Logins that the account saved on a node
+      x-orbit-scope: registries:manage
+      responses:
+        "200":
+          description: Without passwords
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [registries]
+                properties:
+                  registries: { type: array, items: { $ref: "#/components/schemas/Registry" } }
+        default: { $ref: "#/components/responses/Error" }
+  /nodes/{node}/registries/{host}:
+    parameters:
+      - $ref: "#/components/parameters/Node"
+      - { name: host, in: path, required: true, description: "Name of the registry, such as registry.example.com", schema: { type: string, maxLength: 253 } }
+    put:
+      operationId: saveRegistry
+      tags: [Registries]
+      summary: Save or replace a login for a private registry
+      description: |
+        The node tries it and keeps it only when the registry accepts it. Orbit does not store it. An
+        approved blueprint of the account has to use this registry. A node has one login for a registry; one
+        that somebody else saved is not replaced (`registry_conflict`). Use a login that can only read.
+      x-orbit-scope: registries:manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [username, password]
+              properties:
+                username: { type: string, minLength: 1, maxLength: 200, pattern: "^[^:]+$" }
+                password: { type: string, minLength: 1, maxLength: 8192, writeOnly: true, description: "Password or token" }
+      responses:
+        "204": { description: "The registry accepted it" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: deleteRegistry
+      tags: [Registries]
+      summary: Delete a login of the account
+      x-orbit-scope: registries:manage
+      parameters: [{ $ref: "#/components/parameters/Confirm" }]
+      responses:
+        "204": { description: "Deleted" }
+        default: { $ref: "#/components/responses/Error" }
+
+components:
+  securitySchemes:
+    serviceCredential:
+      type: http
+      scheme: bearer
+      bearerFormat: chv_...
+      description: Credential of a service account. An administrator creates and revokes it.
+
+  parameters:
+    Node: { name: node, in: path, required: true, schema: { $ref: "#/components/schemas/Id" } }
+    Blueprint: { name: blueprint, in: path, required: true, schema: { $ref: "#/components/schemas/Id" } }
+    Workload: { name: workload, in: path, required: true, schema: { $ref: "#/components/schemas/Id" } }
+    Backup: { name: backup, in: path, required: true, schema: { $ref: "#/components/schemas/Id" } }
+    Limit: { name: limit, in: query, description: "Most entries of an answer", schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+    Cursor: { name: cursor, in: query, description: "`next_cursor` of the page before", schema: { type: string, maxLength: 200 } }
+    Confirm:
+      name: confirm
+      in: query
+      required: true
+      description: Has to be true, because this cannot be undone or interrupts something.
+      schema: { type: boolean, const: true }
+    IfMatch:
+      name: If-Match
+      in: header
+      description: |
+        `revision` of the workload that you saw. If it changed since then, nothing happens and the answer
+        is `revision_mismatch`. Quotes around the number are allowed.
+      schema: { type: string, examples: ["7"] }
+
+  requestBodies:
+    Confirmation:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [confirm]
+            properties: { confirm: { $ref: "#/components/schemas/Confirm" } }
+
+  responses:
+    Error:
+      description: |
+        Every error has this form. The status and `code` belong together:
+
+        | Status | Codes |
+        | --- | --- |
+        | 400 | `invalid_request`, `confirmation_required` |
+        | 401 | `unauthorized` |
+        | 403 | `service_api_disabled`, `account_disabled`, `network_denied`, `scope_denied`, `access_denied` |
+        | 404 | `not_found` |
+        | 409 | `already_exists`, `blueprint_not_approved`, `quota_exceeded`, `node_offline`, `node_not_ready`, `no_capacity`, `busy`, `not_running`, `no_change`, `not_an_update`, `registry_conflict`, `refused_by_node`, `conflict` |
+        | 412 | `revision_mismatch` |
+        | 429 | `rate_limited` |
+        | 500 | `internal_error` |
+        | 502 | `node_error` |
+        | 504 | `node_timeout` |
+
+        Repeat 429 after `Retry-After`; repeat 500, 502, 504, `node_offline` and `busy` later with longer
+        and longer breaks. After 502 and 504 read the workload first: the node may have done it.
+      headers:
+        Orbit-Request-Id: { description: "Same as `request_id`", schema: { type: string } }
+        Retry-After: { description: "Seconds; with 429 only", schema: { type: integer } }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example:
+            error: { code: quota_exceeded, message: "The quota of this account allows 4096 MB of memory; this would need 4608 MB", request_id: req_0123456789abcdef01234567 }
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, request_id]
+          properties:
+            code: { $ref: "#/components/schemas/ErrorCode" }
+            message: { type: string, description: "For people; the text can change" }
+            request_id: { type: string, description: "Find it again in the audit log of Orbit" }
+    ErrorCode:
+      type: string
+      enum: [invalid_request, confirmation_required, unauthorized, service_api_disabled, account_disabled, network_denied, scope_denied, access_denied, not_found, already_exists, blueprint_not_approved, quota_exceeded, node_offline, node_not_ready, no_capacity, busy, not_running, no_change, not_an_update, registry_conflict, refused_by_node, conflict, revision_mismatch, rate_limited, internal_error, node_error, node_timeout]
+      x-extensible-enum: true
+      description: |
+        Decide by this. An unknown code means what its status means.
+        `account_disabled`: also when the administrator who vouches for the account lost the right to.
+        `access_denied`: an access rule of Orbit forbids that administrator this node.
+        `node_not_ready`: the owner has not set up or allowed something, or the agents are too old.
+        `busy`: another change is not finished yet.
+        `refused_by_node`: the node said no, the message says why.
+    Scope:
+      type: string
+      enum: ["nodes:read", "blueprints:read", "blueprints:propose", "workloads:read", "workloads:deploy", "workloads:operate", "workloads:delete", "secrets:write", "metrics:read", "logs:read", "events:read", "backups:read", "backups:write", "backups:restore", "backups:delete", "registries:manage"]
+      x-extensible-enum: true
+      description: No scope includes another. Creating accounts, credentials and approvals has no scope.
+    Id: { type: string, minLength: 1, maxLength: 64, pattern: "^[A-Za-z0-9_-]+$", description: "Made by Orbit; do not take it apart" }
+    Reference: { type: string, minLength: 1, maxLength: 100, pattern: "^[A-Za-z0-9][A-Za-z0-9._:/-]*$", description: "Your own id of the workload, unique in the account" }
+    Name: { type: string, minLength: 1, maxLength: 60, description: "For people; without quotes, %, $, \\ and `" }
+    Confirm: { type: boolean, const: true, description: "Has to be true" }
+    NextCursor: { type: [string, "null"], description: "For the next page; null on the last one" }
+    Labels: { type: array, maxItems: 20, items: { type: string, maxLength: 60 }, description: "The node needs all of them" }
+    BackupHour: { type: [integer, "null"], minimum: 0, maximum: 23, description: "In the time of the node; null for no daily backup" }
+    SecretValues:
+      type: object
+      maxProperties: 100
+      additionalProperties: { type: string, maxLength: 8192 }
+      writeOnly: true
+      description: Values by name. Orbit makes up a value for an empty one.
+    ParameterValues:
+      type: object
+      maxProperties: 50
+      additionalProperties: { type: string, maxLength: 2000 }
+      description: Answers to the parameters of the blueprint, numbers as text. Not for secrets.
+
+    Service:
+      type: object
+      required: [api_version, orbit_version, account, quota, usage]
+      properties:
+        api_version: { type: string, examples: [1.0.0] }
+        orbit_version: { type: string }
+        account:
+          type: object
+          required: [id, name, scopes, credential_expires_at]
+          properties:
+            id: { $ref: "#/components/schemas/Id" }
+            name: { type: string }
+            scopes: { type: array, items: { $ref: "#/components/schemas/Scope" } }
+            credential_expires_at: { type: string, format: date-time }
+        quota: { $ref: "#/components/schemas/Quota" }
+        usage: { $ref: "#/components/schemas/QuotaUsage" }
+    Quota:
+      type: object
+      required: [workloads, memory_mb, cpus, pids, ports, data_mb, backups]
+      description: |
+        Limits are reserved, so stopped workloads count in full. Kept data counts as a workload.
+      properties:
+        workloads: { type: integer, minimum: 0 }
+        memory_mb: { type: integer, minimum: 0 }
+        cpus: { type: number, minimum: 0 }
+        pids: { type: integer, minimum: 0 }
+        ports: { type: integer, minimum: 0, description: "Endpoints of all workloads" }
+        data_mb: { type: integer, minimum: 0, description: "Size of the volumes, which nodes measure about once an hour. Above it, deploying, starting and backing up are refused; running workloads are not stopped." }
+        backups: { type: integer, minimum: 0, description: "Backups made on request for each workload; those Orbit makes by itself do not count" }
+    QuotaUsage:
+      type: object
+      required: [workloads, memory_mb, cpus, pids, ports, data_mb]
+      properties:
+        workloads: { type: integer }
+        memory_mb: { type: integer }
+        cpus: { type: number }
+        pids: { type: integer }
+        ports: { type: integer }
+        data_mb: { type: integer, description: "Only what nodes report right now" }
+
+    Node:
+      type: object
+      required: [id, name, status, labels, features]
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        name: { type: string }
+        status:
+          type: string
+          enum: [ready, offline, not_ready]
+          x-extensible-enum: true
+        message: { type: string, description: "Why it is not ready" }
+        labels: { type: array, items: { type: string } }
+        architecture: { type: string, examples: [amd64, arm64] }
+        cpus: { type: integer, description: "Processor cores for all workloads of the node" }
+        cpu_percent: { type: number, description: "How busy the whole node is" }
+        memory_mb: { type: integer, description: "For all workloads of the node together" }
+        memory_free_mb: { type: integer, description: "What its running workloads leave of that" }
+        disk_free_mb: { type: integer }
+        features:
+          type: array
+          items: { type: string, enum: [udp, updates, registries, lifecycle, copies], x-extensible-enum: true }
+          description: What the agents of the node understand
+    Placement:
+      type: object
+      required: [node_id, node_name, fits, recommended]
+      properties:
+        node_id: { $ref: "#/components/schemas/Id" }
+        node_name: { type: string }
+        fits: { type: boolean }
+        recommended: { type: boolean, description: "True for the best one" }
+        reason: { type: string, description: "Why it does not fit" }
+
+    BlueprintStatus:
+      type: string
+      enum: [pending, approved, rejected, revoked]
+      x-extensible-enum: true
+      description: Workloads of a revoked blueprint go on, but cannot be deployed, changed, started or restarted with it.
+    Blueprint:
+      type: object
+      required: [id, status, created_at, spec]
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        status: { $ref: "#/components/schemas/BlueprintStatus" }
+        note: { type: string, description: "What the administrator said about the decision" }
+        created_at: { type: string, format: date-time }
+        decided_at: { type: string, format: date-time }
+        spec: { $ref: "#/components/schemas/BlueprintSpec" }
+    BlueprintResult:
+      type: object
+      required: [blueprint]
+      properties: { blueprint: { $ref: "#/components/schemas/Blueprint" } }
+    BlueprintSpec:
+      type: object
+      additionalProperties: false
+      required: [name, version, containers]
+      description: |
+        Everything that is not here cannot be asked for: privileged mode, added capabilities, the network or
+        processes of the node, its folders, the socket or raw options of the runtime.
+      properties:
+        name: { $ref: "#/components/schemas/Name" }
+        version: { type: string, minLength: 1, maxLength: 100, pattern: "^[A-Za-z0-9][A-Za-z0-9._+-]*$" }
+        description: { type: string, maxLength: 500 }
+        containers: { type: array, minItems: 1, maxItems: 8, items: { $ref: "#/components/schemas/Container" }, description: "They share a private network and reach each other by name. They start in this order." }
+        endpoints: { type: array, maxItems: 40, items: { $ref: "#/components/schemas/EndpointSpec" } }
+        parameters: { type: array, maxItems: 50, items: { $ref: "#/components/schemas/Parameter" } }
+    Container:
+      type: object
+      additionalProperties: false
+      required: [name, image, resources]
+      properties:
+        name: { type: string, pattern: "^[a-z0-9]([a-z0-9_-]{0,38}[a-z0-9])?$" }
+        image: { type: string, maxLength: 400, pattern: "@sha256:[0-9a-f]{64}$", description: "Full name with registry and digest. Orbit does not look up tags here." }
+        tag: { type: string, maxLength: 128, description: "For people; the digest decides what runs" }
+        args: { type: array, maxItems: 50, items: { type: string, minLength: 1, maxLength: 1000 }, description: "Without quotes, %, $, \\, ` and ;" }
+        env: { type: object, additionalProperties: { type: string, maxLength: 2000 }, description: "Without quotes, %, $, \\ and `. Not for secrets: administrators see it." }
+        secrets:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [env, name]
+            properties:
+              env: { type: string, description: "Environment variable" }
+              name: { type: string, pattern: "^[a-z0-9]{1,20}$", description: "Containers that name the same secret share it" }
+        user: { type: integer, minimum: 0, maximum: 65535, default: 0, description: "User id inside the container. 0 is the one that the image names; images that run as root are then refused." }
+        root: { type: boolean, default: false, description: "Root inside the container, with a short fixed list of capabilities. The administrator has to allow it separately." }
+        writable: { type: boolean, default: false, description: "The program may change its own files until the container ends" }
+        resources: { $ref: "#/components/schemas/Resources" }
+        health:
+          type: object
+          additionalProperties: false
+          required: [command]
+          description: Without one, a program that runs counts as healthy, also after an update.
+          properties:
+            command: { type: array, minItems: 1, maxItems: 20, items: { type: string, pattern: "^[A-Za-z0-9_./:=@,+-]{1,200}$" }, description: "Ends with 0 when all is well" }
+            interval_seconds: { type: integer, minimum: 5, maximum: 3600, default: 30 }
+            start_seconds: { type: integer, minimum: 1, maximum: 3600, default: 300 }
+        volumes:
+          type: array
+          maxItems: 10
+          items:
+            type: object
+            additionalProperties: false
+            required: [name, path]
+            properties:
+              name: { type: string, pattern: "^[a-z0-9]{1,20}$" }
+              path: { type: string, maxLength: 200, description: "Folder in the container" }
+        ports:
+          type: array
+          maxItems: 20
+          items:
+            type: object
+            additionalProperties: false
+            required: [port]
+            properties:
+              port: { type: integer, minimum: 1, maximum: 65535, description: "Inside the container" }
+              protocol: { $ref: "#/components/schemas/Protocol" }
+        stop_seconds: { type: integer, minimum: 1, maximum: 300, default: 30 }
+        stop_signal: { type: string, enum: [SIGTERM, SIGINT, SIGQUIT, SIGHUP, SIGUSR1, SIGUSR2], description: "The one that the image names if left out" }
+        restart: { type: string, enum: [always, on-failure, "no"], default: always }
+    Protocol: { type: string, enum: [tcp, udp], default: tcp }
+    Resources:
+      type: object
+      additionalProperties: false
+      required: [memory_mb, cpus, pids]
+      properties:
+        memory_mb: { type: integer, minimum: 32, maximum: 1048576 }
+        cpus: { type: number, minimum: 0.1, maximum: 256 }
+        pids: { type: integer, minimum: 16, maximum: 32768 }
+    ResourceOverrides:
+      type: object
+      maxProperties: 8
+      description: Other limits than the blueprint has, by container. What is left out stays.
+      additionalProperties:
+        type: object
+        additionalProperties: false
+        properties:
+          memory_mb: { type: integer, minimum: 32, maximum: 1048576 }
+          cpus: { type: number, minimum: 0.1, maximum: 256 }
+          pids: { type: integer, minimum: 16, maximum: 32768 }
+    EndpointSpec:
+      type: object
+      additionalProperties: false
+      required: [name, container, container_port, port]
+      properties:
+        name: { $ref: "#/components/schemas/Name" }
+        container: { type: string }
+        container_port: { type: integer, minimum: 1, maximum: 65535, description: "One of the ports of the container" }
+        port: { type: integer, minimum: 1024, maximum: 65535, description: "Wish for the port in the tailnet. If it is taken on the node, the next free one is used; the workload says which." }
+        protocol: { $ref: "#/components/schemas/Protocol" }
+        web: { type: boolean, default: false, description: "For browsers. Orbit adds HTTPS with a certificate. TCP only." }
+    Parameter:
+      type: object
+      additionalProperties: false
+      required: [key, container, env, type]
+      description: A setting that each deployment may choose, within what the administrator approved.
+      properties:
+        key: { type: string, pattern: "^[a-z][a-z0-9_]{0,39}$" }
+        label: { type: string, maxLength: 60 }
+        container: { type: string }
+        env: { type: string, description: "Environment variable that gets the value. The container must not set it elsewhere." }
+        type: { type: string, enum: [string, integer] }
+        pattern: { type: string, maxLength: 200, description: "RE2 expression that the whole value has to match. Required for string." }
+        min: { type: integer, description: "Required for integer" }
+        max: { type: integer, description: "Required for integer" }
+        default: { type: string }
+        required: { type: boolean, default: false }
+
+    Deployment:
+      type: object
+      additionalProperties: false
+      required: [reference, name, blueprint_id]
+      properties:
+        reference: { $ref: "#/components/schemas/Reference" }
+        name: { $ref: "#/components/schemas/Name" }
+        blueprint_id: { $ref: "#/components/schemas/Id" }
+        placement:
+          type: object
+          additionalProperties: false
+          properties:
+            node_id: { $ref: "#/components/schemas/Id" }
+            node_labels: { $ref: "#/components/schemas/Labels" }
+        parameters: { $ref: "#/components/schemas/ParameterValues" }
+        secrets: { $ref: "#/components/schemas/SecretValues" }
+        resources: { $ref: "#/components/schemas/ResourceOverrides" }
+        backup_hour: { $ref: "#/components/schemas/BackupHour", description: "4 if left out" }
+    WorkloadChange:
+      type: object
+      additionalProperties: false
+      required: [blueprint_id, confirm]
+      properties:
+        name: { $ref: "#/components/schemas/Name" }
+        blueprint_id: { $ref: "#/components/schemas/Id" }
+        parameters: { $ref: "#/components/schemas/ParameterValues", description: "All of them; what is left out goes back to its default" }
+        secrets: { $ref: "#/components/schemas/SecretValues", description: "Needed for secrets that are new" }
+        resources: { $ref: "#/components/schemas/ResourceOverrides", description: "What is left out goes back to the blueprint" }
+        confirm: { $ref: "#/components/schemas/Confirm" }
+
+    WorkloadState:
+      type: string
+      enum: [pending, unknown, downloading, starting, backing_up, restoring, updating, running, unhealthy, stopping, stopped, failed, removed]
+      x-extensible-enum: true
+      description: |
+        `running` means running and healthy. `pending`: the node has not confirmed the present revision.
+        `unknown`: the node does not report right now.
+    Workload:
+      type: object
+      required: [id, reference, name, node_id, blueprint_id, revision, desired_state, state, created_at, containers, endpoints, backup, update, previous_versions, usage]
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        reference: { $ref: "#/components/schemas/Reference" }
+        name: { type: string }
+        node_id: { $ref: "#/components/schemas/Id" }
+        blueprint_id: { type: [string, "null"], description: "Null after an administrator changed the settings or went to other images in the dashboard" }
+        revision: { type: integer, format: int64, description: "Counts up with every change; for If-Match" }
+        desired_state: { type: string, enum: [running, stopped, removed], x-extensible-enum: true }
+        state: { $ref: "#/components/schemas/WorkloadState" }
+        message: { type: string, description: "What there is to say about the state" }
+        created_at: { type: string, format: date-time }
+        started_at: { type: string, format: date-time }
+        containers:
+          type: array
+          items:
+            type: object
+            required: [name, image, resources, root, restart]
+            properties:
+              name: { type: string }
+              image: { type: string, description: "What runs. During an update that is the old one." }
+              tag: { type: string }
+              resources: { $ref: "#/components/schemas/Resources" }
+              root: { type: boolean }
+              restart: { type: string }
+        endpoints: { type: array, items: { $ref: "#/components/schemas/Endpoint" } }
+        backup:
+          type: object
+          required: [has_data, hour]
+          properties:
+            has_data: { type: boolean, description: "False without volumes; then there is nothing to back up" }
+            hour: { $ref: "#/components/schemas/BackupHour" }
+            last_at: { type: string, format: date-time }
+            problem: { type: string, description: "Why the last backup, restore or test did not work" }
+            testing: { type: string, description: "Id of the backup that is being tested" }
+        update:
+          type: object
+          required: [in_progress]
+          properties:
+            in_progress: { type: boolean }
+            last:
+              type: object
+              required: [succeeded, at]
+              properties:
+                succeeded: { type: boolean, description: "False when the old images and data came back" }
+                message: { type: string }
+                at: { type: string, format: date-time }
+        previous_versions:
+          type: array
+          description: Images to which `/rollback` can go, newest first, at most 5
+          items:
+            type: object
+            required: [id, until, images]
+            properties:
+              id: { type: integer, format: int64 }
+              until: { type: string, format: date-time }
+              images: { type: object, additionalProperties: { type: string }, description: "By container" }
+        usage: { type: array, items: { $ref: "#/components/schemas/Usage" }, description: "Right now; containers that do not run are missing" }
+        data_bytes: { type: integer, format: int64, description: "Size of the volumes, measured about once an hour" }
+    WorkloadResult:
+      type: object
+      required: [workload]
+      properties: { workload: { $ref: "#/components/schemas/Workload" } }
+    Endpoint:
+      type: object
+      required: [name, protocol, port, web, open, reach]
+      properties:
+        name: { type: string }
+        protocol: { $ref: "#/components/schemas/Protocol" }
+        address: { type: string, description: "Name of the node in the tailnet. Missing until the node has said it." }
+        port: { type: integer }
+        web: { type: boolean, description: "True: https://address:port" }
+        open: { type: boolean, description: "The node confirmed that the tailnet reaches it" }
+        message: { type: string, description: "Why it is not open" }
+        reach: { type: string, enum: [tailnet, home, public], x-extensible-enum: true, description: "How far an administrator let it open" }
+    Usage:
+      type: object
+      required: [container, memory_bytes, pids, restarts]
+      properties:
+        container: { type: string }
+        cpu_percent: { type: number, description: "100 is one processor core" }
+        memory_bytes: { type: integer, format: int64 }
+        pids: { type: integer }
+        restarts: { type: integer, description: "How often it ended by itself" }
+        network_bytes_per_second: { type: number, description: "Both directions together" }
+    KeptWorkload:
+      type: object
+      required: [id, reference, name, node_id, kept_at]
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        reference: { $ref: "#/components/schemas/Reference" }
+        name: { type: string }
+        node_id: { $ref: "#/components/schemas/Id" }
+        kept_at: { type: string, format: date-time }
+    Metrics:
+      type: object
+      required: [range, bucket_seconds, from, to, points]
+      properties:
+        range: { type: string }
+        bucket_seconds: { type: integer }
+        from: { type: string, format: date-time }
+        to: { type: string, format: date-time }
+        points:
+          type: array
+          items:
+            type: object
+            required: [at, cpu_percent_avg, cpu_percent_max, memory_bytes_avg, memory_bytes_max, network_bytes_per_second]
+            properties:
+              at: { type: string, format: date-time }
+              cpu_percent_avg: { type: number }
+              cpu_percent_max: { type: number }
+              memory_bytes_avg: { type: number }
+              memory_bytes_max: { type: number }
+              network_bytes_per_second: { type: number }
+    Backup:
+      type: object
+      required: [id, created_at, kind, bytes]
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        created_at: { type: string, format: date-time }
+        kind: { type: string, enum: [daily, manual, before_restore, before_update, copied], x-extensible-enum: true }
+        bytes: { type: integer, format: int64 }
+        images: { type: object, additionalProperties: { type: string }, description: "What ran then, by container" }
+        tested_at: { type: string, format: date-time, description: "When a copy last started from it" }
+        test_problem: { type: string }
+    Registry:
+      type: object
+      required: [host, username]
+      properties:
+        host: { type: string }
+        username: { type: string }
+    Event:
+      type: object
+      required: [id, at, type, actor, outcome]
+      properties:
+        id: { type: string }
+        at: { type: string, format: date-time }
+        type:
+          type: string
+          x-extensible-enum: true
+          enum: [account.changed, credential.created, credential.revoked, blueprint.proposed, blueprint.approved, blueprint.rejected, blueprint.revoked, blueprint.deleted, workload.installed, workload.changed, workload.started, workload.stopped, workload.restarted, workload.secrets_changed, workload.removed, workload.brought_back, workload.data_deleted, workload.update_started, workload.updated, workload.update_undone, workload.backup_planned, workload.backup_made, workload.backup_tested, workload.backup_deleted, workload.restored, workload.exposed, workload.unexposed, registry.saved, registry.deleted]
+        actor: { type: string, enum: [service, person, node, system], x-extensible-enum: true }
+        outcome: { type: string, enum: [success, failure, denied], x-extensible-enum: true }
+        resource_id: { type: string, description: "Workload, blueprint, credential or registry" }
+        node_id: { type: string }
+        message: { type: string }
+        request_id: { type: string, description: "Of the request that caused it" }
