@@ -18,7 +18,7 @@ type Writer interface {
 type Entry struct {
 	ActorUserID  *string
 	ActorEmail   string
-	ActorType    string // "user", "agent", "system", "mcp"
+	ActorType    string // "user", "agent", "system", "mcp", "service"
 	DeviceID     *string
 	Action       string
 	ResourceType string
@@ -27,6 +27,9 @@ type Entry struct {
 	IPAddress    string
 	UserAgent    string
 	Details      map[string]any
+	// ServiceAccountID is the account that this is about. An entry about a workload
+	// gets that of its owner without being told.
+	ServiceAccountID string
 }
 
 type Recorder struct {

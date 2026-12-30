@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/vctr/compute-hub/services/core/internal/model"
 	"github.com/vctr/compute-hub/services/core/internal/store"
 	"github.com/vctr/compute-hub/services/core/internal/workloads"
 )
@@ -32,7 +33,7 @@ func (s *Server) kept(w http.ResponseWriter, r *http.Request) (store.WorkloadRow
 		writeError(w, http.StatusNotFound, "not_found", "There is no such data on this device")
 		return store.WorkloadRow{}, false
 	}
-	return list[i], true
+	return list[i], serviceMayChange(w, r, list[i])
 }
 
 // handleBringBack installs a workload again under its old id, so that it finds its
@@ -52,10 +53,17 @@ func (s *Server) handleBringBack(w http.ResponseWriter, r *http.Request) {
 	if !s.confirmPassword(w, r, req.Password) {
 		return
 	}
+	s.bringBack(w, r, dev)
+}
+
+func (s *Server) bringBack(w http.ResponseWriter, r *http.Request, dev model.Device) {
 	s.workloads.change.Lock()
 	defer s.workloads.change.Unlock()
 	row, ok := s.kept(w, r)
 	if !ok {
+		return
+	}
+	if serviceFrom(r) != nil && (!s.stillApproved(w, r, row) || !s.withinQuota(w, r, row, true)) {
 		return
 	}
 	account, ok := s.readyAccount(w, r, dev, row.Template == "", featuresFor(row.Workload)...)
@@ -88,7 +96,7 @@ func (s *Server) handleBringBack(w http.ResponseWriter, r *http.Request) {
 	}
 	s.auditSecurity(r, dev.ID, "workload.brought_back", "workload", row.ID, map[string]any{"name": row.Name})
 	s.pushWorkloads(r.Context(), dev.ID)
-	writeJSON(w, http.StatusAccepted, map[string]any{"workload": s.viewWorkload(row)})
+	s.answerWorkload(w, r, http.StatusAccepted, row)
 }
 
 // handleDeleteKept asks the device to delete the data. The entry stays in the list

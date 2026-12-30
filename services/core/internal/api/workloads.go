@@ -150,6 +150,8 @@ type workloadView struct {
 	Previous []store.PastVersion `json:"previous,omitempty"`
 	// Copy is the last copy to another device since Orbit started.
 	Copy *copyView `json:"copy,omitempty"`
+	// Service is the name of the service account that owns it, if one does.
+	Service string `json:"service,omitempty"`
 }
 
 // containerView leaves the settings out: not everybody who sees the workload
@@ -210,7 +212,7 @@ func reachName(reach string) string { return cmp.Or(reach, "tailnet") }
 func (s *Server) viewWorkload(w store.WorkloadRow) workloadView {
 	v := workloadView{ID: w.ID, Name: w.Name, Template: w.Template, Wanted: w.Wanted, State: "unknown",
 		MemoryMB: w.MemoryMB(), CreatedAt: w.CreatedAt, Access: []workloadAccessView{}, HasData: w.HasData(), BackupHour: w.BackupHour,
-		Updating: w.Update != nil, LastUpdate: w.LastUpdate}
+		Updating: w.Update != nil, LastUpdate: w.LastUpdate, Service: w.ServiceName}
 	// Before its update has worked, the old version is what runs.
 	for _, c := range w.Before().Containers {
 		v.Containers = append(v.Containers, containerView{Name: c.Name, Image: c.Image, MemoryMB: c.MemoryMB, Root: c.Root, Tag: c.Tag, CPUs: c.CPUs, PIDs: c.PIDs, Restart: cmp.Or(c.Restart, "always")})
@@ -304,7 +306,7 @@ func (s *Server) workload(w http.ResponseWriter, r *http.Request) (store.Workloa
 		writeError(w, http.StatusNotFound, "not_found", "Workload not found")
 		return store.WorkloadRow{}, false
 	}
-	return list[i], true
+	return list[i], serviceMayChange(w, r, list[i])
 }
 
 func (s *Server) handleListWorkloads(w http.ResponseWriter, r *http.Request) {
@@ -427,7 +429,10 @@ func confirmed(w http.ResponseWriter, r *http.Request, what string) bool {
 	var req struct {
 		Confirm bool `json:"confirm"`
 	}
-	if err := decodeJSON(r, &req); err != nil {
+	// The Service API has no body in DELETE, because not everything passes one on.
+	if serviceFrom(r) != nil && r.Method == http.MethodDelete {
+		req.Confirm = r.URL.Query().Get("confirm") == "true"
+	} else if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_body", "Invalid JSON payload")
 		return false
 	}
@@ -559,7 +564,11 @@ type installation struct {
 	name, template string
 	secrets        map[string]string
 	details        map[string]any // for the audit log
-	build          func(usedHosts map[int]bool, usedPorts map[workloads.Door]bool) ([]workloads.Container, []workloads.Access, error)
+	// Of a service: where the settings come from, its name for a new workload, and
+	// the hour of the backup if it chose one.
+	blueprint, reference string
+	backupHour           **int
+	build                func(usedHosts map[int]bool, usedPorts map[workloads.Door]bool) ([]workloads.Container, []workloads.Access, error)
 }
 
 func (s *Server) install(w http.ResponseWriter, r *http.Request, dev model.Device, in installation) {
@@ -577,7 +586,18 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request, dev model.Devic
 	hour := defaultBackupHour
 	row := store.WorkloadRow{
 		Workload: workloads.Workload{ID: auth.GenerateID("wl"), Revision: 1, Wanted: workloads.Running, BackupHour: &hour},
-		DeviceID: dev.ID, Template: in.template, CreatedBy: userFromCtx(r).Email, CreatedAt: time.Now().UTC(),
+		DeviceID: dev.ID, Template: in.template, CreatedBy: actorName(r), CreatedAt: time.Now().UTC(),
+		Reference: in.reference,
+	}
+	if in.backupHour != nil {
+		row.BackupHour = *in.backupHour
+	}
+	caller := serviceFrom(r)
+	if caller != nil {
+		row.ServiceAccountID, row.ServiceName = caller.account.ID, caller.account.Name
+	}
+	if in.reference != "" && s.sameReference(w, r, in.reference, in.blueprint) {
+		return
 	}
 	if in.change != "" {
 		i := slices.IndexFunc(list, func(o store.WorkloadRow) bool { return o.ID == in.change })
@@ -586,6 +606,9 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request, dev model.Devic
 			return
 		}
 		row = list[i]
+		if !serviceMayChange(w, r, row) {
+			return
+		}
 		if row.Update != nil {
 			writeError(w, http.StatusConflict, "being_updated", "An update of this workload is not finished yet")
 			return
@@ -602,8 +625,13 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request, dev model.Devic
 	}
 	before := row
 	row.Name, row.Containers, row.Access = strings.TrimSpace(in.name), containers, access
+	row.BlueprintID = in.blueprint
 	if in.change != "" {
-		row.Access = keepReach(before, row)
+		// An administrator opened a port for this program. A service that puts
+		// another one behind it has to ask again.
+		if caller == nil || samePrograms(before.Containers, containers) {
+			row.Access = keepReach(before, row)
+		}
 		row.Remember(before.Containers, time.Now())
 	}
 	if err := row.Validate(); err != nil {
@@ -613,21 +641,15 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request, dev model.Devic
 	if _, ok := s.readyAccount(w, r, dev, in.template == "", featuresFor(row.Workload)...); !ok {
 		return
 	}
+	if caller != nil && (!s.stillApproved(w, r, row) || !s.withinQuota(w, r, row, in.change == "")) {
+		return
+	}
 	if msg := room(account, list, row.MemoryMB()); msg != "" && row.Wanted == workloads.Running {
 		writeError(w, http.StatusConflict, "no_room", msg)
 		return
 	}
-	// The values go straight to the device. Orbit keeps no copy of them.
-	if len(in.secrets) > 0 {
-		var res struct {
-			Error string `json:"error"`
-		}
-		raw, err := s.hub.Request(r.Context(), hub.WorkloadSlot(dev.ID), auth.GenerateID("inf"), "workload_secrets",
-			map[string]any{"id": row.ID, "secrets": in.secrets}, 30*time.Second)
-		if err != nil || json.Unmarshal(raw, &res) != nil || res.Error != "" {
-			writeError(w, http.StatusBadGateway, "secrets_failed", "The device could not store the secrets. Nothing was changed. "+res.Error)
-			return
-		}
+	if !s.sendSecrets(w, r, row, in.secrets) {
+		return
 	}
 	save, action := s.store.CreateWorkload, "workload.installed"
 	if in.change != "" {
@@ -640,7 +662,37 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request, dev model.Devic
 	in.details["name"], in.details["memory_mb"] = row.Name, row.MemoryMB()
 	s.auditSecurity(r, dev.ID, action, "workload", row.ID, in.details)
 	s.pushWorkloads(r.Context(), dev.ID)
-	writeJSON(w, http.StatusAccepted, map[string]any{"workload": s.viewWorkload(row)})
+	s.answerWorkload(w, r, http.StatusAccepted, row)
+}
+
+func samePrograms(before, after []workloads.Container) bool {
+	return slices.EqualFunc(before, after, func(a, b workloads.Container) bool { return a.Name == b.Name && repo(a.Image) == repo(b.Image) })
+}
+
+// sendSecrets passes the values straight to the device. Orbit keeps no copy of them.
+func (s *Server) sendSecrets(w http.ResponseWriter, r *http.Request, row store.WorkloadRow, secrets map[string]string) bool {
+	if len(secrets) == 0 {
+		return true
+	}
+	var res struct {
+		Error string `json:"error"`
+	}
+	raw, err := s.hub.Request(r.Context(), hub.WorkloadSlot(row.DeviceID), auth.GenerateID("inf"), "workload_secrets",
+		map[string]any{"id": row.ID, "secrets": secrets}, 30*time.Second)
+	if err != nil || json.Unmarshal(raw, &res) != nil || res.Error != "" {
+		writeError(w, http.StatusBadGateway, "secrets_failed", "The device could not store the secrets. Nothing was changed. "+res.Error)
+		return false
+	}
+	return true
+}
+
+// answerWorkload describes a workload to whoever asked, in the form of their API.
+func (s *Server) answerWorkload(w http.ResponseWriter, r *http.Request, status int, row store.WorkloadRow) {
+	if serviceFrom(r) != nil {
+		writeJSON(w, status, map[string]any{"workload": s.serviceWorkloadView(row)})
+		return
+	}
+	writeJSON(w, status, map[string]any{"workload": s.viewWorkload(row)})
 }
 
 func (s *Server) handleWorkloadWanted(w http.ResponseWriter, r *http.Request) {
@@ -664,6 +716,11 @@ func (s *Server) handleWorkloadWanted(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "confirmation_required", "Stopping a workload requires confirm=true")
 		return
 	}
+	s.changeWanted(w, r, dev, req.Wanted)
+}
+
+// changeWanted starts or stops it.
+func (s *Server) changeWanted(w http.ResponseWriter, r *http.Request, dev model.Device, wanted string) {
 	s.workloads.change.Lock()
 	defer s.workloads.change.Unlock()
 	row, ok := s.workload(w, r)
@@ -676,7 +733,10 @@ func (s *Server) handleWorkloadWanted(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to load the workloads")
 		return
 	}
-	if req.Wanted == workloads.Running {
+	if wanted == workloads.Running {
+		if serviceFrom(r) != nil && (!s.stillApproved(w, r, row) || !s.withinQuota(w, r, row, true)) {
+			return
+		}
 		if !account.Allowed {
 			writeError(w, http.StatusConflict, "not_allowed", "Workloads are turned off on this device")
 			return
@@ -687,7 +747,7 @@ func (s *Server) handleWorkloadWanted(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	s.setWanted(w, r, row, req.Wanted, false)
+	s.setWanted(w, r, row, wanted, false)
 }
 
 func (s *Server) handleRemoveWorkload(w http.ResponseWriter, r *http.Request) {
@@ -703,10 +763,14 @@ func (s *Server) handleRemoveWorkload(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "confirmation_required", "Removing a workload requires confirm=true")
 		return
 	}
+	s.remove(w, r, req.DeleteData)
+}
+
+func (s *Server) remove(w http.ResponseWriter, r *http.Request, deleteData bool) {
 	s.workloads.change.Lock()
 	defer s.workloads.change.Unlock()
 	if row, ok := s.workload(w, r); ok {
-		s.setWanted(w, r, row, workloads.Removed, req.DeleteData)
+		s.setWanted(w, r, row, workloads.Removed, deleteData)
 	}
 }
 
@@ -726,7 +790,7 @@ func (s *Server) setWanted(w http.ResponseWriter, r *http.Request, row store.Wor
 	s.auditSecurity(r, row.DeviceID, action, "workload", row.ID, map[string]any{"name": row.Name, "delete_data": deleteData})
 	s.pushWorkloads(r.Context(), row.DeviceID)
 	row.Wanted, row.Revision = wanted, row.Revision+1
-	writeJSON(w, http.StatusAccepted, map[string]any{"workload": s.viewWorkload(row)})
+	s.answerWorkload(w, r, http.StatusAccepted, row)
 }
 
 func (s *Server) handleWorkloadLogs(w http.ResponseWriter, r *http.Request) {

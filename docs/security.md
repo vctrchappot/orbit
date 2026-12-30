@@ -125,6 +125,10 @@ out or changing a password ends open terminals, screens and forwards of that ses
 person is disabled or gets a lower role, their automations lose the rights as well. Deleting a person
 switches off what they had set up to run by itself.
 
+Other systems can run containers through the [Service API](service-api.md), if an admin turns it on. Their accounts
+have no role and no session. They get only the workloads they created, only programs an admin approved, only from
+addresses on the server or in the tailnet, and nothing on this page.
+
 ## Platforms
 
 | | Linux | macOS | Windows |

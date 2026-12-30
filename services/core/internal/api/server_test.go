@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -41,6 +42,9 @@ var testReleaseDir string
 // testServer is the most recent test server, for shortening its timings.
 var testServer *Server
 
+// testDB is its database.
+var testDB *sql.DB
+
 func newTestServer(t *testing.T) (*httptest.Server, *http.Client, *fakeWolSender, *store.Store) {
 	t.Helper()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -50,6 +54,7 @@ func newTestServer(t *testing.T) (*httptest.Server, *http.Client, *fakeWolSender
 	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
 
+	testDB = sqlDB
 	st := store.New(sqlDB)
 	h := hub.New(logger)
 	aud := audit.NewRecorder(st, logger, nil)

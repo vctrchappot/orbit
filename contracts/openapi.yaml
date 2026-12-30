@@ -15,6 +15,8 @@ info:
     password re-entry, audited, never reachable with a token.
     Access rules can narrow any of this per device, role or user; a request they
     stop is answered with 403 and the code access_rule.
+    Other systems that run workloads use the Service API instead, which has its own
+    credentials (chv_...) and contract: contracts/service-api/v1.yaml.
 servers:
   - url: /api/v1
     description: Relative API base path
@@ -27,6 +29,7 @@ tags:
   - name: Actions
   - name: Audit
   - name: Workloads
+  - name: Service API
   - name: System
 paths:
   /users:
@@ -1548,6 +1551,151 @@ paths:
       summary: Immediately revoke an API token (admin session cookie only)
       responses:
         "204": { description: Revoked }
+  /service-accounts:
+    get:
+      tags: [Service API]
+      summary: Service accounts, their credentials and what they want to run (admin, browser session)
+      description: |
+        For the settings of the Service API. That API itself, which other systems use, has its own
+        contract: contracts/service-api/v1.yaml.
+      responses:
+        "200":
+          description: Without the credentials themselves
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  enabled: { type: boolean }
+                  base_path: { type: string }
+                  api_version: { type: string }
+                  available_scopes: { type: array, items: { type: string } }
+                  accounts:
+                    type: array
+                    items:
+                      allOf:
+                        - $ref: "#/components/schemas/ServiceAccount"
+                        - type: object
+                          properties:
+                            sponsor: { type: string, description: "Administrator who vouches for it; empty when nobody does, so that it can do nothing" }
+                            usage: { $ref: "#/components/schemas/ServiceQuota" }
+                            credentials: { type: array, items: { $ref: "#/components/schemas/ServiceCredential" } }
+                  blueprints: { type: array, items: { $ref: "#/components/schemas/ServiceBlueprint" } }
+    post:
+      tags: [Service API]
+      summary: Create a service account (admin, browser session, password)
+      description: Whoever saves it vouches for it. It can never do more than this person.
+      requestBody: { $ref: "#/components/requestBodies/ServiceAccountSettings" }
+      responses:
+        "201": { description: The account, content: { application/json: { schema: { type: object, properties: { account: { $ref: "#/components/schemas/ServiceAccount" } } } } } }
+        "400": { description: "Unknown scope or device, or a network outside loopback and the tailnet" }
+        "403": { description: Wrong password, or an access rule forbids a chosen device }
+        "409": { description: Another account has the name, or there are too many }
+  /service-accounts/enabled:
+    put:
+      tags: [Service API]
+      summary: Turn the Service API on or off (admin, browser session; password to turn it on)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [enabled], properties: { enabled: { type: boolean }, password: { type: string, format: password } } }
+      responses:
+        "204": { description: Saved. Workloads go on either way. }
+        "403": { description: Wrong password }
+  /service-accounts/{account}:
+    put:
+      tags: [Service API]
+      summary: Replace the settings of an account and enable it (admin, browser session, password)
+      parameters:
+        - { name: account, in: path, required: true, schema: { type: string } }
+      requestBody: { $ref: "#/components/requestBodies/ServiceAccountSettings" }
+      responses:
+        "200": { description: The account, content: { application/json: { schema: { type: object, properties: { account: { $ref: "#/components/schemas/ServiceAccount" } } } } } }
+        "403": { description: Wrong password, or an access rule forbids a chosen device }
+        "404": { description: Not found }
+    delete:
+      tags: [Service API]
+      summary: Delete an account with its credentials and blueprints (admin, browser session, confirm)
+      description: Its workloads go on and belong to the people who use Orbit. Logins for registries stay on the devices.
+      parameters:
+        - { name: account, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [confirm], properties: { confirm: { type: boolean } } }
+      responses:
+        "204": { description: Deleted }
+        "404": { description: Not found }
+  /service-accounts/{account}/disable:
+    post:
+      tags: [Service API]
+      summary: Stop an account at once (admin, browser session)
+      description: Its workloads go on. Saving the account enables it again.
+      parameters:
+        - { name: account, in: path, required: true, schema: { type: string } }
+      responses:
+        "204": { description: Disabled }
+        "404": { description: Not found }
+  /service-accounts/{account}/credentials:
+    post:
+      tags: [Service API]
+      summary: Create a credential (admin, browser session, password)
+      parameters:
+        - { name: account, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [expires_in_days, password]
+              properties:
+                label: { type: string, maxLength: 60 }
+                expires_in_days: { type: integer, minimum: 1, maximum: 365 }
+                password: { type: string, format: password }
+      responses:
+        "201":
+          description: The token is shown this once
+          content:
+            application/json:
+              schema: { type: object, properties: { token: { type: string }, credential: { $ref: "#/components/schemas/ServiceCredential" } } }
+        "403": { description: Wrong password }
+        "409": { description: The account has 10 working credentials }
+  /service-accounts/{account}/credentials/{credential}:
+    delete:
+      tags: [Service API]
+      summary: Revoke a credential at once (admin, browser session)
+      parameters:
+        - { name: account, in: path, required: true, schema: { type: string } }
+        - { name: credential, in: path, required: true, schema: { type: string } }
+      responses:
+        "204": { description: Revoked }
+        "404": { description: No such credential that still works }
+  /service-blueprints/{blueprint}/decision:
+    post:
+      tags: [Service API]
+      summary: Decide about what a service wants to run (admin, browser session; password to approve)
+      parameters:
+        - { name: blueprint, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              properties:
+                decision: { type: string, enum: [approved, rejected, revoked] }
+                note: { type: string, maxLength: 500, description: The service can read it }
+                allow_root: { type: boolean, description: Needed when a container runs as root inside }
+                password: { type: string, format: password }
+      responses:
+        "204": { description: Saved. Revoking stops no workload. }
+        "400": { description: "root_not_allowed: root inside a container has to be allowed separately" }
+        "403": { description: Wrong password }
+        "409": { description: Somebody else already decided }
   /devices/{id}/probe:
     post:
       tags: [Devices]
@@ -1895,7 +2043,69 @@ paths:
         "200": { description: 'File' }
         "404": { description: 'Unknown file' }
 components:
+  requestBodies:
+    ServiceAccountSettings:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [name, scopes, networks, devices, quota, password]
+            properties:
+              name: { type: string, maxLength: 60 }
+              scopes: { type: array, items: { type: string } }
+              networks: { type: array, items: { type: string }, description: "Addresses or networks that it may call from, in 127.0.0.0/8, ::1, 100.64.0.0/10 or fd7a:115c:a1e0::/48" }
+              devices: { type: array, items: { type: string } }
+              quota: { $ref: "#/components/schemas/ServiceQuota" }
+              password: { type: string, format: password }
   schemas:
+    ServiceQuota:
+      type: object
+      properties:
+        workloads: { type: integer }
+        memory_mb: { type: integer }
+        cpus: { type: number }
+        pids: { type: integer }
+        ports: { type: integer }
+        data_mb: { type: integer }
+        backups: { type: integer, description: Backups on request for each workload; not part of the usage }
+    ServiceAccount:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        sponsor_id: { type: string }
+        disabled: { type: boolean }
+        scopes: { type: array, items: { type: string } }
+        networks: { type: array, items: { type: string } }
+        devices: { type: array, items: { type: string } }
+        quota: { $ref: "#/components/schemas/ServiceQuota" }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    ServiceCredential:
+      type: object
+      properties:
+        id: { type: string }
+        service_account_id: { type: string }
+        label: { type: string }
+        token_prefix: { type: string }
+        expires_at: { type: string, format: date-time }
+        last_used_at: { type: string, format: date-time }
+        revoked_at: { type: string, format: date-time }
+        created_by: { type: string }
+        created_at: { type: string, format: date-time }
+    ServiceBlueprint:
+      type: object
+      properties:
+        id: { type: string }
+        service_account_id: { type: string }
+        status: { type: string, enum: [pending, approved, rejected, revoked] }
+        note: { type: string }
+        decided_by: { type: string }
+        root_containers: { type: array, items: { type: string } }
+        created_at: { type: string, format: date-time }
+        decided_at: { type: string, format: date-time }
+        spec: { type: object, description: BlueprintSpec of contracts/service-api/v1.yaml }
     WorkloadAccount:
       type: object
       properties:

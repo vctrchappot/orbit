@@ -132,6 +132,9 @@ type Health struct {
 	Command         []string `json:"command,omitempty"`
 	IntervalSeconds int      `json:"interval_seconds,omitempty"`
 	StartSeconds    int      `json:"start_seconds,omitempty"`
+	// Exec runs the command as it is. Otherwise a shell of the image runs it, which
+	// not every image has; that is how it was before and stays for what is installed.
+	Exec bool `json:"exec,omitempty"`
 }
 
 // SecretRef puts a stored secret into a setting. Containers of a workload may

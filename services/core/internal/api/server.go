@@ -51,6 +51,7 @@ type Server struct {
 	security   *securityState
 	energy     *energy.Tracker
 	workloads  *workloadState
+	services   *serviceState
 	sshTickets map[string]pendingSSHTicket
 	logger     *slog.Logger
 	mux        *http.ServeMux
@@ -91,6 +92,7 @@ func NewServer(cfg config.Config, st *store.Store, h *hub.Hub, aud *audit.Record
 		live:         map[*liveUse]bool{},
 		security:     newSecurityState(cfg, logger),
 		workloads:    newWorkloadState(),
+		services:     newServiceState(),
 
 		remoteTickets:   map[string]remoteTicket{},
 		passwordGuesses: newAttempts(5, 5*time.Minute),
@@ -158,6 +160,8 @@ func (s *Server) routes() {
 	s.registerSecurityRoutes()
 	s.registerEnergyRoutes()
 	s.registerWorkloadRoutes()
+	s.registerServiceAdminRoutes()
+	s.registerServiceRoutes()
 
 	// Health
 	s.mux.HandleFunc("GET /healthz", s.handleHealthz)
@@ -355,6 +359,10 @@ func writeJSON(w http.ResponseWriter, status int, data any) {
 }
 
 func writeError(w http.ResponseWriter, status int, code, message string) {
+	if sw, ok := w.(*serviceWriter); ok {
+		sw.fail(status, code, message)
+		return
+	}
 	writeJSON(w, status, map[string]any{
 		"error": map[string]string{
 			"code":    code,

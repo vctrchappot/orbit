@@ -396,12 +396,17 @@ func (s *Server) handleDeleteRule(w http.ResponseWriter, r *http.Request) {
 }
 
 // auditSecurity records something a signed-in person did.
-func (s *Server) auditSecurity(r *http.Request, deviceID, action, kind, id string, details map[string]any) {
+// serviceAccount is given when a person did something to one.
+func (s *Server) auditSecurity(r *http.Request, deviceID, action, kind, id string, details map[string]any, serviceAccount ...string) {
 	u := userFromCtx(r)
 	entry := audit.Entry{
 		ActorUserID: &u.ID, ActorEmail: u.Email, ActorType: "user", Action: action, ResourceType: kind, ResourceID: id,
 		Outcome: "success", IPAddress: audit.ClientIP(r), UserAgent: r.UserAgent(), Details: details,
 	}
+	if len(serviceAccount) > 0 {
+		entry.ServiceAccountID = serviceAccount[0]
+	}
+	serviceFrom(r).sign(&entry)
 	if deviceID != "" {
 		entry.DeviceID = &deviceID
 	}

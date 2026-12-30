@@ -1,4 +1,4 @@
-.PHONY: e2e e2e-update dist-server dist-server-unsigned seal-serverrelease-key release-agent test test-go test-js build build-core build-agent build-mcp build-agent-all dist-agent build-web typecheck vet-agent-cross dev
+.PHONY: e2e e2e-service e2e-update dist-server dist-server-unsigned seal-serverrelease-key release-agent test test-go test-js build build-core build-agent build-mcp build-agent-all dist-agent build-web typecheck vet-agent-cross dev
 
 VERSION := $(shell cat VERSION)
 AGENT_LDFLAGS := -s -w -X github.com/vctr/compute-hub/services/agent/internal/client.AgentVersion=$(VERSION)
@@ -23,6 +23,11 @@ vet-agent-cross:
 # Real control plane and agent on this machine.
 e2e:
 	python3 scripts/e2e.py
+
+# The Service API against a real device: rootless Podman, a tailnet and a private registry
+# in a throwaway virtual machine (needs Lima).
+e2e-service:
+	./scripts/e2e-service/run.sh
 
 # A real server update and a failing one with rollback (macOS or Linux).
 e2e-update:

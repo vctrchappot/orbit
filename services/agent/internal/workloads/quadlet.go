@@ -142,7 +142,12 @@ func containerFile(w Workload, c Container, before []Container) string {
 		line("PodmanArgs=--stop-signal=%s", c.StopSignal)
 	}
 	if len(c.Health.Command) > 0 {
-		line("HealthCmd=%s", strings.Join(c.Health.Command, " "))
+		if c.Health.Exec {
+			// None of the characters that are allowed means anything in JSON.
+			line(`HealthCmd=["%s"]`, strings.Join(c.Health.Command, `","`))
+		} else {
+			line("HealthCmd=%s", strings.Join(c.Health.Command, " "))
+		}
 		line("HealthInterval=%ds", c.Health.IntervalSeconds)
 		line("HealthTimeout=10s")
 		line("HealthRetries=3")

@@ -39,6 +39,8 @@ Internal package boundaries:
 - `internal/audit`: Append-only audit log recorder.
 - `internal/extensions`: Interfaces and honest stub metadata for future modules (`ServiceAdapter`, `TerminalProvider`, `FileTransferProvider`, `RemoteDesktopProvider`, `WorkflowEngine`, `MCPBridge`).
 - `internal/api`: HTTP handlers, middleware, JSON error envelopes, request validation, and WebSocket upgrade handlers.
+  `service*.go` is the [Service API](service-api.md) for other systems. It has its own contract, credentials and types and
+  shares the workload code below them.
 
 ### 2. Node Agent (`services/agent`)
 Cross-platform Go binary with build-tagged platform collectors/executors:
@@ -81,6 +83,7 @@ Next.js App Router app with strict TypeScript, Tailwind CSS, its own graphite-bl
 | Actions | Fixed allowlist only; no shell strings accepted; RBAC + explicit `confirm: true` for destructive ops; opt-in local flag on agent for power actions. |
 | OS Security | macOS agent runs as user LaunchAgent without root. Never modifies FileVault, SIP, Gatekeeper, or firewall settings. |
 | Privileged changes | Only through the optional helper: typed, signed, single-use commands over a local socket, a policy on the device, dry run, backup, checks and automatic undo. See [security.md](security.md). |
+| Other systems | Service accounts with scopes, devices, quota, networks and expiring credentials (hashed), off by default. An admin approves every image. See [service-api.md](service-api.md). |
 | Access rules | Rules take permissions away from roles or people, per device. They never grant more than the role. |
 | SSH keys | The server stores public keys only. Private keys are made in the browser and encrypted before they are saved. |
 | Auditing | Every login, logout, failed auth, token creation, enrollment, revocation, device mutation, wake request, and action execution writes an audit record. |

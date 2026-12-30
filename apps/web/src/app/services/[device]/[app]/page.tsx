@@ -96,6 +96,7 @@ export default function AppPage() {
 
       <Section title="Details">
         <dl>
+          {app.service && <DataRow label="Managed by">{app.service}, over the Service API</DataRow>}
           <Ways device={device} account={entry.account} app={app} admin={admin} />
           {app.data_bytes !== undefined && <DataRow label="Kept data">{formatBytes(app.data_bytes)}</DataRow>}
           {app.containers.map((c) => (
@@ -129,7 +130,7 @@ export default function AppPage() {
         onConfirm={() => void remove()}
         busy={busy}
         title={`Remove ${app.name}?`}
-        description="The app stops and disappears from the device."
+        description={`The app stops and disappears from the device.${app.service ? ` ${app.service} manages it and may install it again.` : ""}`}
         confirmLabel={deleteData ? "Remove with its data" : "Remove"}
       >
         <label className="flex cursor-pointer items-start gap-2.5 text-sm text-foreground">

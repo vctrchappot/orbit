@@ -28,6 +28,16 @@ type WorkloadRow struct {
 	Previous []PastVersion
 	// KeptAt is set when only the data is left on the device.
 	KeptAt time.Time
+	// ServiceAccountID is the owner; empty for the people who use Orbit. The rest is
+	// only set together with it.
+	ServiceAccountID string
+	ServiceName      string
+	// Reference is the owner's own name for it.
+	Reference string
+	// BlueprintID is what it was made from, until a person changes its settings.
+	BlueprintID string
+	// BlueprintBefore is what counts again when the running update fails.
+	BlueprintBefore string
 }
 
 // PastVersion is what ran until an update or a change replaced it.
@@ -137,6 +147,9 @@ func (s *Store) RevokeWorkloadAccount(ctx context.Context, deviceID string) erro
 // ForgetWorkloads drops the workloads of a device whose account was deleted there.
 func (s *Store) ForgetWorkloads(ctx context.Context, deviceID string) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM workloads WHERE device_id = ?`, deviceID)
+	if err == nil { // the logins were in the account, too
+		_, err = s.db.ExecContext(ctx, `DELETE FROM service_registries WHERE device_id = ?`, deviceID)
+	}
 	return err
 }
 
@@ -151,9 +164,9 @@ func (s *Store) CreateWorkload(ctx context.Context, w WorkloadRow) error {
 	}
 	now := formatTime(w.CreatedAt)
 	_, err = s.db.ExecContext(ctx, `
-		INSERT INTO workloads (id, device_id, name, template, wanted, revision, containers_json, access_json, backup_hour, created_by, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, w.ID, w.DeviceID, w.Name, w.Template, w.Wanted, w.Revision, string(containers), string(access), w.BackupHour, w.CreatedBy, now, now)
+		INSERT INTO workloads (id, device_id, name, template, wanted, revision, containers_json, access_json, backup_hour, created_by, created_at, updated_at, service_account_id, reference, blueprint_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), ?, ?)
+	`, w.ID, w.DeviceID, w.Name, w.Template, w.Wanted, w.Revision, string(containers), string(access), w.BackupHour, w.CreatedBy, now, now, w.ServiceAccountID, w.Reference, w.BlueprintID)
 	return err
 }
 
@@ -180,9 +193,9 @@ func (s *Store) ChangeWorkload(ctx context.Context, w WorkloadRow) error {
 		return err
 	}
 	res, err := s.db.ExecContext(ctx, `
-		UPDATE workloads SET name = ?, containers_json = ?, access_json = ?, revision = ?, edited = ?, update_json = ?, last_update_json = ?, history_json = ?, updated_at = ?
+		UPDATE workloads SET name = ?, containers_json = ?, access_json = ?, revision = ?, edited = ?, update_json = ?, last_update_json = ?, history_json = ?, updated_at = ?, blueprint_id = ?, blueprint_before = ?
 		WHERE id = ? AND device_id = ? AND revision = ? AND wanted != 'removed'
-	`, w.Name, string(containers), string(access), w.Revision, w.Edited, update, last, string(previous), formatTime(time.Now().UTC()), w.ID, w.DeviceID, w.Revision-1)
+	`, w.Name, string(containers), string(access), w.Revision, w.Edited, update, last, string(previous), formatTime(time.Now().UTC()), w.BlueprintID, w.BlueprintBefore, w.ID, w.DeviceID, w.Revision-1)
 	if err != nil {
 		return err
 	}
@@ -193,20 +206,25 @@ func (s *Store) ChangeWorkload(ctx context.Context, w WorkloadRow) error {
 }
 
 func (s *Store) ListWorkloads(ctx context.Context, deviceID string) ([]WorkloadRow, error) {
-	return s.listWorkloads(ctx, deviceID, false)
+	return s.listWorkloads(ctx, `w.device_id = ? AND w.kept_at IS NULL`, deviceID)
 }
 
 // ListKeptWorkloads are the removed ones whose data is still on the device.
 func (s *Store) ListKeptWorkloads(ctx context.Context, deviceID string) ([]WorkloadRow, error) {
-	return s.listWorkloads(ctx, deviceID, true)
+	return s.listWorkloads(ctx, `w.device_id = ? AND w.kept_at IS NOT NULL`, deviceID)
 }
 
-func (s *Store) listWorkloads(ctx context.Context, deviceID string, kept bool) ([]WorkloadRow, error) {
+// ListServiceWorkloads are all of one service account, on every device, with the kept ones.
+func (s *Store) ListServiceWorkloads(ctx context.Context, accountID string) ([]WorkloadRow, error) {
+	return s.listWorkloads(ctx, `w.service_account_id = ?`, accountID)
+}
+
+func (s *Store) listWorkloads(ctx context.Context, where, id string) ([]WorkloadRow, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, device_id, name, template, wanted, delete_data, revision, edited, backup_hour, containers_json, access_json, created_by, created_at,
-			update_json, last_update_json, history_json, kept_at
-		FROM workloads WHERE device_id = ? AND (kept_at IS NOT NULL) = ? ORDER BY created_at, id
-	`, deviceID, kept)
+		SELECT w.id, w.device_id, w.name, w.template, w.wanted, w.delete_data, w.revision, w.edited, w.backup_hour, w.containers_json, w.access_json, w.created_by, w.created_at,
+			w.update_json, w.last_update_json, w.history_json, w.kept_at, COALESCE(a.id, ''), COALESCE(a.name, ''), w.reference, w.blueprint_id, w.blueprint_before
+		FROM workloads w LEFT JOIN service_accounts a ON a.id = w.service_account_id WHERE `+where+` ORDER BY w.created_at, w.id
+	`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -216,7 +234,8 @@ func (s *Store) listWorkloads(ctx context.Context, deviceID string, kept bool) (
 		var w WorkloadRow
 		var containers, access, created string
 		var update, last, history, keptAt sql.NullString
-		if err := rows.Scan(&w.ID, &w.DeviceID, &w.Name, &w.Template, &w.Wanted, &w.DeleteData, &w.Revision, &w.Edited, &w.BackupHour, &containers, &access, &w.CreatedBy, &created, &update, &last, &history, &keptAt); err != nil {
+		if err := rows.Scan(&w.ID, &w.DeviceID, &w.Name, &w.Template, &w.Wanted, &w.DeleteData, &w.Revision, &w.Edited, &w.BackupHour, &containers, &access, &w.CreatedBy, &created, &update, &last, &history, &keptAt,
+			&w.ServiceAccountID, &w.ServiceName, &w.Reference, &w.BlueprintID, &w.BlueprintBefore); err != nil {
 			return nil, err
 		}
 		if err := errors.Join(json.Unmarshal([]byte(containers), &w.Containers), json.Unmarshal([]byte(access), &w.Access)); err != nil {

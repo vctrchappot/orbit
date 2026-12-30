@@ -142,6 +142,8 @@ func (s *Server) handleCopyWorkload(w http.ResponseWriter, r *http.Request) {
 	c.row = source
 	c.row.ID, c.row.DeviceID, c.row.Revision, c.row.Edited, c.row.Wanted = auth.GenerateID("wl"), to.ID, 1, 0, workloads.Running
 	c.row.LastUpdate, c.row.Previous = nil, nil
+	// Whoever copies it owns the copy.
+	c.row.ServiceAccountID, c.row.ServiceName, c.row.Reference, c.row.BlueprintID = "", "", "", ""
 	c.row.CreatedBy, c.row.CreatedAt = userFromCtx(r).Email, time.Now().UTC()
 	if name := strings.TrimSpace(req.Name); name != "" {
 		c.row.Name = name
