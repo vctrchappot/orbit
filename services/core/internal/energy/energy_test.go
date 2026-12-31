@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -23,13 +24,20 @@ type booking struct {
 	seconds, wh float64
 }
 
+func (f *fakeStore) EnergyTracking(context.Context) (bool, error)  { return false, nil }
+func (f *fakeStore) SetEnergyTracking(context.Context, bool) error { return nil }
+func (f *fakeStore) Calibration(context.Context, string) (model.Calibration, error) {
+	return model.Calibration{}, nil
+}
+func (f *fakeStore) SaveCalibration(context.Context, string, model.Calibration) error { return nil }
+
 type fakeStore struct {
 	booked   []booking
 	settings map[string]model.EnergySettings
 	workflow bool
 }
 
-func (f *fakeStore) AddEnergy(_ context.Context, _, kind, state string, from, to time.Time, watts float64) error {
+func (f *fakeStore) AddEnergy(_ context.Context, _, kind, state string, from, to time.Time, watts float64, uncertainty int) error {
 	f.booked = append(f.booked, booking{kind, state, to.Sub(from).Seconds(), watts * to.Sub(from).Hours()})
 	return nil
 }
@@ -252,5 +260,134 @@ func TestReadMeters(t *testing.T) {
 		if (err != nil) != tc.fails || math.Abs(w-tc.watts) > 1e-9 {
 			t.Errorf("%s: %v W, %v", name, w, err)
 		}
+	}
+}
+
+func TestAutomatic(t *testing.T) {
+	tr, _, now := bench(t)
+	ctx := context.Background()
+	if err := tr.Enable(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	h := beat(nil, 50)
+	a := tr.Heartbeat(ctx, "a", h)
+	if a.Kind != "estimate" || a.Uncertainty != 60 {
+		t.Fatal(a)
+	}
+	h.Power.CPUWatts = p(20)
+	h.GPUs = []model.GPU{{PowerWatts: p(40), PowerIncludesCPU: true}}
+	b := tr.Heartbeat(ctx, "a", h)
+	if b.Source != "components" || math.Abs(*b.Watts-60) > .01 {
+		t.Fatal(*b.Watts, b)
+	}
+	h.Power.SystemWatts = p(54)
+	c := tr.Heartbeat(ctx, "a", h)
+	if c.Kind != "system" || *c.Watts != 60 {
+		t.Fatal(c)
+	}
+	d, _ := tr.device("a")
+	if d.cal.Battery == 0 || d.cal.Gain != 0 {
+		t.Fatal(d.cal)
+	}
+	m := model.EnergyMeter{Kind: Shelly, Address: "http://127.0.0.1"}
+	if err := tr.Save(ctx, "a", model.EnergySettings{Meter: &m}, ""); err != nil {
+		t.Fatal(err)
+	}
+	*now = now.Add(time.Second)
+	tr.meterSample(ctx, "a", m, 80, nil)
+	if v := tr.Heartbeat(ctx, "a", h); v.Kind != "wall" || *v.Watts != 80 || v.Uncertainty != 5 {
+		t.Fatal(v)
+	}
+}
+
+func TestUniqueCorrelation(t *testing.T) {
+	var h []observation
+	for i := range 30 {
+		x := float64(i * i % 37)
+		h = append(h, observation{watts: 2*x + 8, loads: map[string]float64{"a": x, "b": 4}})
+	}
+	if match(h) != "a" {
+		t.Fatal("missed unique match")
+	}
+	for _, s := range h {
+		s.loads["b"] = s.loads["a"]
+	}
+	if match(h) != "" {
+		t.Fatal("ambiguous match")
+	}
+}
+
+type nutStream struct {
+	io.Reader
+	io.Writer
+}
+
+func TestNUTReadOnly(t *testing.T) {
+	var requests strings.Builder
+	input := strings.NewReader("BEGIN LIST UPS\nUPS desk \"Office\"\nUPS bad;command \"Ignore\"\nUPS rack \"Rack\"\nEND LIST UPS\nVAR desk ups.realpower \"41.2\"\nVAR rack ups.load \"99\"\n")
+	values, err := queryUPS(nutStream{input, &requests}, "127.0.0.1")
+	if err != nil || len(values) != 1 || values[model.EnergyMeter{Kind: nut, Address: "127.0.0.1", Entity: "desk"}] != 41.2 {
+		t.Fatal(values, err)
+	}
+	if requests.String() != "LIST UPS\nGET VAR desk ups.realpower\nGET VAR rack ups.realpower\n" {
+		t.Fatal(requests.String())
+	}
+}
+
+func TestAutomaticMeterAmbiguity(t *testing.T) {
+	tr, _, now := bench(t)
+	ctx := context.Background()
+	if err := tr.Enable(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	history := map[model.EnergyMeter][]observation{}
+	a, b := model.EnergyMeter{Kind: Shelly}, model.EnergyMeter{Kind: MyStrom}
+	for i := range 30 {
+		*now = now.Add(pollEvery)
+		load := float64(i * i % 79)
+		tr.Heartbeat(ctx, "a", beat(nil, load))
+		tr.associate(ctx, history, map[model.EnergyMeter]float64{a: load + 10, b: load + 12})
+	}
+	d, _ := tr.device("a")
+	if d.auto != nil {
+		t.Fatal("two equivalent outlets")
+	}
+}
+
+func TestCalibrationLeavesComponentsIntact(t *testing.T) {
+	tr, _, _ := bench(t)
+	ctx := context.Background()
+	if err := tr.Enable(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	d, _ := tr.device("gpu")
+	d.loaded = true
+	d.cal.Gain = .25
+	h := beat(nil, 5)
+	h.GPUs = []model.GPU{{PowerWatts: p(180)}}
+	v := tr.Heartbeat(ctx, "gpu", h)
+	if v.Kind != "estimate" || v.Watts == nil || *v.Watts <= 200 {
+		t.Fatalf("lost measured GPU power: %+v", v)
+	}
+}
+
+func TestLoadFitAndLid(t *testing.T) {
+	var fit model.EnergyFit
+	idle, busy := [6]float64{1}, [6]float64{1, 1}
+	for range 200 {
+		learn(&fit, idle, .7, 1)
+		learn(&fit, busy, 1.4, 1)
+	}
+	if math.Abs(predict(&fit, idle)-.7) > .02 || math.Abs(predict(&fit, busy)-1.4) > .02 {
+		t.Fatal(fit)
+	}
+	closed := true
+	h := beat(nil, 10)
+	h.Power.Chassis = "laptop"
+	open, _, _ := estimate(h, nil)
+	h.Power.LidClosed = &closed
+	shut, _, _ := estimate(h, nil)
+	if math.Abs(open-shut-3/.9) > .01 {
+		t.Fatal(open, shut)
 	}
 }

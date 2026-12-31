@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/vctr/compute-hub/services/agent/internal/actions"
 	"github.com/vctr/compute-hub/services/agent/internal/terminal"
 )
 
@@ -190,6 +191,9 @@ func (r *Runner) serveTCP(ctx context.Context, cancel context.CancelFunc, conn *
 		return errors.New("nothing is listening on port " + strconv.Itoa(req.Port) + " of this device")
 	}
 	defer sock.Close()
+	if req.Port == vncPort {
+		go actions.WakeScreen(ctx) // a dark display would show nothing
+	}
 	if err := sendMessage(ctx, conn, streamMessage{Type: "ready"}); err != nil {
 		return nil
 	}

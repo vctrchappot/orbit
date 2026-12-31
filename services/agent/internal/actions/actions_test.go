@@ -7,7 +7,7 @@ import (
 )
 
 func TestSupportedActionsGatesPower(t *testing.T) {
-	off := SupportedActions(false)
+	off := SupportedActions(Allow{})
 	for _, a := range []string{"sleep", "restart", "shutdown"} {
 		if slices.Contains(off, a) {
 			t.Fatalf("power action %q advertised without opt-in: %v", a, off)
@@ -35,7 +35,7 @@ func TestExecuteRejectsNonAllowlisted(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.action, func(t *testing.T) {
 			called := false
-			res := Execute(context.Background(), "act_1", tc.action, tc.allowPower, func() { called = true })
+			res := Execute(context.Background(), "act_1", tc.action, Allow{Power: tc.allowPower}, func() { called = true })
 			if res.Status != "unsupported" || res.Message != tc.wantMsg {
 				t.Fatalf("got status=%q msg=%q", res.Status, res.Message)
 			}

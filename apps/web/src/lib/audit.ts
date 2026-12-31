@@ -60,6 +60,8 @@ const LABELS: Record<string, string> = {
   "device.action.ping_agent": "Connection tested",
   "device.action.refresh_metrics": "Values refreshed",
   "device.action.lock_screen": "Screen locked",
+  "device.action.wake_screen": "Screen woken",
+  "device.action.unlock_screen": "Screen unlock requested",
   "device.action.sleep": "Put to sleep",
   "device.action.restart": "Restarted",
   "device.action.shutdown": "Shut down",

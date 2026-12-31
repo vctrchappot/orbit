@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Orbit Control Plane API
-  version: 0.18.0
+  version: 0.19.0
   description: |
     Self-hosted personal infrastructure control plane API.
     All management endpoints require authentication and role-based authorization.
@@ -146,6 +146,13 @@ paths:
       description: 'Browser session, admin.'
       responses:
         "101": { description: 'Raw RFB' }
+  /devices/{id}/screen-lock:
+    get:
+      summary: 'Whether the screen is locked right now'
+      description: 'Browser session, admin. The dashboard asks before it types a password into the screen.'
+      responses:
+        "200": { description: '{locked: true | false | null}, null when the system does not tell, or {error} from older agents' }
+        "409": { description: 'Device offline' }
   /devices/{id}/forward/ws:
     get:
       summary: 'One TCP connection to a port on the device (port in the query)'
@@ -526,7 +533,8 @@ paths:
               properties:
                 action_type:
                   type: string
-                  enum: [ping_agent, refresh_metrics, lock_screen, sleep, restart, shutdown, service_start, service_stop, service_restart, model_unload]
+                  enum: [ping_agent, refresh_metrics, lock_screen, wake_screen, unlock_screen, sleep, restart, shutdown, service_start, service_stop, service_restart, model_unload]
+                password: { type: string, description: "Only for unlock_screen: the Orbit password of the signed-in admin. API tokens are refused." }
                 confirm: { type: boolean, description: Required for sleep/restart/shutdown, service_stop, service_restart and model_unload }
                 params:
                   type: object
@@ -541,6 +549,7 @@ paths:
       responses:
         "202": { description: Action dispatched. The final status arrives as an action.updated event; service actions report succeeded only after the post-condition is verified. }
         "400": { description: Unknown action, missing confirmation, or invalid params }
+        "403": { description: Role or access rule refuses it; unlock_screen with an API token or a wrong password }
         "409": { description: Device offline; action not in the agent's advertised allowlist (power actions need --allow-power-actions, service actions --allow-service-control); or the service/target/control is not in the agent's latest report (service_control_unavailable) }
   /devices/{id}/revoke-agent:
     post:
@@ -1341,15 +1350,35 @@ paths:
       summary: Energy and cost of all devices per hour, day, week or month
       description: >
         Sums cover whole devices only. Values come from a meter at the socket (`wall`), a sensor
-        in the device (`system`) or the owner's estimate (`estimate`, also given separately).
+        in the device (`system`) or a manual or automatic estimate (`estimate`, also given separately).
         Devices that only report processor and graphics (`parts`) are listed with `parts_wh` and
         are not part of the sum. Time without samples is missing, never filled in.
+        tracking is the fleet-wide automatic mode. Live values include source and uncertainty_percent.
+        Totals and buckets give the largest available uncertainty_percent and buckets list sources by kind.
+        Percentages are engineering assumptions, absent for legacy history.
       parameters:
         - { name: per, in: query, schema: { type: string, enum: [hour, day, week, month], default: day }, description: "Last 24 hours, 30 days, 12 weeks or 12 months" }
         - { name: tz, in: query, schema: { type: string, example: Europe/Zurich }, description: Time zone that decides where days begin }
       responses:
         "200": { description: "`report`, `devices[]` and the draw `now`" }
         "400": { description: Unknown period or time zone }
+  /energy/tracking:
+    put:
+      tags: [Energy]
+      summary: Enable automatic estimation and read-only meter discovery for all present and future devices (browser admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled: { type: boolean }
+      responses:
+        "200": { description: "Saved, returns enabled" }
+        "400": { description: Missing or invalid enabled flag }
+        "403": { description: Browser administrator required }
   /energy/tariffs:
     put:
       tags: [Energy]

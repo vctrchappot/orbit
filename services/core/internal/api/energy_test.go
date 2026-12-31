@@ -90,7 +90,7 @@ func TestEnergyOverTheAPI(t *testing.T) {
 		id, kind, state string
 		watts           float64
 	}{{laptop.deviceID, model.PowerSystem, model.EnergyIdle, 10}, {laptop.deviceID, model.PowerEstimate, model.EnergyLoad, 40}, {desktop.deviceID, model.PowerParts, model.EnergyLoad, 200}} {
-		if err := st.AddEnergy(ctx, b.id, b.kind, b.state, hour.Add(-30*time.Minute), hour, b.watts); err != nil {
+		if err := st.AddEnergy(ctx, b.id, b.kind, b.state, hour.Add(-30*time.Minute), hour, b.watts, 20); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -188,4 +188,21 @@ func readBody(t *testing.T, res *http.Response) string {
 		t.Fatal(res.StatusCode, err)
 	}
 	return string(b)
+}
+
+func TestGlobalTracking(t *testing.T) {
+	ts, c, _, st := newTestServer(t)
+	loginAsOwner(t, ts, c)
+	url := ts.URL + "/api/v1/energy/tracking"
+	decodeBody(t, call(t, c, "PUT", url, map[string]any{}), 400, nil)
+	decodeBody(t, call(t, c, "PUT", url, map[string]any{"enabled": true}), 200, nil)
+	if on, err := st.EnergyTracking(context.Background()); err != nil || !on {
+		t.Fatal(on, err)
+	}
+	d := enrollAndConnect(t, ts, c, "New device", map[string]any{"actions": []string{}})
+	d.send(t, "heartbeat", "", map[string]any{"cpu_usage_percent": 20})
+	soon(t, "automatic estimate", func() bool {
+		v, _ := getDevice(t, c, ts, d.deviceID)
+		return v.Metrics != nil && v.Metrics.Power != nil && v.Metrics.Power.Kind == "estimate" && v.Metrics.Power.Uncertainty > 0
+	})
 }

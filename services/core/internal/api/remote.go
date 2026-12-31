@@ -45,6 +45,7 @@ func (s *Server) registerRemoteRoutes() {
 	handle("POST /api/v1/devices/{id}/remote-access", model.RoleAdmin, s.handleRemoteTicket)
 	handle("GET /api/v1/devices/{id}/terminal/ws", model.RoleAdmin, s.handleTerminalWS)
 	handle("GET /api/v1/devices/{id}/vnc/ws", model.RoleAdmin, s.handleVNCWS)
+	handle("GET /api/v1/devices/{id}/screen-lock", model.RoleAdmin, s.handleDeviceInfo("screen_lock"))
 	handle("GET /api/v1/devices/{id}/forward/ws", model.RoleAdmin, s.handleForwardWS)
 	handle("GET /api/v1/tunnels", model.RoleAdmin, s.handleListTunnels)
 	handle("POST /api/v1/devices/{id}/tunnels", model.RoleAdmin, s.handleCreateTunnel)

@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/vctr/compute-hub/services/agent/internal/actions"
 	"github.com/vctr/compute-hub/services/agent/internal/services"
 )
 
@@ -25,6 +26,8 @@ type Config struct {
 	AllowTerminal bool `json:"allow_terminal"`
 	// AllowTunnels permits forwarding TCP ports of this machine, including VNC and RDP.
 	AllowTunnels bool `json:"allow_tunnels"`
+	// AllowUnlock permits opening this user's own locked session without its password.
+	AllowUnlock bool `json:"allow_unlock,omitempty"`
 	// AllowSSHKeys permits keeping a marked block of keys in this user's authorized_keys.
 	AllowSSHKeys bool `json:"allow_ssh_keys"`
 	// AllowSelfUpdate permits installing releases signed with UpdatePublicKey.
@@ -49,6 +52,11 @@ type Config struct {
 	WorkloadAgent bool `json:"workload_agent,omitempty"`
 	// Apps are programs and services that may be started and stopped by id.
 	Apps []services.App `json:"apps,omitempty"`
+}
+
+// Allow are the opt-ins for device actions.
+func (c Config) Allow() actions.Allow {
+	return actions.Allow{Power: c.AllowPowerActions, Unlock: c.AllowUnlock}
 }
 
 // DefaultPath is ~/.config/compute-hub/agent.json on macOS/Linux and

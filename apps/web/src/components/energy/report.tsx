@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import type { EnergyPeriod, EnergyReport } from "@compute-hub/api-client";
 import { BarChart, Meter } from "@compute-hub/ui";
-import { STATE_LABEL, STATE_ORDER, bucketValue, energyAxis, energyBars, formatCost, formatEnergy, formatHours, formatWatts } from "@/lib/energy";
+import { project30Days, today, KIND_LABEL, STATE_LABEL, STATE_ORDER, bucketValue, energyAxis, energyBars, formatCost, formatEnergy, formatHours, formatWatts } from "@/lib/energy";
 import { errorText } from "@/lib/use-automations";
 
 /** Loads a report for the chosen period and again every minute while someone looks at it. */
@@ -82,6 +82,8 @@ export function EnergyChart({ report: r }: { report: EnergyReport }) {
             <thead>
               <tr>
                 <th className={TH}>Period</th>
+                <th className={TH}>Source and uncertainty</th>
+                {r.basis === "total" && <th className={TH + RIGHT}>Device hours covered</th>}
                 <th className={TH + RIGHT}>Energy</th>
                 {soft && <th className={TH + RIGHT}>Estimated</th>}
                 {cost && <th className={TH + RIGHT}>Cost</th>}
@@ -92,6 +94,8 @@ export function EnergyChart({ report: r }: { report: EnergyReport }) {
                 .map((b, i) => (
                   <tr key={b.start}>
                     <td className={TD + " first-letter:uppercase"}>{bars[i].label}</td>
+                    <td className={TD}>{b.sources?.map((k) => KIND_LABEL[k]).join(", ") || "—"}{b.uncertainty_percent ? ` · ±${b.uncertainty_percent}%` : ""}</td>
+                    {r.basis === "total" && <td className={TD + RIGHT}>{b.seconds > 0 ? formatHours(b.seconds) : "—"}</td>}
                     <td className={TD + RIGHT}>{bars[i].missing ? <span className="text-muted-foreground">No values</span> : formatEnergy(bucketValue(r, b))}</td>
                     {soft && <td className={TD + RIGHT}>{b.estimated_wh > 0 ? formatEnergy(b.estimated_wh) : "—"}</td>}
                     {cost && <td className={TD + RIGHT}>{b.cost_chf != null && !bars[i].missing ? formatCost(b.cost_chf) : "—"}</td>}
@@ -130,5 +134,19 @@ export function EnergyStates({ report: r }: { report: EnergyReport }) {
         </li>
       ))}
     </ul>
+  );
+}
+
+export function Outlook({ report, watts, uncertainty }: { report: EnergyReport; watts?: number; uncertainty?: number }) {
+  const current = report.buckets.at(-1);
+  const projected = watts == null ? undefined : project30Days(watts, report.tariffs, today(new Date(report.to)));
+  const period = report.per === "day" ? "Today" : report.per === "month" ? "This month" : undefined;
+  const amount = (wh: number, cost?: number) => `${(wh / 1000).toFixed(3)} kWh${cost != null ? " · " + formatCost(cost) : ""}`;
+  return (
+    <div className="space-y-2 border-t border-border pt-4 text-sm text-muted-foreground tabular-nums">
+      {period && current && <p>{period} · {current.seconds ? amount(current.wh, current.cost_chf) : "No coverage"}</p>}
+      {projected && <p>At current draw for 30 days · {amount(projected.wh, projected.cost)}{uncertainty ? ` · roughly ±${uncertainty}% now` : ""}</p>}
+      {report.total.uncertainty_percent && <p>Largest reported uncertainty in this period · ±{report.total.uncertainty_percent}%. These are rough allowances for the source. Gaps and future load changes are excluded.</p>}
+    </div>
   );
 }

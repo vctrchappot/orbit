@@ -26,6 +26,24 @@ import (
 
 // Reading is one look at the sensors.
 type Reading struct {
+	DeepIdle     *float64 `json:"deep_idle_percent,omitempty"`
+	MaxMHz       float64  `json:"max_mhz,omitempty"`
+	TempC        float64  `json:"cpu_temp_c,omitempty"`
+	LidClosed    *bool    `json:"lid_closed,omitempty"`
+	HDD          int      `json:"hdd_count,omitempty"`
+	SSD          int      `json:"ssd_count,omitempty"`
+	Suspended    int      `json:"suspended_disks,omitempty"`
+	LinkMbps     float64  `json:"link_mbps,omitempty"`
+	ActiveNvidia bool     `json:"active_nvidia,omitempty"`
+
+	ClockMHz   float64  `json:"clock_mhz,omitempty"`
+	TDP        float64  `json:"tdp_watts,omitempty"`
+	Brightness *float64 `json:"brightness_percent,omitempty"`
+	Display    *bool    `json:"display_on,omitempty"`
+	Chassis    string   `json:"chassis,omitempty"`
+	DiskMB     float64  `json:"disk_mb_s,omitempty"`
+	NetworkMB  float64  `json:"network_mb_s,omitempty"`
+
 	// SystemWatts is what the whole device draws behind its power supply.
 	SystemWatts  *float64 `json:"system_watts,omitempty"`
 	SystemSource string   `json:"system_source,omitempty"` // battery | telemetry | acpi
@@ -53,8 +71,11 @@ func (r *Reading) system(watts float64, source string) bool {
 
 // Meter remembers the energy counters between two readings.
 type Meter struct {
-	mu   sync.Mutex
-	last map[string]counter
+	idle     counter
+	idleCPUs int
+	activity activity
+	mu       sync.Mutex
+	last     map[string]counter
 
 	apple      appleCounter
 	appleWatts float64
@@ -154,6 +175,9 @@ func (m *Meter) readSysfs(root string, now time.Time) Reading {
 		if readTrim(dir, "name") != "power_meter" {
 			continue
 		}
+		if uw, ok := readNumber(dir, "power1_input"); ok && r.system(uw/1e6, "acpi") {
+			break
+		}
 		if uw, ok := readNumber(dir, "power1_average"); ok && r.system(uw/1e6, "acpi") {
 			break
 		}
@@ -191,7 +215,7 @@ func readBatteries(root string, r *Reading) {
 			watts, ok = amps/1e6*volts/1e6, okA && okV
 		}
 		if !ok {
-			continue
+			return // a partial battery sum cannot stand for the whole device
 		}
 		// Some drivers report the discharge as a negative number.
 		total += math.Abs(watts)
@@ -216,11 +240,13 @@ func (m *Meter) readRAPL(root string, now time.Time, r *Reading) {
 		}
 		raw, err := os.ReadFile(filepath.Join(zone, "energy_uj"))
 		if err != nil {
+			complete = false
 			r.CPULocked = r.CPULocked || os.IsPermission(err)
 			continue
 		}
 		micro, err := strconv.ParseUint(strings.TrimSpace(string(raw)), 10, 64)
 		if err != nil {
+			complete = false
 			continue
 		}
 		seen[zone] = counter{micro, now}

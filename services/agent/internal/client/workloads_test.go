@@ -54,9 +54,9 @@ func TestWorkloadAgentKnowsNothingElse(t *testing.T) {
 	defer srv.Close()
 	dir := t.TempDir()
 	cfg := config.Config{ServerURL: srv.URL, DeviceID: "dev_1", AgentToken: "x", WorkloadAgent: true,
-		AllowTerminal: true, AllowTunnels: true, AllowSSHKeys: true, AllowCI: true, AllowPowerActions: true, FileRoots: []string{dir}}
+		AllowTerminal: true, AllowTunnels: true, AllowUnlock: true, AllowSSHKeys: true, AllowCI: true, AllowPowerActions: true, FileRoots: []string{dir}}
 	r := NewWorkloadRunner(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), dir, filepath.Join(dir, "w.json"))
-	if r.cfg.AllowTerminal || r.cfg.AllowTunnels || r.cfg.AllowSSHKeys || r.cfg.AllowCI || r.cfg.AllowPowerActions || len(r.cfg.FileRoots) > 0 {
+	if r.cfg.AllowTerminal || r.cfg.AllowTunnels || r.cfg.AllowUnlock || r.cfg.AllowSSHKeys || r.cfg.AllowCI || r.cfg.AllowPowerActions || len(r.cfg.FileRoots) > 0 {
 		t.Fatalf("%+v", r.cfg)
 	}
 	ctx, cancel := context.WithCancel(context.Background())

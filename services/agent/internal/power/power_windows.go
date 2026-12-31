@@ -4,6 +4,7 @@ package power
 
 import (
 	"context"
+	"github.com/vctr/compute-hub/services/agent/internal/sysexec"
 	"time"
 	"unsafe"
 
@@ -30,7 +31,21 @@ type systemBatteryState struct {
 
 const systemBatteryStateLevel = 5
 
-func (m *Meter) readPlatform(context.Context, time.Time) Reading {
+func (m *Meter) readPlatform(ctx context.Context, _ time.Time) Reading {
+	r := windowsBattery()
+	const query = `$ErrorActionPreference='SilentlyContinue'
+ $cpu=Get-CimInstance -Namespace root/LibreHardwareMonitor -ClassName Sensor -Filter "SensorType='Power' AND Name='CPU Package'" | Select-Object -First 1
+ $display=Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBrightness | Where-Object Active | Select-Object -First 1
+ $proc=Get-CimInstance Win32_Processor | Select-Object -First 1
+ $disk=Get-CimInstance Win32_PerfFormattedData_PerfDisk_PhysicalDisk -Filter "Name='_Total'"
+ $net=Get-CimInstance Win32_PerfFormattedData_Tcpip_NetworkInterface | Measure-Object BytesTotalPersec -Sum
+ @{Clock=$proc.CurrentClockSpeed;CPU=$cpu.Value;Brightness=$display.CurrentBrightness;Disk=[double]$disk.DiskBytesPersec;Network=$net.Sum}|ConvertTo-Json -Compress`
+	if out, err := sysexec.Output(ctx, 4*time.Second, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", query); err == nil {
+		windowsInputs(&r, out)
+	}
+	return r
+}
+func windowsBattery() Reading {
 	var st systemBatteryState
 	if callNtPowerInformation.Find() != nil {
 		return Reading{Note: "no_sensor"}
@@ -39,5 +54,5 @@ func (m *Meter) readPlatform(context.Context, time.Time) Reading {
 	if status != 0 {
 		return Reading{Note: "no_sensor"}
 	}
-	return fromWindowsBattery(st.BatteryPresent != 0, st.Discharging != 0, st.Rate)
+	return fromWindowsBattery(st.BatteryPresent != 0, st.Discharging != 0 && st.AcOnLine == 0, st.Rate)
 }

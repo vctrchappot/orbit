@@ -873,6 +873,8 @@ export interface ActionDefinition {
   requires_confirm: boolean;
   destructive: boolean;
   power_action: boolean;
+  /** Needs the password again and a signed-in person; workflows cannot use it. */
+  requires_password?: boolean;
   service_action?: boolean;
   control?: ServiceControl;
 }
@@ -1368,6 +1370,11 @@ export class ComputeHubClient {
     });
   }
 
+  /** Whether the screen is locked; null or missing when the device cannot tell. */
+  screenLock(id: string) {
+    return this.request<{ locked?: boolean | null; error?: string }>(`/api/v1/devices/${encodeURIComponent(id)}/screen-lock`);
+  }
+
   listProcesses(id: string) {
     return this.request<{ processes?: ProcessInfo[]; error?: string }>(`/api/v1/devices/${encodeURIComponent(id)}/processes`);
   }
@@ -1547,6 +1554,14 @@ export class ComputeHubClient {
     return this.request<{ action: DeviceAction }>(
       `/api/v1/devices/${encodeURIComponent(id)}/actions`,
       { method: "POST", body: JSON.stringify({ action_type: actionType, confirm }) }
+    );
+  }
+
+  /** Opens the locked desktop. The password is the one of the Orbit account. */
+  unlockScreen(id: string, password: string) {
+    return this.request<{ action: DeviceAction }>(
+      `/api/v1/devices/${encodeURIComponent(id)}/actions`,
+      { method: "POST", body: JSON.stringify({ action_type: "unlock_screen", password }) }
     );
   }
 
@@ -2083,6 +2098,10 @@ export class ComputeHubClient {
 
   getDeviceEnergy(deviceId: string, per: EnergyPeriod, tz: string) {
     return this.request<DeviceEnergy>(`/api/v1/devices/${encodeURIComponent(deviceId)}/energy?per=${per}&tz=${encodeURIComponent(tz)}`);
+  }
+
+  setEnergyTracking(enabled: boolean) {
+    return this.send<{ enabled: boolean }>("PUT", "/api/v1/energy/tracking", { enabled });
   }
 
   setEnergyTariffs(tariffs: EnergyTariff[]) {

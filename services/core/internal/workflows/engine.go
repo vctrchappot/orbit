@@ -51,7 +51,7 @@ func ValidateSteps(steps []model.WorkflowStep) error {
 				return fmt.Errorf("step %d (device_action): device_id is required", i+1)
 			}
 			def, ok := actions.Lookup(s.ActionType)
-			if !ok || def.ServiceAction || def.ID == "update_agent" {
+			if !ok || def.ServiceAction || def.RequiresPassword || def.ID == "update_agent" {
 				return fmt.Errorf("step %d (device_action): %q is not an allowlisted device action", i+1, s.ActionType)
 			}
 		case "service_action":
@@ -590,6 +590,9 @@ func (r *Runner) runAgentAction(ctx context.Context, step model.WorkflowStep, us
 	def, ok := actions.Lookup(step.ActionType)
 	if !ok {
 		return "", fmt.Errorf("action %q is not allowlisted", step.ActionType)
+	}
+	if def.RequiresPassword {
+		return "", fmt.Errorf("action %q needs a person who enters their password", step.ActionType)
 	}
 	if def.ID != "ping_agent" && !slices.Contains(dev.Capabilities.Actions, def.ID) {
 		return "", fmt.Errorf("%s agent has not enabled %q", dev.Name, def.ID)

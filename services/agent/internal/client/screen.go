@@ -7,7 +7,10 @@ import (
 )
 
 // vncAddress is where the dashboard's screen view connects on the device.
-const vncAddress = "127.0.0.1:5900"
+const (
+	vncAddress = "127.0.0.1:5900"
+	vncPort    = 5900
+)
 
 // screenProbe says whether screen sharing answers. It dials at most every 30s,
 // because macOS starts its screen sharing service on each connection.

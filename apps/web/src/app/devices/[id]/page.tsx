@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, ChevronDown, Info, KeyRound, Pencil, Plug, RefreshCw, SquareTerminal, Trash2, Unplug, Zap } from "lucide-react";
+import { ArrowLeft, ChevronDown, Info, KeyRound, MonitorUp, Pencil, Plug, RefreshCw, SquareTerminal, Trash2, Unplug, Zap } from "lucide-react";
 import {
   ApiError,
   formatBytes,
@@ -40,6 +40,7 @@ import { OsLogo } from "@/components/os-logo";
 import { FileBrowser } from "@/components/file-browser";
 import { MENU_ITEM, Menu } from "@/components/menu";
 import { ConfirmModal } from "@/components/modal";
+import { unlockWay } from "@/lib/unlock";
 import { useRemoteConnect } from "@/components/remote-connect";
 import { RemotePanel } from "@/components/remote-panel";
 import { DeviceServices } from "@/components/service-ui";
@@ -283,12 +284,13 @@ export default function DeviceDetailPage() {
     if (!online) return "Agent offline";
     const roleOk = def.min_role === "viewer" || (def.min_role === "operator" && canOperate) || (def.min_role === "admin" && isAdmin);
     if (!roleOk) return `Requires ${def.min_role}`;
-    if (def.id !== "ping_agent" && def.id !== "refresh_metrics" && !may(def.id === "update_agent" ? "manage" : "power", d.id)) return "Refused by an access rule";
+    if (def.id !== "ping_agent" && def.id !== "refresh_metrics" && !may(def.id === "update_agent" ? "manage" : def.id === "unlock_screen" ? "remote_desktop" : "power", d.id)) return "Refused by an access rule";
     if (def.id === "update_agent") {
       if (updating) return "Update in progress";
       if (!d.capabilities.actions?.includes(def.id)) return "Self-update not enabled on agent";
       return newVersion ? null : "No newer release";
     }
+    if (def.id === "unlock_screen") return unlockWay(d) ? null : "Needs screen sharing, see Remote";
     if (def.id !== "ping_agent" && !d.capabilities.actions?.includes(def.id)) {
       return def.power_action && !d.capabilities.power_actions_enabled ? "Power actions not enabled on agent" : "Not supported on this device";
     }
@@ -296,7 +298,8 @@ export default function DeviceDetailPage() {
   };
 
   const terminal = isAdmin && online && d.capabilities.terminal && may("terminal", d.id);
-  const menuActions = genericActions.filter((def) => def.id !== "update_agent");
+  const menuActions = genericActions.filter((def) => def.id !== "update_agent" && def.id !== "wake_screen");
+  const wakeScreen = genericActions.find((def) => def.id === "wake_screen");
   const planned = (timeline.data?.planned ?? []).filter((p) => p.devices.some((x) => x.id === d.id));
   const facts = [d.os_version || osLabel(d.os), d.cpu_model, d.gpu_model !== d.cpu_model ? d.gpu_model : "", d.memory_bytes ? `${formatBytes(d.memory_bytes)} memory` : ""];
 
@@ -333,6 +336,11 @@ export default function DeviceDetailPage() {
             </Button>
           )}
           <WakeButton device={d} hideWhenBlocked className="max-sm:h-10" />
+          {wakeScreen && actionBlocker(wakeScreen) === null && (
+            <Button variant="secondary" loading={busyKey === wakeScreen.id} onClick={() => void executeAction(wakeScreen, false)} className="max-sm:h-10">
+              <MonitorUp className="h-3.5 w-3.5" /> Wake screen
+            </Button>
+          )}
           {d.agent_enrolled && menuActions.length > 0 && (
             <Menu
               trigger={
@@ -351,7 +359,7 @@ export default function DeviceDetailPage() {
                     key={def.id}
                     type="button"
                     disabled={blocker !== null || busyKey !== null}
-                    onClick={() => (def.requires_confirm ? setPendingAction(def) : void executeAction(def, false))}
+                    onClick={() => (def.requires_password ? connect("unlock") : def.requires_confirm ? setPendingAction(def) : void executeAction(def, false))}
                     className={MENU_ITEM}
                   >
                     <Icon />

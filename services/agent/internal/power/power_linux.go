@@ -8,5 +8,8 @@ import (
 )
 
 func (m *Meter) readPlatform(_ context.Context, now time.Time) Reading {
-	return m.readSysfs("/sys", now)
+	r := m.readSysfs("/sys", now)
+	m.linuxInputs(&r, now, "/sys", readTrim("/proc/net/dev"))
+	readLid(&r, "/proc/acpi/button/lid")
+	return r
 }

@@ -49,8 +49,8 @@ export function enrollCommand({ platform, server, token, name, fullAccess, publi
 }
 
 /** One command that changes agent settings on a device and restarts the agent. */
-export function configureCommand(platform: AgentPlatform, features: { terminal?: boolean; tunnels?: boolean; files?: boolean; sshKeys?: boolean }): string {
-  const flags = [features.terminal && "--allow-terminal", features.tunnels && "--allow-tunnels", features.sshKeys && "--allow-ssh-keys"].filter(Boolean);
+export function configureCommand(platform: AgentPlatform, features: { terminal?: boolean; tunnels?: boolean; files?: boolean; sshKeys?: boolean; unlock?: boolean }): string {
+  const flags = [features.terminal && "--allow-terminal", features.tunnels && "--allow-tunnels", features.sshKeys && "--allow-ssh-keys", features.unlock && "--allow-unlock"].filter(Boolean);
   if (platform === "windows") {
     if (features.files) flags.push(`--file-roots "$env:USERPROFILE\\Orbit" --allow-file-write`);
     const make = features.files ? `mkdir -Force "$env:USERPROFILE\\Orbit" | Out-Null; ` : "";

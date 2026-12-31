@@ -87,9 +87,13 @@ Numeric fields the OS cannot report are omitted (`omitempty`) rather than fabric
 | Action | macOS | Windows | Linux |
 | --- | --- | --- | --- |
 | `lock_screen` | `pmset displaysleepnow` | `LockWorkStation` | `loginctl lock-session <graphical session>` |
+| `wake_screen` | `caffeinate -u`, then checks that a display is on | `SetThreadExecutionState` + pointer nudge (not confirmed by Windows) | GNOME `PowerSaveMode`, `kscreen-doctor`, `swaymsg`, `hyprctl`, `niri`, `wlopm` or `xset` (not confirmed) |
+| `unlock_screen` (opt-in `--allow-unlock`) | never advertised | never advertised | `loginctl unlock-session <own graphical session>`, then checks `LockedHint` |
 | `sleep` (opt-in) | `pmset sleepnow` | `SetSuspendState` (S3), **only advertised if firmware exposes S3** — not on Modern Standby PCs | `systemctl suspend` (polkit decides) |
 | `restart` (opt-in) | System Events restart | `shutdown.exe /r /t 5` | `systemctl reboot` |
 | `shutdown` (opt-in) | System Events shut down | `shutdown.exe /s /t 5` (full S5, best for WoL) | `systemctl poweroff` |
+
+`wake_screen` never unlocks. `unlock_screen` is accepted only from a signed-in `admin` who re-enters their password, never from API tokens, MCP or workflows. The agent also wakes the screen when a stream to port 5900 (screen sharing) opens.
 
 Power actions report `succeeded` when the OS **accepted** the request; actual power state is observed only through the agent disconnecting/reconnecting.
 
@@ -226,8 +230,13 @@ Since 0.12 the heartbeat carries `power`, described in `docs/energy.md`:
 | Field | Meaning |
 | --- | --- |
 | `system_watts`, `system_source` | Draw of the whole device from a sensor behind the power supply; source `telemetry` (Mac laptops), `battery` or `acpi` |
-| `cpu_watts`, `cpu_source` | Processor only (`rapl`), where an ordinary user may read it |
+| `cpu_watts`, `cpu_source` | Processor only (`rapl` or `LibreHardwareMonitor`), where an ordinary user may read it |
 | `note` | Why there is no `system_watts`: `on_mains`, `no_sensor` or `stale` |
+| `clock_mhz`, `tdp_watts`, `chassis` | CPU frequency, long-term package power limit used as a TDP proxy, detected chassis |
+| `disk_mb_s`, `network_mb_s` | Aggregate activity in decimal MB per second |
+| `display_on`, `brightness_percent` | Panel power state and brightness relative to its reported maximum |
+| `deep_idle_percent`, `max_mhz`, `cpu_temp_c` | Linux deep idle residency, maximum CPU frequency and peak temperature |
+| `lid_closed`, `hdd_count`, `ssd_count`, `suspended_disks`, `link_mbps`, `active_nvidia` | Optional Linux platform hints. Suspended drives are counted separately. |
 | `cpu_locked` | The processor has a sensor, but only the administrator may read it |
 
 An agent leaves out what it cannot measure and never estimates. `gpus[].power_includes_cpu` marks
@@ -239,7 +248,7 @@ chips whose one value covers processor and graphics, so that it is not counted t
 | --- | --- | --- |
 | `stream_open` (envelope `id` = stream id) | `kind` terminal\|tcp\|file_get\|file_put, `cols`, `rows`, `port`, `root_id`, `path`, `overwrite` | Open a second WebSocket to `/api/v1/agent/streams/{id}`. The agent answers there with `{"type":"ready"}` or `{"type":"error","message"}`. It checks its own opt-in again; `tcp` connects to loopback only. |
 | `wake_relay` | `mac`, `broadcasts[]`, `port` | Send a Wake-on-LAN packet for a neighbour on this LAN. |
-| `info_request` (envelope `id`) | `kind` processes\|logs, and since 0.12 the kinds below | Answer with `info_response` carrying the same `id`. |
+| `info_request` (envelope `id`) | `kind` processes\|logs\|screen_lock (`{locked: true\|false\|null}`), and since 0.12 the kinds below | Answer with `info_response` carrying the same `id`. |
 
 ### Agent → control plane
 

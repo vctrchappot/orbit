@@ -19,6 +19,7 @@
 - [x] Linux native metrics collector (`/proc`, `/sys/class/power_supply`, `statfs`)
 - [x] Least-privilege installers: Windows per-user Scheduled Task (not a SYSTEM service), Linux systemd user unit; uninstall paths
 - [x] Safe Windows actions (`LockWorkStation`, `SetSuspendState` only when S3 exists, `shutdown.exe /r|/s`) and Linux logind actions
+- [x] `wake_screen` on all systems and opt-in `unlock_screen` on Linux
 - [x] Wake-on-LAN MAC chosen from the NIC routing to the control plane (no more Hyper-V/Docker/placeholder MACs)
 - [x] Agent-side allowlist enforced in `Execute`; control plane strictly gates on advertised actions
 - [x] Windows config protected by owner-only DACL; laptop/desktop detection from battery presence

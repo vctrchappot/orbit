@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { EnergyBucket, EnergyReport } from "@compute-hub/api-client";
-import { energyAxis, energyBars, formatCost, formatEnergy, formatHours, formatWatts, priceOn, today, typedNumber } from "./energy.ts";
+import { energyAxis, energyBars, formatCost, formatEnergy, formatHours, formatWatts, project30Days, priceOn, today, typedNumber } from "./energy.ts";
 
 test("amounts are short and never pretend to be zero", () => {
   assert.equal(formatWatts(4.26), "4.3 W");
@@ -45,4 +45,11 @@ test("typed numbers and days", () => {
   assert.equal(typedNumber("12 W"), null);
   assert.equal(typedNumber(""), null);
   assert.equal(today(new Date(2026, 0, 5)), "2026-01-05");
+});
+
+test("30-day outlook uses the effective CHF tariff and preserves an unknown price", () => {
+  const prices = [{ from: "2026-01-01", chf_per_kwh: 0.25 }, { from: "2027-01-01", chf_per_kwh: 0.5 }];
+  assert.deepEqual(project30Days(100, prices, "2026-12-31"), { wh: 72000, cost: 18 });
+  assert.deepEqual(project30Days(100, prices, "2027-01-01"), { wh: 72000, cost: 36 });
+  assert.equal(project30Days(100, [], "2026-12-31").cost, undefined);
 });

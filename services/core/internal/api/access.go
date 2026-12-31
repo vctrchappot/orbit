@@ -27,6 +27,7 @@ var routePermissions = map[string]string{
 	"POST /api/v1/devices/{id}/wake":                model.PermPower,
 	"GET /api/v1/devices/{id}/terminal/ws":          model.PermTerminal,
 	"GET /api/v1/devices/{id}/vnc/ws":               model.PermRemoteDesktop,
+	"GET /api/v1/devices/{id}/screen-lock":          model.PermRemoteDesktop,
 	"GET /api/v1/devices/{id}/remote-desktop":       model.PermRemoteDesktop,
 	"GET /api/v1/devices/{id}/forward/ws":           model.PermPorts,
 	"POST /api/v1/devices/{id}/tunnels":             model.PermPorts,
@@ -90,6 +91,8 @@ func actionPermission(id string) string {
 		return model.PermServices
 	case id == "update_agent":
 		return model.PermManage
+	case id == "unlock_screen": // opens the desktop, like viewing the screen
+		return model.PermRemoteDesktop
 	}
 	return model.PermPower
 }
