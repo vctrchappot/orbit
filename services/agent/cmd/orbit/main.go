@@ -32,7 +32,7 @@ const usage = `orbit – command line for your Orbit server
   orbit logout
 
   orbit devices                       list devices
-  orbit wake <device>                 send a Wake-on-LAN request
+  orbit wake <device>                 wake it, or turn its screen on if it already runs
   orbit ping <device>
   orbit sleep|lock|restart|shutdown <device> [--yes]
   orbit app start|stop|restart <device> <app> [--yes]
@@ -491,6 +491,9 @@ func run(ctx context.Context, args []string) error {
 		d, err := c.device(ctx, pos[0])
 		if err != nil {
 			return err
+		}
+		if cmd == "wake" && d.Status == "online" {
+			return c.action(ctx, d, "wake_screen", nil, yes)
 		}
 		if cmd == "wake" {
 			if _, err := c.do(ctx, http.MethodPost, "/devices/"+d.ID+"/wake", map[string]any{}, nil); err != nil {

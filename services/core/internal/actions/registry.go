@@ -14,6 +14,9 @@ type Definition struct {
 	RequiresConfirm bool       `json:"requires_confirm"`
 	Destructive     bool       `json:"destructive"`
 	PowerAction     bool       `json:"power_action"`
+	// RequiresPassword actions need a signed-in person who re-enters their
+	// password. API tokens, MCP, workflows and automations never run them.
+	RequiresPassword bool `json:"requires_password,omitempty"`
 	// ServiceAction actions take params {service, target} and are dispatched
 	// only to agents running with --allow-service-control.
 	ServiceAction bool `json:"service_action"`
@@ -48,6 +51,19 @@ var registry = []Definition{
 		RequiresConfirm: false,
 		Destructive:     false,
 		PowerAction:     false,
+	},
+	{
+		ID:          "wake_screen",
+		Label:       "Wake Screen",
+		Description: "Turn the display of a running device on. A locked session stays locked.",
+		MinRole:     model.RoleOperator,
+	},
+	{
+		ID:               "unlock_screen",
+		Label:            "Unlock Screen",
+		Description:      "Open the locked desktop session. Uses the system on Linux (--allow-unlock), elsewhere the screen sharing of the device.",
+		MinRole:          model.RoleAdmin,
+		RequiresPassword: true,
 	},
 	{
 		ID:              "sleep",

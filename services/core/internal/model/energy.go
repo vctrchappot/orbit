@@ -21,6 +21,24 @@ const (
 
 // PowerReading is what an agent sends.
 type PowerReading struct {
+	DeepIdle     *float64 `json:"deep_idle_percent,omitempty"`
+	MaxMHz       float64  `json:"max_mhz,omitempty"`
+	TempC        float64  `json:"cpu_temp_c,omitempty"`
+	LidClosed    *bool    `json:"lid_closed,omitempty"`
+	HDD          int      `json:"hdd_count,omitempty"`
+	SSD          int      `json:"ssd_count,omitempty"`
+	Suspended    int      `json:"suspended_disks,omitempty"`
+	LinkMbps     float64  `json:"link_mbps,omitempty"`
+	ActiveNvidia bool     `json:"active_nvidia,omitempty"`
+
+	ClockMHz   float64  `json:"clock_mhz,omitempty"`
+	TDP        float64  `json:"tdp_watts,omitempty"`
+	Brightness *float64 `json:"brightness_percent,omitempty"`
+	Display    *bool    `json:"display_on,omitempty"`
+	Chassis    string   `json:"chassis,omitempty"`
+	DiskMB     float64  `json:"disk_mb_s,omitempty"`
+	NetworkMB  float64  `json:"network_mb_s,omitempty"`
+
 	SystemWatts  *float64 `json:"system_watts,omitempty"`
 	SystemSource string   `json:"system_source,omitempty"`
 	CPUWatts     *float64 `json:"cpu_watts,omitempty"`
@@ -36,7 +54,20 @@ type PowerPart struct {
 }
 
 // DevicePower is the draw right now. Without Watts, Note says why.
+type EnergyFit struct {
+	Weights [6]float64
+	Samples int
+	Error   float64
+}
+type Calibration struct {
+	Gain, Battery float64
+	Fit           [2]EnergyFit
+}
+
 type DevicePower struct {
+	Uncertainty int      `json:"uncertainty_percent,omitempty"`
+	Inputs      []string `json:"inputs,omitempty"`
+
 	Watts     *float64    `json:"watts,omitempty"`
 	Kind      string      `json:"kind,omitempty"`
 	Source    string      `json:"source,omitempty"`
@@ -69,6 +100,7 @@ type EnergySlice struct{ From, To time.Time }
 
 // EnergySum is what one device used in one slice, by kind and state.
 type EnergySum struct {
+	Uncertainty int
 	Slice       int
 	DeviceID    string
 	Kind        string

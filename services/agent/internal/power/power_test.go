@@ -150,3 +150,46 @@ func TestReadOnThisMachine(t *testing.T) {
 		t.Logf("%.2f W from %s", *r.SystemWatts, r.SystemSource)
 	}
 }
+
+func TestModelInputs(t *testing.T) {
+	var r Reading
+	windowsInputs(&r, `{"Clock":3400,"Disk":1000000,"Network":2000000,"CPU":32,"Brightness":0}`)
+	if r.ClockMHz != 3400 || r.DiskMB != 1 || r.NetworkMB != 2 || *r.CPUWatts != 32 || *r.Brightness != 0 {
+		t.Fatal(r)
+	}
+	macDisplay(&r, `+-o panel "IOMFBBrightnessLevel" = 30 "limit_max_physical_brightness" = 120 "CurrentPowerState"=1`)
+	if *r.Brightness != 25 || !*r.Display {
+		t.Fatal(r)
+	}
+	root := tree(t, map[string]string{"class/backlight/a/actual_brightness": "12", "class/backlight/a/max_brightness": "24", "class/backlight/a/bl_power": "4", "devices/system/cpu/cpu0/cpufreq/scaling_cur_freq": "2300000"})
+	var m Meter
+	m.linuxInputs(&r, time.Now(), root, "")
+	if *r.Display || *r.Brightness != 50 || r.ClockMHz != 2300 {
+		t.Fatal(r)
+	}
+}
+
+func TestLinuxResidency(t *testing.T) {
+	root := tree(t, map[string]string{
+		"devices/system/cpu/cpu0/cpufreq/scaling_cur_freq": "1000000",
+		"devices/system/cpu/cpu1/cpufreq/scaling_cur_freq": "2000000",
+		"devices/system/cpu/cpu0/cpuidle/state4/name":      "C6",
+		"devices/system/cpu/cpu0/cpuidle/state4/time":      "2000000",
+		"lid/LID0/state": "state: closed",
+	})
+	var m Meter
+	var r Reading
+	now := time.Now()
+	m.hardware(&r, now, root)
+	if r.DeepIdle != nil {
+		t.Fatal("first sample")
+	}
+	if err := os.WriteFile(filepath.Join(root, "devices/system/cpu/cpu0/cpuidle/state4/time"), []byte("2800000"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	m.hardware(&r, now.Add(time.Second), root)
+	readLid(&r, filepath.Join(root, "lid"))
+	if r.ClockMHz != 1500 || !near(r.DeepIdle, 80) || r.LidClosed == nil || !*r.LidClosed {
+		t.Fatal(r)
+	}
+}

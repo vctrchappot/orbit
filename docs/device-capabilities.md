@@ -23,6 +23,16 @@ Service control (Ollama start/stop/restart and model unload, Docker container st
 - Orbit **never** disables FileVault or enables automatic login.
 - After a full reboot (`restart`) or power-on from `shutdown`, macOS waits at the pre-boot FileVault unlock screen; user-space agents (LaunchAgents) and Tailscale will not start until the disk is unlocked locally (or via a separately managed MDM/authenticated restart mechanism performed by the owner).
 
+### Waking and unlocking the screen
+- **Device asleep or off:** use Wake (Wake-on-LAN). The screen actions need a connected agent.
+- **Screen off:** `wake_screen` turns the display on. A locked session stays locked. On macOS the result is checked; Windows and Linux only take the request.
+- **Locked, Linux:** `unlock_screen` opens the desktop if you allowed it on the device: `compute-hub-agent configure --allow-unlock`, then restart the agent. It needs an `admin` with their Orbit password. Whoever stands at the device then has an open desktop. Not part of `--full-access`. Some screen lockers accept only the password; Orbit then reports `failed`.
+- **Locked, macOS and Windows (and Linux without that opt-in):** Unlock types the password of the device into its lock screen through its own screen sharing (VNC, `--allow-tunnels`). You enter it each time; it goes from the browser through the screen connection and is not stored. Orbit types it once, only while the agent reports the screen as locked, and then checks the result.
+  - macOS: turn on Screen Sharing. The sign-in for it also opens the lock screen.
+  - Windows: needs a VNC server that runs as a service, for example TightVNC; otherwise it cannot reach the lock screen.
+  - Characters other than letters and digits depend on the keyboard layout. If the screen stays locked, type the password in the open screen view.
+- **After a restart** nothing of this helps until someone signs in, because the agent starts with the session.
+
 ### Windows specifics
 - The agent runs as a **per-user Scheduled Task at sign-in**, not a service. After a cold boot or `restart`, the agent reconnects only once you sign in (BitLocker PIN, if configured, also comes first). Orbit never enables auto-logon or weakens BitLocker to shorten this.
 - `lock_screen` uses `LockWorkStation` and works only in the interactive session (which is where the task runs).

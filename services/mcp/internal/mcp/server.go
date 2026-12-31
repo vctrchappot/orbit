@@ -299,7 +299,7 @@ func (s *Server) tools() []toolDef {
 					"device_id": map[string]any{"type": "string"},
 					"action_type": map[string]any{
 						"type": "string",
-						"enum": []string{"ping_agent", "refresh_metrics", "lock_screen", "sleep", "restart", "shutdown", "service_start", "service_stop", "service_restart", "model_unload"},
+						"enum": []string{"ping_agent", "refresh_metrics", "lock_screen", "wake_screen", "sleep", "restart", "shutdown", "service_start", "service_stop", "service_restart", "model_unload"},
 					},
 					"confirm": map[string]any{"type": "boolean", "description": "Must be true after explicit human approval for sleep/restart/shutdown/service_stop/service_restart/model_unload."},
 					"service": map[string]any{"type": "string", "enum": []string{"ollama", "docker"}},

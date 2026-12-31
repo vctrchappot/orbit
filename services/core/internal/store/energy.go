@@ -12,7 +12,7 @@ import (
 )
 
 // AddEnergy books a steady draw between two moments, split at full minutes.
-func (s *Store) AddEnergy(ctx context.Context, deviceID, kind, state string, from, to time.Time, watts float64) error {
+func (s *Store) AddEnergy(ctx context.Context, deviceID, kind, state string, from, to time.Time, watts float64, uncertainty int) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -25,17 +25,17 @@ func (s *Store) AddEnergy(ctx context.Context, deviceID, kind, state string, fro
 		}
 		seconds := end.Sub(at).Seconds()
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO energy_minutes (device_id, minute, kind, watt_seconds, seconds, min_watts, max_watts) VALUES (?, ?, ?, ?, ?, ?, ?)
+			INSERT INTO energy_minutes (device_id, minute, kind, watt_seconds, seconds, min_watts, max_watts, uncertainty) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (device_id, minute, kind) DO UPDATE SET watt_seconds = watt_seconds + excluded.watt_seconds, seconds = seconds + excluded.seconds,
-				min_watts = min(min_watts, excluded.min_watts), max_watts = max(max_watts, excluded.max_watts)
-		`, deviceID, at.Unix()/60, kind, watts*seconds, seconds, watts, watts); err != nil {
+				uncertainty=max(coalesce(uncertainty,0),excluded.uncertainty), min_watts = min(min_watts, excluded.min_watts), max_watts = max(max_watts, excluded.max_watts)
+		`, deviceID, at.Unix()/60, kind, watts*seconds, seconds, watts, watts, uncertainty); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO energy_hours (device_id, hour, kind, state, watt_seconds, seconds, min_watts, max_watts) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+			INSERT INTO energy_hours (device_id, hour, kind, state, watt_seconds, seconds, min_watts, max_watts, uncertainty) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (device_id, hour, kind, state) DO UPDATE SET watt_seconds = watt_seconds + excluded.watt_seconds, seconds = seconds + excluded.seconds,
-				min_watts = min(min_watts, excluded.min_watts), max_watts = max(max_watts, excluded.max_watts)
-		`, deviceID, at.Unix()/3600, kind, state, watts*seconds, seconds, watts, watts); err != nil {
+				uncertainty=max(coalesce(uncertainty,0),excluded.uncertainty), min_watts = min(min_watts, excluded.min_watts), max_watts = max(max_watts, excluded.max_watts)
+		`, deviceID, at.Unix()/3600, kind, state, watts*seconds, seconds, watts, watts, uncertainty); err != nil {
 			return err
 		}
 		at = end
@@ -56,7 +56,7 @@ func (s *Store) EnergySums(ctx context.Context, deviceID string, parts []model.E
 	args = append(args, deviceID, deviceID)
 	rows, err := s.db.QueryContext(ctx, `
 		WITH slice(i, a, b) AS (VALUES `+strings.TrimSuffix(strings.Repeat("(?, ?, ?), ", len(parts)), ", ")+`)
-		SELECT slice.i, h.device_id, h.kind, h.state, sum(h.watt_seconds), sum(h.seconds), min(h.min_watts), max(h.max_watts)
+		SELECT slice.i, h.device_id, h.kind, h.state, sum(h.watt_seconds), sum(h.seconds), min(h.min_watts), max(h.max_watts), coalesce(max(h.uncertainty),0)
 		FROM devices d CROSS JOIN slice JOIN energy_hours h ON h.device_id = d.id AND h.hour >= slice.a AND h.hour < slice.b
 		WHERE ? = '' OR d.id = ?
 		GROUP BY slice.i, h.device_id, h.kind, h.state
@@ -68,7 +68,7 @@ func (s *Store) EnergySums(ctx context.Context, deviceID string, parts []model.E
 	out := []model.EnergySum{}
 	for rows.Next() {
 		var e model.EnergySum
-		if err := rows.Scan(&e.Slice, &e.DeviceID, &e.Kind, &e.State, &e.WattSeconds, &e.Seconds, &e.MinWatts, &e.MaxWatts); err != nil {
+		if err := rows.Scan(&e.Slice, &e.DeviceID, &e.Kind, &e.State, &e.WattSeconds, &e.Seconds, &e.MinWatts, &e.MaxWatts, &e.Uncertainty); err != nil {
 			return nil, err
 		}
 		out = append(out, e)
@@ -227,4 +227,34 @@ func (s *Store) WorkflowRunningOn(ctx context.Context, deviceID string) (bool, e
 		}
 	}
 	return false, rows.Err()
+}
+
+func (s *Store) EnergyTracking(ctx context.Context) (bool, error) {
+	var on bool
+	err := s.db.QueryRowContext(ctx, "SELECT enabled FROM energy_tracking WHERE id=1").Scan(&on)
+	return on, err
+}
+func (s *Store) SetEnergyTracking(ctx context.Context, on bool) error {
+	_, err := s.db.ExecContext(ctx, "UPDATE energy_tracking SET enabled=? WHERE id=1", on)
+	return err
+}
+func (s *Store) Calibration(ctx context.Context, id string) (model.Calibration, error) {
+	var c model.Calibration
+	var fit string
+	err := s.db.QueryRowContext(ctx, "SELECT gain,battery_gain,fit FROM energy_calibration WHERE device_id=?", id).Scan(&c.Gain, &c.Battery, &fit)
+	if err == nil {
+		err = json.Unmarshal([]byte(fit), &c.Fit)
+	}
+	if err == sql.ErrNoRows {
+		return c, nil
+	}
+	return c, err
+}
+func (s *Store) SaveCalibration(ctx context.Context, id string, c model.Calibration) error {
+	fit, err := json.Marshal(c.Fit)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, "INSERT INTO energy_calibration(device_id,gain,battery_gain,fit) VALUES(?,?,?,?) ON CONFLICT(device_id) DO UPDATE SET gain=excluded.gain,battery_gain=excluded.battery_gain,fit=excluded.fit", id, c.Gain, c.Battery, string(fit))
+	return err
 }

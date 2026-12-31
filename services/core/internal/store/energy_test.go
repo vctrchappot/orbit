@@ -19,7 +19,7 @@ func TestEnergyIsBookedPerMinuteAndHour(t *testing.T) {
 	hour := time.Now().UTC().Truncate(time.Hour).Add(-2 * time.Hour)
 	add := func(kind, state string, from time.Time, seconds int, watts float64) {
 		t.Helper()
-		if err := s.AddEnergy(ctx, d.ID, kind, state, from, from.Add(time.Duration(seconds)*time.Second), watts); err != nil {
+		if err := s.AddEnergy(ctx, d.ID, kind, state, from, from.Add(time.Duration(seconds)*time.Second), watts, 15); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -37,7 +37,7 @@ func TestEnergyIsBookedPerMinuteAndHour(t *testing.T) {
 	for _, e := range sums {
 		got[string(rune('0'+e.Slice))+e.Kind+e.State] = e
 	}
-	if len(got) != 4 || got["0systemidle"].WattSeconds != 1800 || got["1systemidle"].Seconds != 30 || got["1systemload"].WattSeconds != 6000 || got["1systemload"].MinWatts != 80 || got["1systemload"].MaxWatts != 120 {
+	if got["1systemload"].Uncertainty != 15 || len(got) != 4 || got["0systemidle"].WattSeconds != 1800 || got["1systemidle"].Seconds != 30 || got["1systemload"].WattSeconds != 6000 || got["1systemload"].MinWatts != 80 || got["1systemload"].MaxWatts != 120 {
 		t.Fatalf("%+v", got)
 	}
 	if other, _ := s.EnergySums(ctx, "dev_other", []model.EnergySlice{{From: hour, To: hour.Add(time.Hour)}}); len(other) != 0 {
@@ -81,7 +81,7 @@ func TestEnergyOfAYear(t *testing.T) {
 		}
 		if _, err := s.db.ExecContext(ctx, `
 			WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 8760)
-			INSERT INTO energy_hours SELECT ?, ? - i, 'system', st, 180000, 1800, 50, 150 FROM n, (SELECT 'idle' AS st UNION SELECT 'load')
+			INSERT INTO energy_hours SELECT ?, ? - i, 'system', st, 180000, 1800, 50, 150, NULL FROM n, (SELECT 'idle' AS st UNION SELECT 'load')
 		`, d.ID, now.Unix()/3600); err != nil {
 			t.Fatal(err)
 		}
@@ -96,4 +96,33 @@ func TestEnergyOfAYear(t *testing.T) {
 		t.Fatal(len(sums), err)
 	}
 	t.Logf("175200 rows in %s", time.Since(started))
+}
+
+func TestEnergyTrackingAndCalibration(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	if on, err := s.EnergyTracking(ctx); err != nil || on {
+		t.Fatal(on, err)
+	}
+	if err := s.SetEnergyTracking(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if on, err := s.EnergyTracking(ctx); err != nil || !on {
+		t.Fatal(on, err)
+	}
+	a, err := s.CreateDevice(ctx, CreateDeviceInput{Name: "calibrated"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []model.Calibration{{Gain: 1.1}, {Gain: 1.2, Battery: .95}} {
+		if err := s.SaveCalibration(ctx, a.ID, c); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := s.Calibration(ctx, a.ID); err != nil || got != c {
+			t.Fatal(got, err)
+		}
+	}
+	if got, err := s.Calibration(ctx, "unseen"); err != nil || got != (model.Calibration{}) {
+		t.Fatal(got, err)
+	}
 }

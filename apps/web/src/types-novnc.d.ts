@@ -6,6 +6,7 @@ declare module "@novnc/novnc" {
     disconnect(): void;
     focus(): void;
     sendCredentials(credentials: { username?: string; password?: string; target?: string }): void;
+    sendKey(keysym: number, code: string | null, down?: boolean): void;
     sendCtrlAltDel(): void;
   }
 }

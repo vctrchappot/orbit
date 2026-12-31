@@ -41,7 +41,7 @@ import (
 
 // AgentVersion is a variable only so release tests can stamp another number
 // with -ldflags "-X .../client.AgentVersion=x.y.z".
-var AgentVersion = "0.18.0"
+var AgentVersion = "0.19.0"
 
 var ErrRevoked = errors.New("agent credentials revoked by control plane")
 
@@ -55,8 +55,8 @@ type EnrollResult struct {
 // BuildCapabilities is the agent-side allowlist advertised to the control plane.
 // Service lifecycle actions appear only with the local --allow-service-control opt-in,
 // and file browsing appears only when --file-roots is configured.
-func BuildCapabilities(allowPower, allowService bool, browser *files.Browser) metrics.Capabilities {
-	acts := actions.SupportedActions(allowPower)
+func BuildCapabilities(allow actions.Allow, allowService bool, browser *files.Browser) metrics.Capabilities {
+	acts := actions.SupportedActions(allow)
 	if allowService {
 		acts = append(acts, services.ActionTypes...)
 	}
@@ -77,7 +77,7 @@ func BuildCapabilities(allowPower, allowService bool, browser *files.Browser) me
 	}
 	return metrics.Capabilities{
 		Actions:               acts,
-		PowerActionsEnabled:   allowPower,
+		PowerActionsEnabled:   allow.Power,
 		ServiceControlEnabled: allowService,
 		FileRoots:             fileRoots,
 		FileWriteEnabled:      browser != nil && browser.AllowWrite(),
@@ -111,7 +111,7 @@ func CollectHeartbeat(ctx context.Context, caps metrics.Capabilities, prober *se
 
 func Enroll(ctx context.Context, serverURL, token, deviceName string, allowPower, allowService bool, fileRoots []string, allowFileWrite bool) (EnrollResult, error) {
 	browser := files.NewBrowser(fileRoots, allowFileWrite)
-	caps := BuildCapabilities(allowPower, allowService, browser)
+	caps := BuildCapabilities(actions.Allow{Power: allowPower}, allowService, browser)
 	snap := metrics.Collect(ctx, AgentVersion, caps)
 
 	// The Wake-on-LAN target must be the NIC the LAN actually sees, not merely the
@@ -614,7 +614,7 @@ func (r *Runner) runOnce(ctx context.Context) error {
 					_ = sendJSON(connCtx, envelope{Type: "action_result", ID: id, Timestamp: time.Now().UTC(), Payload: raw})
 					return
 				}
-				res := actions.Execute(connCtx, id, actType, r.cfg.AllowPowerActions, func() {
+				res := actions.Execute(connCtx, id, actType, r.cfg.Allow(), func() {
 					_ = sendJSON(connCtx, envelope{Type: "prepare_sleep", Timestamp: time.Now().UTC()})
 				})
 				raw, _ := json.Marshal(res)
@@ -637,6 +637,8 @@ func (r *Runner) collectInfo(ctx context.Context, kind string, params json.RawMe
 			return map[string]any{"error": err.Error()}
 		}
 		return map[string]any{"processes": procs}
+	case "screen_lock":
+		return map[string]any{"locked": actions.ScreenLocked(ctx)}
 	case "logs":
 		return map[string]any{"lines": logbuf.Lines()}
 	}

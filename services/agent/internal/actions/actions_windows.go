@@ -24,6 +24,11 @@ import (
 var (
 	user32                  = windows.NewLazySystemDLL("user32.dll")
 	procLockWorkStation     = user32.NewProc("LockWorkStation")
+	procMouseEvent          = user32.NewProc("mouse_event")
+	wtsapi32                = windows.NewLazySystemDLL("wtsapi32.dll")
+	procQuerySession        = wtsapi32.NewProc("WTSQuerySessionInformationW")
+	kernel32                = windows.NewLazySystemDLL("kernel32.dll")
+	procSetExecutionState   = kernel32.NewProc("SetThreadExecutionState")
 	powrprof                = windows.NewLazySystemDLL("powrprof.dll")
 	procSetSuspendState     = powrprof.NewProc("SetSuspendState")
 	procCallNtPowerInfo     = powrprof.NewProc("CallNtPowerInformation")
@@ -49,7 +54,11 @@ var hostPowerCaps = sync.OnceValue(func() powerCaps {
 	return powerCaps{s3: buf[offsetSystemS3] != 0, modernStandby: buf[offsetAoAc] != 0, known: true}
 })
 
-func platformSupportsLock() bool { return true }
+func platformSupportsLock() bool       { return true }
+func platformSupportsScreenWake() bool { return true }
+
+// Windows opens a locked session only through its own sign-in.
+func platformSupportsUnlock() bool { return false }
 
 // platformPowerActions only offers "sleep" when the firmware exposes S3. Modern
 // Standby (S0ix) PCs cannot be put into S3 via the API, and Orbit will not
@@ -123,6 +132,9 @@ func executePlatform(ctx context.Context, actionType string, onBeforeSleep func(
 		}
 		return "succeeded", "Workstation locked"
 
+	case "wake_screen":
+		return wakeScreen()
+
 	case "sleep":
 		if err := enableShutdownPrivilege(); err != nil {
 			return "failed", "Cannot request sleep: " + err.Error()
@@ -153,4 +165,41 @@ func executePlatform(ctx context.Context, actionType string, onBeforeSleep func(
 		return "succeeded", "Full shutdown scheduled in 5 seconds"
 	}
 	return "unsupported", "Action is not in the agent allowlist"
+}
+
+const (
+	esSystemRequired  = 0x1
+	esDisplayRequired = 0x2
+	mouseEventMove    = 0x1
+)
+
+// wakeScreen resets the display's idle timer and moves the pointer by nothing
+// visible, which is what ends "display off". Windows has no simple answer to
+// whether the panel is lit, so the message does not claim it.
+func wakeScreen() (status, msg string) {
+	if r, _, err := procSetExecutionState.Call(esSystemRequired | esDisplayRequired); r == 0 {
+		return "failed", "Windows refused to wake the display: " + err.Error()
+	}
+	_, _, _ = procMouseEvent.Call(mouseEventMove, 1, 0, 0, 0)
+	_, _, _ = procMouseEvent.Call(mouseEventMove, ^uintptr(0), 0, 0, 0)
+
+	return "succeeded", screenMessage(false, screenLock(context.Background()))
+}
+
+// screenLock asks for the state of this user's own session.
+func screenLock(context.Context) lockState {
+	const (
+		currentServer  = 0
+		currentSession = 0xFFFFFFFF
+		sessionInfoEx  = 25
+	)
+	var buf *byte
+	var size uint32
+	r, _, _ := procQuerySession.Call(currentServer, currentSession, sessionInfoEx,
+		uintptr(unsafe.Pointer(&buf)), uintptr(unsafe.Pointer(&size)))
+	if r == 0 || buf == nil {
+		return lockUnknown
+	}
+	defer windows.WTSFreeMemory(uintptr(unsafe.Pointer(buf)))
+	return parseWindowsLock(unsafe.Slice(buf, size), windows.WTSGetActiveConsoleSessionId())
 }

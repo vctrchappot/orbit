@@ -20,6 +20,7 @@ const DEVICE_VERB: Record<string, (name: string) => string> = {
   ping_agent: (n) => `Ping ${n}`,
   refresh_metrics: (n) => `Refresh measurements of ${n}`,
   lock_screen: (n) => `Lock ${n}`,
+  wake_screen: (n) => `Wake the screen of ${n}`,
   sleep: (n) => `Put ${n} to sleep`,
   restart: (n) => `Restart ${n}`,
   shutdown: (n) => `Shut down ${n}`,
@@ -199,7 +200,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
 
     const systemItems: PaletteItem[] = online.flatMap((d) =>
       (capabilities?.actions ?? [])
-        .filter((def) => !def.service_action && def.id !== "update_agent" && mayUse(def.min_role))
+        .filter((def) => !def.service_action && !def.requires_password && def.id !== "update_agent" && mayUse(def.min_role))
         .filter((def) => def.id === "ping_agent" || (d.capabilities.actions?.includes(def.id) && (def.id === "refresh_metrics" || may("power", d.id))))
         .map((def) => {
           const Icon = ACTION_ICONS[def.id] ?? Zap;

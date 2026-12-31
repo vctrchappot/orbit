@@ -18,6 +18,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/vctr/compute-hub/services/agent/internal/actions"
 	"github.com/vctr/compute-hub/services/agent/internal/client"
 	"github.com/vctr/compute-hub/services/agent/internal/config"
 	"github.com/vctr/compute-hub/services/agent/internal/files"
@@ -100,6 +101,7 @@ func cmdEnroll(args []string) error {
 	updateKey := fs.String("update-key", "", "Release public key; enables signed self-updates from the control plane")
 	allowTerminal := fs.Bool("allow-terminal", false, "Allow an interactive shell as this user from the dashboard")
 	allowTunnels := fs.Bool("allow-tunnels", false, "Allow forwarding this machine's TCP ports (also VNC and RDP)")
+	allowUnlock := fs.Bool("allow-unlock", false, "Allow an administrator to unlock this user's screen from the dashboard (Linux only)")
 	allowSSHKeys := fs.Bool("allow-ssh-keys", false, "Allow adding and removing SSH keys for this account from the dashboard")
 	ciFlags := addCIFlags(fs)
 	if err := fs.Parse(args); err != nil {
@@ -137,6 +139,7 @@ func cmdEnroll(args []string) error {
 		AllowFileWrite:           *allowFileWrite,
 		AllowTerminal:            *allowTerminal,
 		AllowTunnels:             *allowTunnels,
+		AllowUnlock:              *allowUnlock,
 		AllowSSHKeys:             *allowSSHKeys,
 		AllowSelfUpdate:          *updateKey != "",
 		UpdatePublicKey:          *updateKey,
@@ -231,7 +234,7 @@ func cmdStatus(args []string) error {
 	fmt.Printf("Device: %s (%s)\nServer: %s\nToken:  %s\nPower actions enabled: %v\nService control enabled: %v\nFile roots: %v (write=%v)\nAdvertised actions: %v\nSelf-update enabled: %v\nHeartbeat: every %ds\nPrimary NIC MAC (Wake-on-LAN target): %s\n",
 		cfg.DeviceName, cfg.DeviceID, cfg.ServerURL, prefix, cfg.AllowPowerActions, cfg.AllowServiceControl,
 		cfg.FileRoots, cfg.AllowFileWrite,
-		client.BuildCapabilities(cfg.AllowPowerActions, cfg.AllowServiceControl, browser).Actions, cfg.AllowSelfUpdate, cfg.HeartbeatIntervalSeconds, wolMAC)
+		client.BuildCapabilities(cfg.Allow(), cfg.AllowServiceControl, browser).Actions, cfg.AllowSelfUpdate, cfg.HeartbeatIntervalSeconds, wolMAC)
 	return nil
 }
 
@@ -247,6 +250,7 @@ func cmdConfigure(args []string) error {
 	allowUpdate := fs.Bool("allow-self-update", false, "Allow installing signed agent releases from the control plane")
 	allowTerminal := fs.Bool("allow-terminal", false, "Allow an interactive shell as this user from the dashboard")
 	allowTunnels := fs.Bool("allow-tunnels", false, "Allow forwarding this machine's TCP ports (also VNC and RDP)")
+	allowUnlock := fs.Bool("allow-unlock", false, "Allow an administrator to unlock this user's screen from the dashboard (Linux only)")
 	allowSSHKeys := fs.Bool("allow-ssh-keys", false, "Allow adding and removing SSH keys for this account from the dashboard")
 	allowWork := fs.Bool("allow-workloads", false, "Allow opening the ports of containers in this device's workload account to the tailnet")
 	reach := fs.String("workload-reach", "", "How far an administrator may open single ports of containers: tailnet, home (this device's network) or public (the internet)")
@@ -282,6 +286,8 @@ func cmdConfigure(args []string) error {
 			cfg.AllowTerminal, changed = *allowTerminal, true
 		case "allow-tunnels":
 			cfg.AllowTunnels, changed = *allowTunnels, true
+		case "allow-unlock":
+			cfg.AllowUnlock, changed = *allowUnlock, true
 		case "allow-ssh-keys":
 			cfg.AllowSSHKeys, changed = *allowSSHKeys, true
 		case "allow-workloads":
@@ -296,7 +302,7 @@ func cmdConfigure(args []string) error {
 		return wrong
 	}
 	if !changed {
-		return fmt.Errorf("nothing to change: pass --allow-terminal, --allow-tunnels, --allow-ssh-keys, --allow-power-actions, --allow-service-control, --file-roots, --allow-file-write, --allow-self-update, --update-key, --allow-workloads, --workload-reach and/or --allow-ci")
+		return fmt.Errorf("nothing to change: pass --allow-terminal, --allow-tunnels, --allow-unlock, --allow-ssh-keys, --allow-power-actions, --allow-service-control, --file-roots, --allow-file-write, --allow-self-update, --update-key, --allow-workloads, --workload-reach and/or --allow-ci")
 	}
 	if cfg.AllowSelfUpdate {
 		if _, err := update.ParsePublicKey(cfg.UpdatePublicKey); err != nil {
@@ -306,7 +312,7 @@ func cmdConfigure(args []string) error {
 	if err := config.Save(*configPath, cfg); err != nil {
 		return err
 	}
-	fmt.Printf("  Terminal: %v, port forwarding: %v, SSH keys: %v\n", cfg.AllowTerminal, cfg.AllowTunnels, cfg.AllowSSHKeys)
+	fmt.Printf("  Terminal: %v, port forwarding: %v, unlock: %v, SSH keys: %v\n", cfg.AllowTerminal, cfg.AllowTunnels, cfg.AllowUnlock, cfg.AllowSSHKeys)
 	printCI(cfg)
 	fmt.Printf("  Workloads: %v, ports may be opened to: %s\n", cfg.AllowWorkloads, cmp.Or(cfg.WorkloadReach, "tailnet"))
 	fmt.Printf("Updated %s\n  Power actions enabled: %v\n  Service control enabled: %v\n  File roots: %v (write=%v)\nSelf-update enabled: %v\nRestart the agent for the change to take effect.\n",
@@ -326,7 +332,7 @@ func parseCSVPaths(raw string) []string {
 }
 
 func cmdMetrics() error {
-	hb := client.CollectHeartbeat(context.Background(), client.BuildCapabilities(false, false, nil), services.NewProber(false), true)
+	hb := client.CollectHeartbeat(context.Background(), client.BuildCapabilities(actions.Allow{}, false, nil), services.NewProber(false), true)
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
 	return enc.Encode(hb)

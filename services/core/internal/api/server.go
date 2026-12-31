@@ -992,6 +992,7 @@ func (s *Server) handleDeviceAction(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		ActionType string                 `json:"action_type"`
 		Confirm    bool                   `json:"confirm"`
+		Password   string                 `json:"password"`
 		Params     *actions.ServiceParams `json:"params"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
@@ -1028,6 +1029,10 @@ func (s *Server) handleDeviceAction(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "session_required", "Agent updates require a signed-in admin, not an API token")
 		return
 	}
+	if def.RequiresPassword && actorTypeFromCtx(r) != "user" {
+		writeError(w, http.StatusForbidden, "session_required", "This action requires a signed-in admin, not an API token")
+		return
+	}
 	if def.RequiresConfirm && !req.Confirm {
 		writeError(w, http.StatusBadRequest, "confirmation_required", "This action requires explicit confirmation (confirm=true)")
 		return
@@ -1056,8 +1061,19 @@ func (s *Server) handleDeviceAction(w http.ResponseWriter, r *http.Request) {
 		if def.ID == "update_agent" {
 			msg = "The connected agent does not allow self-update (configure it with --allow-self-update=true --update-key=…)"
 		}
+		if def.ID == "unlock_screen" {
+			msg = "The connected agent does not allow unlocking (Linux only, configure it with --allow-unlock)"
+		}
 		writeError(w, http.StatusConflict, "action_unsupported", msg)
 		return
+	}
+	if def.RequiresPassword {
+		_, hash, err := s.store.GetUserByEmail(r.Context(), u.Email)
+		if err != nil || !s.passwordAttempt(u.ID, func() bool { return auth.VerifyPassword(req.Password, hash) }) {
+			s.auditRemote(r, dev, "device.action."+def.ID, "denied", map[string]any{"reason": "password"})
+			writeError(w, http.StatusForbidden, "password_required", "Wrong password, or too many attempts. Wait a few minutes.")
+			return
+		}
 	}
 
 	var params json.RawMessage

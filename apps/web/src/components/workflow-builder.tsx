@@ -28,6 +28,7 @@ const DEVICE_ACTIONS = [
   { value: "ping_agent", label: "Ping" },
   { value: "refresh_metrics", label: "Refresh measurements" },
   { value: "lock_screen", label: "Lock the screen" },
+  { value: "wake_screen", label: "Wake the screen" },
   { value: "sleep", label: "Sleep (asks first)" },
   { value: "restart", label: "Restart (admins, asks first)" },
   { value: "shutdown", label: "Shut down (admins, asks first)" },

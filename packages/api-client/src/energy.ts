@@ -9,6 +9,8 @@ export interface PowerPart {
 
 /** The draw right now. Without `watts`, `note` says why. */
 export interface DevicePower {
+  inputs?: string[];
+  uncertainty_percent?: number;
   watts?: number;
   kind?: PowerKind;
   source?: string;
@@ -23,6 +25,7 @@ export type EnergyState = "idle" | "load" | "job" | "off" | "unknown";
 export type MeterKind = "shelly" | "tasmota" | "mystrom" | "homeassistant";
 
 export interface EnergyUse {
+  uncertainty_percent?: number;
   wh: number;
   /** How long there were values. */
   seconds: number;
@@ -32,6 +35,8 @@ export interface EnergyUse {
 }
 
 export interface EnergyBucket {
+  uncertainty_percent?: number;
+  sources?: PowerKind[];
   start: string;
   wh: number;
   /** The part of `wh` that was calculated and not measured. */
@@ -65,6 +70,8 @@ export interface EnergyReport {
 }
 
 export interface EnergyNow {
+  source?: string;
+  uncertainty_percent?: number;
   watts: number;
   kind: PowerKind;
 }
@@ -79,9 +86,10 @@ export interface EnergyDeviceRow {
 }
 
 export interface EnergyOverview {
+  tracking: boolean;
   report: EnergyReport;
   devices: EnergyDeviceRow[];
-  now: { watts: number; estimated_watts: number; devices: number; of_devices: number };
+  now: { uncertainty_percent?: number; watts: number; estimated_watts: number; devices: number; of_devices: number };
 }
 
 export interface EnergyMeter {

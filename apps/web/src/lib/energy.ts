@@ -138,3 +138,10 @@ export function today(now = new Date()): string {
   const two = (n: number) => String(n).padStart(2, "0");
   return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
 }
+
+/** A scenario at constant load and today's tariff, independent of historical gaps. */
+export function project30Days(watts: number, tariffs: EnergyReport["tariffs"], day: string) {
+  const wh = watts * 24 * 30;
+  const price = priceOn(tariffs, day)?.chf_per_kwh;
+  return { wh, cost: price == null ? undefined : (wh / 1000) * price };
+}

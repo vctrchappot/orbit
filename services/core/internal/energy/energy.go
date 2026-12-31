@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/vctr/compute-hub/services/core/internal/model"
@@ -29,20 +30,25 @@ const (
 
 // Store is what the tracker needs from the database.
 type Store interface {
-	AddEnergy(ctx context.Context, deviceID, kind, state string, from, to time.Time, watts float64) error
+	AddEnergy(ctx context.Context, deviceID, kind, state string, from, to time.Time, watts float64, uncertainty int) error
+	EnergyTracking(context.Context) (bool, error)
+	SetEnergyTracking(context.Context, bool) error
+	Calibration(context.Context, string) (model.Calibration, error)
+	SaveCalibration(context.Context, string, model.Calibration) error
 	EnergySettings(ctx context.Context) (map[string]model.EnergySettings, error)
 	SetEnergySettings(ctx context.Context, deviceID string, set model.EnergySettings) error
 	WorkflowRunningOn(ctx context.Context, deviceID string) (bool, error)
 }
 
 type Tracker struct {
-	store  Store
-	logger *slog.Logger
-	secret string        // file with the meters' tokens
-	online time.Duration // how long a heartbeat proves that a device runs
-	now    func() time.Time
-	read   func(ctx context.Context, m model.EnergyMeter, token string) (float64, error)
-	wake   chan struct{} // asks the meters now instead of at the next tick
+	enabled atomic.Bool
+	store   Store
+	logger  *slog.Logger
+	secret  string        // file with the meters' tokens
+	online  time.Duration // how long a heartbeat proves that a device runs
+	now     func() time.Time
+	read    func(ctx context.Context, m model.EnergyMeter, token string) (float64, error)
+	wake    chan struct{} // asks the meters now instead of at the next tick
 
 	mu       sync.Mutex
 	settings map[string]model.EnergySettings
@@ -51,7 +57,14 @@ type Tracker struct {
 }
 
 type device struct {
-	mu sync.Mutex // orders the samples of one device
+	cal            model.Calibration
+	loaded         bool
+	learned, saved time.Time
+	signal         float64
+	auto           *model.EnergyMeter
+	uncertainty    int
+	source         string
+	mu             sync.Mutex // orders the samples of one device
 	// The sample that energy is booked from.
 	at    time.Time
 	watts float64
@@ -72,6 +85,11 @@ func New(st Store, dir string, online time.Duration, logger *slog.Logger) *Track
 
 // Load reads the settings once at the start.
 func (t *Tracker) Load(ctx context.Context) error {
+	on, err := t.store.EnergyTracking(ctx)
+	if err != nil {
+		return err
+	}
+	t.enabled.Store(on)
 	set, err := t.store.EnergySettings(ctx)
 	if err != nil {
 		return err
@@ -109,29 +127,41 @@ func (t *Tracker) Heartbeat(ctx context.Context, id string, hb model.HeartbeatPa
 	defer d.mu.Unlock()
 	d.state, d.stateAt = state(hb, working), now
 	draw := Draw(hb, set)
-	if set.Meter != nil && now.Sub(d.meterAt) <= meterFresh {
+	if set.Meter == nil && t.Enabled() {
+		set.Meter = d.auto
+	}
+	wall := set.Meter != nil && now.Sub(d.meterAt) <= meterFresh
+	if t.Enabled() {
+		t.automatic(ctx, id, d, hb, draw, wall)
+	}
+	if wall {
+		draw.Uncertainty = 5
 		// The poll of the meter books the energy.
 		w := d.meterWatts
 		draw.Watts, draw.Kind, draw.Source, draw.Note = &w, model.PowerWall, set.Meter.Kind, ""
 		return draw
 	}
 	if draw.Watts == nil {
+		d.at = time.Time{}
 		return draw
 	}
-	t.book(ctx, id, d, now, *draw.Watts, draw.Kind)
+	t.book(ctx, id, d, now, *draw.Watts, draw.Kind, draw.Uncertainty, draw.Source)
 	return draw
 }
 
-func (t *Tracker) book(ctx context.Context, id string, d *device, now time.Time, watts float64, kind string) {
+func (t *Tracker) book(ctx context.Context, id string, d *device, now time.Time, watts float64, kind string, uncertainty int, source string) {
+	previous := d.uncertainty
+	d.uncertainty, d.source = uncertainty, source
 	from, average := d.at, watts
 	if d.kind == kind {
 		average = (d.watts + watts) / 2
+		uncertainty = max(previous, uncertainty)
 	}
 	d.at, d.watts, d.kind = now, watts, kind
 	if from.IsZero() || !now.After(from) || now.Sub(from) > maxGap {
 		return
 	}
-	if err := t.store.AddEnergy(ctx, id, kind, d.state, from, now, average); err != nil {
+	if err := t.store.AddEnergy(ctx, id, kind, d.state, from, now, average, uncertainty); err != nil {
 		t.logger.Warn("energy was not recorded", "device_id", id, "error", err)
 	}
 }
@@ -182,6 +212,7 @@ func Draw(hb model.HeartbeatPayload, set model.EnergySettings) *model.DevicePowe
 		out.Parts = append([]model.PowerPart{{Component: "cpu", Name: hb.CPUModel, Watts: *p.CPUWatts}}, out.Parts...)
 	}
 	use := func(watts float64, kind, source string) *model.DevicePower {
+		out.Uncertainty = map[string]int{model.PowerSystem: 15, model.PowerEstimate: 60, model.PowerParts: 20}[kind]
 		out.Watts, out.Kind, out.Source, out.Note = &watts, kind, source, ""
 		return out
 	}
@@ -212,18 +243,21 @@ func Draw(hb model.HeartbeatPayload, set model.EnergySettings) *model.DevicePowe
 
 // Live is the last sample, if it still stands for now.
 type Live struct {
-	Watts float64
-	Kind  string
+	Uncertainty int
+	Source      string
+	Watts       float64
+	Kind        string
 }
 
 func (t *Tracker) Now(id string) *Live {
 	d, _ := t.device(id)
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.kind == "" || t.now().Sub(d.at) > maxGap {
+	age := t.now().Sub(d.at)
+	if d.kind == "" || age > maxGap || (d.kind == model.PowerWall && age > meterFresh) || (d.kind != model.PowerWall && age > t.online) {
 		return nil
 	}
-	return &Live{d.watts, d.kind}
+	return &Live{d.uncertainty, d.source, d.watts, d.kind}
 }
 
 // Forget drops what is kept in memory for a deleted device.
@@ -243,6 +277,7 @@ func (t *Tracker) Forget(id string) {
 // Run polls the meters until ctx ends. A meter also counts while its device is
 // off, which is the only way to see standby.
 func (t *Tracker) Run(ctx context.Context) {
+	go t.discover(ctx)
 	tick := time.NewTicker(pollEvery)
 	defer tick.Stop()
 	for {
@@ -306,7 +341,7 @@ func (t *Tracker) meterSample(ctx context.Context, id string, m model.EnergyMete
 	if now.Sub(d.stateAt) > t.online {
 		d.state = model.EnergyOff
 	}
-	t.book(ctx, id, d, now, watts, model.PowerWall)
+	t.book(ctx, id, d, now, watts, model.PowerWall, 5, m.Kind)
 }
 
 // MeterError is why the meter gave no value the last time.
@@ -380,6 +415,7 @@ func (t *Tracker) Save(ctx context.Context, id string, set model.EnergySettings,
 	t.settings[id] = set
 	if d := t.devices[id]; d != nil && (old == nil || set.Meter == nil || *old != *set.Meter) {
 		d.mu.Lock()
+		d.auto = nil
 		d.meterAt, d.meterWatts, d.meterErr = time.Time{}, 0, ""
 		d.mu.Unlock()
 	}

@@ -58,6 +58,7 @@ const ACTION_VERB: Record<string, string> = {
   ping_agent: "Ping",
   refresh_metrics: "Refresh the measurements of",
   lock_screen: "Lock",
+  wake_screen: "Wake the screen of",
   sleep: "Put to sleep:",
   restart: "Restart",
   shutdown: "Shut down",

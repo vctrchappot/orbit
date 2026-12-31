@@ -1,11 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { ExternalLink, Monitor, SquareTerminal, X } from "lucide-react";
+import { ExternalLink, LockOpen, Monitor, MonitorUp, SquareTerminal, X } from "lucide-react";
 import { ApiError, formatRelativeTime, type Device, type Tunnel } from "@compute-hub/api-client";
 import { Button, CopyButton, Field, Input, Row, Section, Select, buttonVariants } from "@compute-hub/ui";
 import { api } from "@/lib/api";
 import { configureCommand, platformFor, screenSharingHelp } from "@/lib/agent-commands";
+import { unlockWay } from "@/lib/unlock";
 import { useApp } from "./app-provider";
 import { CodeBlock } from "./code-block";
 import type { RemoteKind } from "./remote-connect";
@@ -70,10 +71,96 @@ export function RemotePanel({ device, connect }: { device: Device; connect: (kin
           )}
         </Section>
       )}
+      {device.agent_enrolled && (isAdmin || user?.role === "operator") && <WakeAndUnlock device={device} connect={connect} />}
       <NativeApps device={device} onLaunched={() => setLaunches((n) => n + 1)} />
       {isAdmin && caps.tunnels && may("ports", device.id) && <Tunnels device={device} />}
       <SshConnect device={device} refreshKey={launches} />
     </div>
+  );
+}
+
+/** Turning the screen on, and opening the desktop where the system lets Orbit do that. */
+function WakeAndUnlock({ device, connect }: { device: Device; connect: (kind: RemoteKind) => void }) {
+  const { user, may, toast, recentActions } = useApp();
+  const [busy, setBusy] = useState(false);
+  const online = device.status === "online";
+  const platform = platformFor(device.os);
+  const can = (id: string) => device.capabilities.actions?.includes(id) ?? false;
+  const last = (id: string) => recentActions.find((a) => a.device_id === device.id && a.action_type === id);
+  const result = (id: string, fallback: string) => {
+    const a = last(id);
+    if (!a || a.status === "dispatched") return fallback;
+    return <span className={a.status === "succeeded" ? undefined : "text-warning"}>{`${a.message} (${formatRelativeTime(a.completed_at ?? a.created_at)})`}</span>;
+  };
+
+  const wake = async () => {
+    setBusy(true);
+    try {
+      await api.runAction(device.id, "wake_screen");
+      toast(`Waking the screen of ${device.name}`, "success");
+    } catch (err) {
+      toast(err instanceof ApiError ? err.message : "Could not wake the screen", "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const way = unlockWay(device);
+  return (
+    <Section title="Wake and unlock">
+      <Row
+        title="Wake the screen"
+        description={
+          !may("power", device.id)
+            ? "Refused by an access rule."
+            : !online
+              ? "The device is asleep or off. Use Wake at the top of this page first."
+              : !can("wake_screen")
+                ? "Needs a newer agent on this device."
+                : result("wake_screen", "Turns the display on. A locked session stays locked.")
+        }
+        action={
+          may("power", device.id) &&
+          can("wake_screen") && (
+            <Button variant="secondary" disabled={!online} loading={busy} onClick={() => void wake()}>
+              <MonitorUp className="h-3.5 w-3.5" /> Wake screen
+            </Button>
+          )
+        }
+      />
+      {user?.role === "admin" && (
+        <Row
+          title="Unlock"
+          description={
+            !may("remote_desktop", device.id)
+              ? "Refused by an access rule."
+              : !online
+                ? "Available while the device is online."
+                : way === "session"
+                  ? result("unlock_screen", "Opens the locked desktop. Asks for your Orbit password.")
+                  : way === "screen"
+                    ? "Types the password of the device into its lock screen. You enter it each time; Orbit does not store it."
+                    : device.capabilities.tunnels
+                      ? `Needs screen sharing. ${screenSharingHelp(platform)}${platform === "windows" ? " It has to run as a service to reach the lock screen." : ""}`
+                      : "Needs screen access, see the command under In the browser."
+          }
+          action={
+            way &&
+            may("remote_desktop", device.id) && (
+              <Button variant="secondary" disabled={!online} onClick={() => connect("unlock")}>
+                <LockOpen className="h-3.5 w-3.5" /> Unlock
+              </Button>
+            )
+          }
+        />
+      )}
+      {user?.role === "admin" && platform === "linux" && way !== "session" && (
+        <div className="space-y-2 pt-4">
+          <p className="text-sm text-muted-foreground">To unlock without the password of the device, allow it there. Whoever is at the device then gets an open desktop.</p>
+          <CodeBlock value={configureCommand(platform, { unlock: true })} title="Terminal on the device" />
+        </div>
+      )}
+    </Section>
   );
 }
 

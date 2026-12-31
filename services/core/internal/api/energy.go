@@ -19,6 +19,7 @@ func (s *Server) registerEnergyRoutes() {
 		s.mux.Handle(pattern, s.requireAuth(role, fn))
 	}
 	handle("GET /api/v1/energy", model.RoleViewer, s.handleEnergy)
+	handle("PUT /api/v1/energy/tracking", model.RoleAdmin, s.handleTracking)
 	handle("PUT /api/v1/energy/tariffs", model.RoleAdmin, s.handleSetTariffs)
 	handle("GET /api/v1/devices/{id}/energy", model.RoleViewer, s.handleDeviceEnergy)
 	handle("PUT /api/v1/devices/{id}/energy", model.RoleAdmin, s.handleSetEnergy)
@@ -93,8 +94,10 @@ func slicePrices(edges []time.Time, tariffs []model.EnergyTariff, loc *time.Loca
 // ---------- answers ----------
 
 type energyBucket struct {
-	Start time.Time `json:"start"`
-	Wh    float64   `json:"wh"`
+	Uncertainty int       `json:"uncertainty_percent,omitempty"`
+	Sources     []string  `json:"sources,omitempty"`
+	Start       time.Time `json:"start"`
+	Wh          float64   `json:"wh"`
 	// EstimatedWh is the part of Wh that was calculated and not measured.
 	EstimatedWh float64  `json:"estimated_wh"`
 	PartsWh     float64  `json:"parts_wh"`
@@ -104,14 +107,16 @@ type energyBucket struct {
 
 // energyUse sums up one basis: whole devices, or parts of one.
 type energyUse struct {
-	Wh       float64  `json:"wh"`
-	Seconds  float64  `json:"seconds"`
-	AvgWatts *float64 `json:"avg_watts,omitempty"`
-	MinWatts *float64 `json:"min_watts,omitempty"`
-	MaxWatts *float64 `json:"max_watts,omitempty"`
+	Uncertainty int      `json:"uncertainty_percent,omitempty"`
+	Wh          float64  `json:"wh"`
+	Seconds     float64  `json:"seconds"`
+	AvgWatts    *float64 `json:"avg_watts,omitempty"`
+	MinWatts    *float64 `json:"min_watts,omitempty"`
+	MaxWatts    *float64 `json:"max_watts,omitempty"`
 }
 
 func (u *energyUse) add(e model.EnergySum) {
+	u.Uncertainty = max(u.Uncertainty, e.Uncertainty)
 	u.Wh += e.WattSeconds / 3600
 	u.Seconds += e.Seconds
 	if u.MinWatts == nil || e.MinWatts < *u.MinWatts {
@@ -182,6 +187,10 @@ func (r *energyReport) fill(sums []model.EnergySum, priced []pricedSlice) {
 		}
 		r.Basis = "total"
 		r.Total.add(e)
+		b.Uncertainty = max(b.Uncertainty, e.Uncertainty)
+		if !slices.Contains(b.Sources, e.Kind) {
+			b.Sources = append(b.Sources, e.Kind)
+		}
 		b.Wh += wh
 		b.Seconds += e.Seconds
 		addCost(&b.Cost, wh/1000*p.price)
@@ -199,13 +208,15 @@ func (r *energyReport) fill(sums []model.EnergySum, priced []pricedSlice) {
 }
 
 type energyLive struct {
-	Watts float64 `json:"watts"`
-	Kind  string  `json:"kind"`
+	Uncertainty int     `json:"uncertainty_percent"`
+	Source      string  `json:"source"`
+	Watts       float64 `json:"watts"`
+	Kind        string  `json:"kind"`
 }
 
 func (s *Server) drawNow(id string) *energyLive {
 	if l := s.energy.Now(id); l != nil {
-		return &energyLive{l.Watts, l.Kind}
+		return &energyLive{l.Uncertainty, l.Source, l.Watts, l.Kind}
 	}
 	return nil
 }
@@ -270,6 +281,7 @@ func (s *Server) handleEnergy(w http.ResponseWriter, r *http.Request) {
 	}
 	rows := []row{}
 	// The sum of the draw now counts whole devices only, like the energy.
+	quality := 0
 	watts, estimated, counted, real := 0.0, 0.0, 0, 0
 	for _, d := range devices {
 		if d.IsDemo {
@@ -280,6 +292,7 @@ func (s *Server) handleEnergy(w http.ResponseWriter, r *http.Request) {
 		rep.fill(byDevice[d.ID], priced)
 		one := row{DeviceID: d.ID, Now: s.drawNow(d.ID), Total: rep.Total, EstimatedWh: rep.EstimatedWh, Cost: rep.Cost, PartsWh: rep.Parts.Wh}
 		if one.Now != nil && one.Now.Kind != model.PowerParts {
+			quality = max(quality, one.Now.Uncertainty)
 			watts += one.Now.Watts
 			counted++
 			if one.Now.Kind == model.PowerEstimate {
@@ -289,9 +302,10 @@ func (s *Server) handleEnergy(w http.ResponseWriter, r *http.Request) {
 		rows = append(rows, one)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"report":  all,
-		"devices": rows,
-		"now":     map[string]any{"watts": watts, "estimated_watts": estimated, "devices": counted, "of_devices": real},
+		"tracking": s.energy.Enabled(),
+		"report":   all,
+		"devices":  rows,
+		"now":      map[string]any{"uncertainty_percent": quality, "watts": watts, "estimated_watts": estimated, "devices": counted, "of_devices": real},
 	})
 }
 
@@ -471,4 +485,24 @@ func (s *Server) handleSetEnergy(w http.ResponseWriter, r *http.Request) {
 	}
 	s.auditEnergy(r, "energy.settings_updated", &dev.ID, "device", dev.ID, details)
 	writeJSON(w, http.StatusOK, map[string]any{"settings": s.energy.Settings(dev.ID)})
+}
+
+func (s *Server) handleTracking(w http.ResponseWriter, r *http.Request) {
+	if actorTypeFromCtx(r) != "user" {
+		writeError(w, 403, "forbidden", "Browser session required")
+		return
+	}
+	var req struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if decodeJSON(r, &req) != nil || req.Enabled == nil {
+		writeError(w, 400, "invalid_body", "Give enabled as a boolean")
+		return
+	}
+	if err := s.energy.Enable(r.Context(), *req.Enabled); err != nil {
+		writeError(w, 500, "internal_error", "Could not save tracking")
+		return
+	}
+	s.auditEnergy(r, "energy.tracking_updated", nil, "energy_tracking", "", map[string]any{"enabled": *req.Enabled})
+	writeJSON(w, 200, req)
 }

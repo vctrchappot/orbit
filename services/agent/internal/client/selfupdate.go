@@ -50,7 +50,7 @@ func (r *Runner) EnableSelfUpdate(exe, statePath string) {
 }
 
 func (r *Runner) capabilities() metrics.Capabilities {
-	caps := BuildCapabilities(r.cfg.AllowPowerActions, r.cfg.AllowServiceControl, r.browser)
+	caps := BuildCapabilities(r.cfg.Allow(), r.cfg.AllowServiceControl, r.browser)
 	if SelfUpdateAllowed(r.cfg, r.upd.exe) {
 		caps.Actions = append(caps.Actions, update.ActionType)
 	}

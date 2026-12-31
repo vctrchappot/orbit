@@ -26,7 +26,7 @@ to any other machine and never sends saved credentials to a different server.
 
 ```bash
 orbit devices
-orbit wake "Desktop"
+orbit wake "Desktop"                       # already running: turns its screen on
 orbit sleep "Desktop" --yes
 orbit app start "MacBook Pro" "T3 Code"
 orbit workflows

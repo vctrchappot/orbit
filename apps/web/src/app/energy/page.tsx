@@ -9,7 +9,7 @@ import { KIND_LABEL, PERIODS, RANGE_LABEL, formatCost, formatEnergy, formatWatts
 import { deviceHref } from "@/lib/device";
 import { useApp } from "@/components/app-provider";
 import { PriceSection } from "@/components/energy/price";
-import { EnergyChart, EnergyStates, Figures, useEnergy } from "@/components/energy/report";
+import { EnergyChart, EnergyStates, Figures, Outlook, useEnergy } from "@/components/energy/report";
 
 function DeviceUse({ device: d, row, all }: { device: Device; row: EnergyDeviceRow; all: number }) {
   const counted = row.total.seconds > 0;
@@ -23,7 +23,7 @@ function DeviceUse({ device: d, row, all }: { device: Device; row: EnergyDeviceR
         >
           {d.name}
         </Link>
-        <p className="text-sm text-muted-foreground tabular-nums">{now}</p>
+        <p className="text-sm text-muted-foreground tabular-nums">{now}{row.now?.uncertainty_percent ? ` · ±${row.now.uncertainty_percent}%` : ""}</p>
       </div>
       <div className="max-md:order-last max-md:col-span-2">
         {counted && <Meter neutral percent={all > 0 ? (row.total.wh / all) * 100 : 0} label={`${d.name}, share of all energy`} />}
@@ -43,7 +43,9 @@ function DeviceUse({ device: d, row, all }: { device: Device; row: EnergyDeviceR
 }
 
 export default function EnergyPage() {
-  const { devices } = useApp();
+  const { devices, user } = useApp();
+  const [saving, setSaving] = useState(false);
+  const [problem, setProblem] = useState("");
   const [per, setPer] = useState<EnergyPeriod>("day");
   const { data, stale, error, load } = useEnergy((p) => api.getEnergy(p, timeZone()), per);
   const rows = useMemo(() => {
@@ -63,6 +65,21 @@ export default function EnergyPage() {
     <div className="space-y-10">
       <div className="space-y-6">
         <SectionHeader title="Energy" />
+        {data && <Section title="Energy Tracking" description="Automatic estimates and read-only discovery of local meters for all current and future devices. Existing sensors and manual meters keep working when disabled."
+          action={user?.role === "admin" ? <Button variant={data.tracking ? "secondary" : "default"} disabled={saving} onClick={async () => {
+            setSaving(true);
+            setProblem("");
+            try {
+              await api.setEnergyTracking(!data.tracking);
+              await load();
+            } catch {
+              setProblem("Could not save Energy Tracking. Try again.");
+            } finally {
+              setSaving(false);
+            }
+          }}>{data.tracking ? "Disable" : "Enable"}</Button> : <span>{data.tracking ? "On" : "Off"}</span>}>
+          {problem && <Notice tone="danger" title={problem} />}
+        </Section>}
         {error && (
           <Notice tone="danger" title={data ? "These values are not up to date." : "No energy values."} action={<Button size="xs" variant="secondary" onClick={() => void load()}>Try again</Button>}>
             {error}
@@ -99,12 +116,13 @@ export default function EnergyPage() {
                     { label: "Cost", value: r.cost_chf != null ? formatCost(r.cost_chf) : "—", note: r.cost_chf != null ? "At your price" : "No price set" },
                   ]}
                 />
+                <Outlook report={r} watts={data.now.devices ? data.now.watts : undefined} uncertainty={data.now.uncertainty_percent} />
                 <EnergyChart report={r} />
               </div>
             ) : (
               <EmptyState
                 title="No device tells its whole draw yet"
-                description="Open a device below and add a smart plug or an estimate. Laptops often measure it themselves once their agent is up to date."
+                description={data.tracking ? "Waiting for two consecutive readings from an online device." : "Enable Energy Tracking or connect a meter on a device."}
               />
             )}
           </Section>

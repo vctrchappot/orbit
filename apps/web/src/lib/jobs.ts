@@ -1,4 +1,4 @@
-import { CirclePlay, CircleStop, Download, Eraser, Lock, Power, Radio, RefreshCw, RotateCcw, RotateCw, Zap, type LucideIcon } from "lucide-react";
+import { CirclePlay, CircleStop, Download, Eraser, Lock, LockOpen, MonitorUp, Power, Radio, RefreshCw, RotateCcw, RotateCw, Zap, type LucideIcon } from "lucide-react";
 import type { Device, DeviceAction, WakeRequest } from "@compute-hub/api-client";
 import type { Tone } from "@compute-hub/ui";
 
@@ -6,6 +6,8 @@ export const ACTION_ICONS: Record<string, LucideIcon> = {
   ping_agent: Radio,
   refresh_metrics: RefreshCw,
   lock_screen: Lock,
+  wake_screen: MonitorUp,
+  unlock_screen: LockOpen,
   sleep: Zap,
   restart: RotateCcw,
   shutdown: Power,
@@ -21,6 +23,8 @@ const ACTION_FALLBACK_LABEL: Record<string, string> = {
   refresh_metrics: "Refresh metrics",
   update_agent: "Update agent",
   lock_screen: "Lock screen",
+  wake_screen: "Wake screen",
+  unlock_screen: "Unlock screen",
   sleep: "Sleep",
   restart: "Restart",
   shutdown: "Shut down",
