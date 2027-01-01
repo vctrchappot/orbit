@@ -5,8 +5,16 @@ import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { NO_MODIFIERS, activeModifiers, afterKey, modifyInput, specialKey, tapModifier, type Modifier, type ModifierStates, type SpecialKey } from "@/lib/terminal-keys";
+import { readClipboard } from "@/lib/clipboard";
 import { RemoteWindow } from "./remote-window";
 import { TerminalKeys } from "./terminal-keys";
+import { TerminalPaste } from "./terminal-paste";
+
+const PASTE_PROBLEM = {
+  empty: "There is no text in the clipboard.",
+  denied: "The browser did not allow access to the clipboard.",
+  unsupported: "This browser does not let Orbit read the clipboard.",
+};
 
 export interface TerminalOutput {
   cols: number;
@@ -71,6 +79,9 @@ export function TerminalWindow({ title, connect, onClose }: { title: string; con
   const callbacks = useRef({ connect, onClose });
   callbacks.current.onClose = onClose;
   const [status, setStatus] = useState("Connecting…");
+  /** Why the text has to be pasted by hand, while the field for it is open. */
+  const [pasteHint, setPasteHint] = useState("");
+  const pasting = useRef(false);
 
   const [modifiers, showModifiers] = useState<ModifierStates>(NO_MODIFIERS);
   const current = useRef<ModifierStates>(NO_MODIFIERS);
@@ -122,7 +133,8 @@ export function TerminalWindow({ title, connect, onClose }: { title: string; con
         else if (data === "\r" || data === "\x04") callbacks.current.onClose();
       };
       const onData = term.onData((data) => {
-        const changed = modifyInput(data, activeModifiers(current.current));
+        // Pasted text is no key press, not even a single character.
+        const changed = pasting.current ? null : modifyInput(data, activeModifiers(current.current));
         input.current(changed ?? data);
         if (changed !== null) setModifiers(afterKey(current.current));
       });
@@ -158,10 +170,38 @@ export function TerminalWindow({ title, connect, onClose }: { title: string; con
     setModifiers(afterKey(current.current));
   };
 
+  const insert = (text: string) => {
+    const term = terminal.current;
+    setPasteHint("");
+    if (!term) return;
+    pasting.current = true;
+    // Marks the text as pasted for programs that ask for it, so a shell does not run it line by line.
+    term.paste(text);
+    pasting.current = false;
+    term.scrollToBottom();
+    term.focus();
+  };
+
+  const paste = async () => {
+    const result = await readClipboard();
+    if ("text" in result) insert(result.text);
+    else setPasteHint(PASTE_PROBLEM[result.problem]);
+  };
+
   return (
     <RemoteWindow title={title} status={status} onClose={onClose}>
       {/* A phone zooms in on a focused field with small text, also on the invisible one of the terminal. */}
       <div ref={host} className="min-h-0 flex-1 overflow-hidden p-2 [&_.xterm-helper-textarea]:!text-[16px]" />
+      {pasteHint && (
+        <TerminalPaste
+          reason={pasteHint}
+          onText={insert}
+          onCancel={() => {
+            setPasteHint("");
+            terminal.current?.focus();
+          }}
+        />
+      )}
       <TerminalKeys
         modifiers={modifiers}
         onModifier={(key) => {
@@ -174,6 +214,7 @@ export function TerminalWindow({ title, connect, onClose }: { title: string; con
         }}
         onSpecial={(key: SpecialKey) => press(specialKey(key, activeModifiers(current.current), terminal.current?.modes.applicationCursorKeysMode))}
         onChar={(c) => press(modifyInput(c, activeModifiers(current.current)) ?? c)}
+        onPaste={() => void paste()}
       />
     </RemoteWindow>
   );

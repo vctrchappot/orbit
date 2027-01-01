@@ -1,37 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
+import { useAboveKeyboard } from "@/lib/keyboard";
 import { lockScroll } from "@/lib/scroll-lock";
-
-/** Anything smaller is a browser bar, not a keyboard. */
-const KEYBOARD_MIN = 120;
-
-/**
- * The part of the screen above the on-screen keyboard, or null while there is
- * none. Phones lay the keyboard over the page without making the page smaller.
- */
-function useAboveKeyboard(): { top: number; height: number } | null {
-  const [area, setArea] = useState<{ top: number; height: number } | null>(null);
-  useEffect(() => {
-    const view = window.visualViewport;
-    if (!view) return;
-    const update = () => {
-      if (view.scale > 1.05) return; // zoomed in by hand
-      const open = document.documentElement.clientHeight - view.height > KEYBOARD_MIN;
-      setArea(open ? { top: view.offsetTop, height: view.height } : null);
-    };
-    update();
-    view.addEventListener("resize", update);
-    view.addEventListener("scroll", update);
-    return () => {
-      view.removeEventListener("resize", update);
-      view.removeEventListener("scroll", update);
-    };
-  }, []);
-  return area;
-}
 
 /** Full-screen surface for a terminal or screen. Escape belongs to the remote side. */
 export function RemoteWindow({ title, status, actions, onClose, children }: { title: string; status: string; actions?: React.ReactNode; onClose: () => void; children: React.ReactNode }) {
