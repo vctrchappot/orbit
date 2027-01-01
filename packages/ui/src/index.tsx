@@ -660,7 +660,7 @@ export function SectionHeader({
 /* -------------------------------------------------------------------------- */
 
 const fieldBase =
-  "flex h-8 w-full rounded-lg border border-border bg-background px-2.5 text-sm text-foreground transition-[border-color,box-shadow] placeholder:text-subtle-foreground hover:border-border-strong focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/25 focus-visible:outline-none disabled:opacity-50 aria-invalid:border-danger max-sm:h-10 max-sm:text-[16px]";
+  "flex h-8 w-full rounded-lg border border-border bg-background px-2.5 text-sm text-foreground transition-[border-color,box-shadow] placeholder:text-subtle-foreground hover:border-border-strong focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/25 focus-visible:outline-none disabled:opacity-50 aria-invalid:border-danger max-sm:h-10 max-sm:text-[16px] [@media(pointer:coarse)]:text-[16px]";
 
 export const Input = React.forwardRef<HTMLInputElement, React.InputHTMLAttributes<HTMLInputElement>>(
   function Input({ className, ...props }, ref) {
